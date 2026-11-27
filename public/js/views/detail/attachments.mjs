@@ -140,11 +140,45 @@ export function buildPdfAndAttachments ({
   let pdfMount = null
   const pdfTabBar = h('div.pdf-doc-tabs', { role: 'tablist', 'aria-label': 'PDF 文档' })
   const pdfBody = h('div', { id: 'pdf-document-panel', role: 'tabpanel' })
-  const translateBtn = h('button.btn.sm', {
+  const translateBtn = h('button.btn.sm.split-main', {
     type: 'button',
     title: '把原文就地翻译成中文并保留原版式，可随时切回原文',
-    onclick: () => toggleTranslation()
+    onclick: () => { setTranslateMenu(false); toggleTranslation() }
   }, '翻译')
+  /* 「全文翻译 ⋮」：和按钮是同一个胶囊（边框、圆角都画在 .translate-split 上），
+     主体=全文翻译 / 全文重译，右侧 ⋮ 只展开翻译选项（目前一条「开启推理」）。 */
+  const reasoningTip = h('span.reasoning-tip', { role: 'tooltip', id: 'translate-reasoning-tip' },
+    '请确认选用模型', h('b', '支持推理'), '；', h('br'), '开启后翻译效果更好但更昂贵')
+  const reasoningWarn = h('span.reasoning-warn', { 'aria-hidden': 'true' }, h('span.reasoning-bang'))
+  const reasoningItem = h('button.more-item.translate-reasoning', {
+    type: 'button',
+    role: 'menuitemcheckbox',
+    'aria-checked': 'false',
+    'aria-describedby': 'translate-reasoning-tip',
+    onclick: () => toggleReasoning()
+  },
+  h('span.translate-reasoning-label', '开启推理'),
+  reasoningWarn,
+  h('span.reasoning-tick', { 'aria-hidden': 'true' }, '✓'))
+  const translateMenu = h('div.more-menu.translate-menu', {
+    id: 'translate-menu', role: 'menu', 'aria-label': '翻译选项', hidden: ''
+  }, reasoningItem, reasoningTip)
+  const translateCaret = h('button.split-caret.translate-caret', {
+    type: 'button',
+    'aria-haspopup': 'menu',
+    'aria-expanded': 'false',
+    'aria-controls': 'translate-menu',
+    title: '翻译选项：开启推理',
+    'aria-label': '翻译选项',
+    onclick: ev => { ev.stopPropagation(); setTranslateMenu(translateMenu.hidden) },
+    onkeydown: ev => {
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); setTranslateMenu(true) }
+    }
+  }, '⋮')
+  const translateSplit = h('div.split.translate-split', translateBtn, translateCaret, translateMenu)
+  let reasoningOn = false
+  let reasoningBusy = false
+  let translateOutside = null
   /* 原文 / 翻译开关不再单独占一个位置：它被渲染进「PDF」标签内部（见 paintPdfTabs），
      这样面板头只剩「标签条 + 动作组」两组，宽度变化时不会再出现两组各自 margin-left:auto
      把开关挤到中间的错位。 */
@@ -153,7 +187,7 @@ export function buildPdfAndAttachments ({
     h('button.pdf-lang-btn', { type: 'button', 'data-mode': 'trans', 'aria-pressed': 'false', onclick: () => switchLang('trans') }, '翻译')
   )
   const originalPdfActions = h('div.pdf-head-actions',
-    pdfOk ? translateBtn : null,
+    pdfOk ? translateSplit : null,
     h('button.btn.sm', { type: 'button', onclick: () => uploadInput.click() }, paper.pdfFile ? '更换文件' : '上传 PDF'),
     paper.pdfFile ? h('button.btn.sm.danger', {
       type: 'button',
@@ -200,13 +234,104 @@ export function buildPdfAndAttachments ({
     translateBtn.textContent = translating
       ? (translationInfo.retryBlock ? '取消重译写回'
           : '取消翻译 ' + (translationInfo.progress || 0) + (translationInfo.total ? '/' + translationInfo.total : ''))
-      : (hasTrans ? '重新翻译' : '翻译')
+      : (hasTrans ? '全文重译' : '全文翻译')
     translateBtn.title = translating
       ? '正在翻译：点一下取消（已经花掉的模型调用不会退回）'
       : (translationInfo.state === 'failed' && translationInfo.error
           ? '上次失败：' + translationInfo.error
           : '把原文就地翻译成中文并保留原版式，可随时切回原文')
   }
+
+  /* 配置没配好时不再在按钮旁边挂红字：只在真正点下去的时候拦一次，用右下角 toast 说明原因。
+     返回 { reason, warning }：reason=大模型不可用（硬拦截），warning=MinerU 缺失（只降级提示）。 */
+  async function translationPreflight () {
+    let preflight = translationInfo.preflight
+    if (!preflight) {
+      // 页面刚打开、状态还没拉回来：补拉一次，别因为没数据就放行
+      try {
+        const { translation } = await api.translationStatus(paper.id, signal)
+        preflight = translation && translation.preflight
+      } catch (err) {
+        return { reason: '', warning: '' }   // 状态都拉不到就交给后端判断，不在这里误拦
+      }
+    }
+    if (!preflight) return { reason: '', warning: '' }
+    return {
+      reason: preflight.ok === false ? String(preflight.reason || '还没有配置好翻译所需的服务') : '',
+      warning: String(preflight.warning || '')
+    }
+  }
+
+  /* ---------- 「开启推理」：翻译选项菜单 ---------- */
+  function paintReasoning () {
+    reasoningItem.setAttribute('aria-checked', reasoningOn ? 'true' : 'false')
+    reasoningItem.disabled = reasoningBusy
+  }
+
+  /* 提示只跟着红色叹号走：鼠标停在开关文字上不该把说明顶出来 */
+  function showReasoningTip (on) {
+    reasoningTip.classList.toggle('is-open', !!on)
+  }
+
+  reasoningWarn.addEventListener('mouseenter', () => showReasoningTip(true))
+  reasoningWarn.addEventListener('mouseleave', () => showReasoningTip(false))
+
+  function setTranslateMenu (open) {
+    const next = !!open
+    translateMenu.hidden = !next
+    translateCaret.setAttribute('aria-expanded', next ? 'true' : 'false')
+    translateSplit.classList.toggle('is-open', next)
+    if (!next) showReasoningTip(false)
+    if (translateOutside) {
+      document.removeEventListener('click', translateOutside)
+      document.removeEventListener('keydown', onTranslateEsc, true)
+      translateOutside = null
+    }
+    if (!next) return
+    translateOutside = ev => {
+      if (!translateSplit.isConnected) { setTranslateMenu(false); return }
+      if (!translateSplit.contains(ev.target)) setTranslateMenu(false)
+    }
+    document.addEventListener('click', translateOutside, { signal })
+    document.addEventListener('keydown', onTranslateEsc, { capture: true, signal })
+    try { reasoningItem.focus({ preventScroll: true }) } catch (err) { /* 老浏览器忽略 */ }
+  }
+
+  function onTranslateEsc (ev) {
+    if (ev.key !== 'Escape') return
+    ev.stopImmediatePropagation()
+    setTranslateMenu(false)
+    try { translateCaret.focus({ preventScroll: true }) } catch (err) { /* 同上 */ }
+  }
+
+  /* 开关落在 settings.json 的 translationReasoning 上（PUT /api/ai/settings）：
+     后端 Translator 在整篇翻译开始时读一次，再随每个文本块的请求下发。 */
+  async function toggleReasoning () {
+    if (reasoningBusy) return
+    const next = !reasoningOn
+    reasoningBusy = true
+    paintReasoning()
+    try {
+      const res = await api.aiSaveSettings({ translationReasoning: next })
+      const saved = res && res.settings ? res.settings.translationReasoning : next
+      reasoningOn = !!saved
+      if (!signal.aborted) toast(reasoningOn ? '已开启推理' : '已关闭推理')
+    } catch (err) {
+      if (!signal.aborted) toast('保存翻译选项失败：' + err.message, 'error')
+    } finally {
+      reasoningBusy = false
+      if (!signal.aborted) paintReasoning()
+    }
+  }
+
+  paintReasoning()
+  api.aiSettings()
+    .then(res => {
+      if (signal.aborted) return
+      reasoningOn = !!(res && res.settings && res.settings.translationReasoning)
+      paintReasoning()
+    })
+    .catch(() => { /* 读不到就按默认「未勾选」显示，点一下仍会写回 */ })
 
   function updateTranslationState (state) {
     const wasRunning = translationInfo.state === 'running'
@@ -295,6 +420,18 @@ export function buildPdfAndAttachments ({
   async function toggleTranslation () {
     if (!pdfOk || translationAction) return
     const cancelling = translationInfo.state === 'running'
+    // 取消随时可以做；开始翻译前先看配置。大模型不可用直接拒绝，
+    // MinerU 缺失只降级（任务照跑，稍后用 toast 说明改用本地版面）。
+    let warning = ''
+    if (!cancelling) {
+      const preflight = await translationPreflight()
+      if (signal.aborted) return
+      if (preflight.reason) {
+        toast('翻译失败：' + preflight.reason, 'error')
+        return
+      }
+      warning = preflight.warning
+    }
     translationAction = true
     translationRevision++
     paintLangSwitch()
@@ -310,6 +447,8 @@ export function buildPdfAndAttachments ({
         switchLang('trans')
       } else if (res.started) {
         toast('已开始翻译：完成后会自动切到译文（关掉页面任务也会在后台继续）')
+        // MinerU 没配置只是降级，不是失败：真正开始跑了才提示一次
+        if (warning) toast(warning, 'warn')
       }
     } catch (err) {
       if (!signal.aborted) toast(err.message, 'error')
@@ -412,6 +551,7 @@ export function buildPdfAndAttachments ({
     clearTimeout(translationPoll)
     clearTimeout(regionPoll)
     regionPanel?.dispose()
+    setTranslateMenu(false)
   }, { once: true })
 
   function paintPdfTabs () {

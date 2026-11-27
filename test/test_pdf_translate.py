@@ -187,6 +187,17 @@ class TranslationFramesTest(unittest.TestCase):
             ("caption", "Figure 1. Structure of the complex."),
         ])
 
+    def test_reasoning_switch_reaches_each_block_request_only_when_asked(self):
+        """「开启推理」只是请求层的开关：默认不带，勾选后每个块的 chat 调用都带上。"""
+        llm = Mock()
+        llm.chat.return_value = {"text": "译文。"}
+        plain = {"id": "1", "source": "A short source paragraph."}
+        reasoned = dict(plain, id="2")
+        translate_blocks(llm, [plain])
+        self.assertFalse(llm.chat.call_args.args[1]["reasoning"])
+        translate_blocks(llm, [reasoned], reasoning=True)
+        self.assertTrue(llm.chat.call_args.args[1]["reasoning"])
+
     def test_translation_retries_length_and_restores_protected_tokens(self):
         llm = Mock()
         llm.chat.side_effect = [

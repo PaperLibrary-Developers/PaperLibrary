@@ -1468,7 +1468,7 @@ def _translation_problem(source, candidate):
     return ""
 
 
-def _translate_block(llm, block, timeout_ms, cancelled):
+def _translate_block(llm, block, timeout_ms, cancelled, reasoning=False):
     # OCR may mark the accent of an accented Latin letter as superscript.
     source = _normalize_pdf_symbols(block["source"])
     source = normalize("NFC", re.sub(r"<sup>([\u0300-\u036f]+)</sup>", r"\1", source))
@@ -1497,7 +1497,7 @@ def _translate_block(llm, block, timeout_ms, cancelled):
         try:
             result = llm.chat(
                 [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
-                {"timeoutMs": timeout_ms, "maxTokens": max_tokens},
+                {"timeoutMs": timeout_ms, "maxTokens": max_tokens, "reasoning": bool(reasoning)},
             )
             if cancelled():
                 return None
@@ -1539,7 +1539,7 @@ def _translate_block(llm, block, timeout_ms, cancelled):
 
 
 def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_block=None,
-                     workers=1, slots=None):
+                     workers=1, slots=None, reasoning=False):
     """Translate blocks in place, reporting completed work in a single sequence."""
     total = len(blocks)
     remaining = iter(blocks)
@@ -1567,7 +1567,7 @@ def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_bl
                             if cancelled():
                                 return
                     try:
-                        outcome = _translate_block(llm, block, timeout_ms, cancelled)
+                        outcome = _translate_block(llm, block, timeout_ms, cancelled, reasoning=reasoning)
                     finally:
                         if slots is not None:
                             slots.release()

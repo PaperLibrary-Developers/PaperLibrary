@@ -95,6 +95,32 @@ class Translator:
         value = settings.get("translationConcurrency") if isinstance(settings, dict) else None
         return value if valid_translation_concurrency(value) else MAX_TRANSLATION_CONCURRENCY
 
+    def _reasoning(self):
+        """「全文重译 ⋮ → 开启推理」：默认关闭，勾选后每个文本块的请求都会带上 reasoning。"""
+        check = getattr(self.services.llm, "reasoning_enabled", None)
+        return bool(check()) if callable(check) else False
+
+    def preflight(self):
+        """翻译前置条件自检（只读本地配置，不发网络请求）。
+
+        分两档：
+          · `ok/reason`：硬条件（大模型不可用）。前端据此直接拒绝执行并弹 toast。
+          · `warning`：软条件（MinerU 没配）。仍然翻译，只是改用本地 PyMuPDF 版面，
+            前端在任务真正开始时提示一次「已降级为本地版面」。
+        """
+        llm = getattr(self.services, "llm", None)
+        check = getattr(llm, "translate_problem", None)
+        reason = ""
+        if callable(check):
+            reason = str(check() or "")
+        elif llm is not None and not getattr(llm, "ready", lambda: True)():
+            reason = "还没有配置可用的大模型（设置 → API服务 → 大模型）"
+        mineru = getattr(self.services, "mineru", None)
+        warning = ""
+        if mineru is not None and not mineru.ready():
+            warning = "没有配置 MinerU APIKey（设置 → API服务 → MinerU API），降级为本地版面"
+        return {"ok": not reason, "reason": reason, "warning": warning}
+
     # ---------------- 路径与状态 ----------------
 
     def dir_for(self, paper_id):
@@ -149,8 +175,11 @@ class Translator:
         data.setdefault("pages", 0)
         data.setdefault("error", "")
         data.setdefault("updatedAt", "")
+        data.setdefault("reasoning", False)
         data["exists"] = has_pdf
         data["url"] = ("/api/papers/%s/translation.pdf" % paper_id) if has_pdf else ""
+        # 前置条件自检跟着状态一起回给前端：配置改好后再拉一次状态，提示会自己消失。
+        data["preflight"] = self.preflight()
         return data
 
     def _write_state(self, paper_id, **patch):
@@ -182,7 +211,8 @@ class Translator:
                 target.unlink(missing_ok=True)
             self._write_state(paper_id, state="idle", stage="", progress=0, total=0,
                               pages=0, pagesDone=0, error="", translated=0, preservedOriginal=0, renderedCaptions=0,
-                              warning="", seconds=0, outputSource=None, outputRevision="", retryBlock=None)
+                              warning="", seconds=0, outputSource=None, outputRevision="", retryBlock=None,
+                              reasoning=False)
             self._clear_review(paper_id)
             return self.state(paper)
 
@@ -577,7 +607,10 @@ class Translator:
             parse_seconds = round(time.monotonic() - phase_started, 2)
             # 2) 并发翻译文本块，所有文献共享 LLM 请求上限
             phase_started = time.monotonic()
-            self._write_state(paper_id, stage="translate", total=len(blocks), progress=0)
+            # 「开启推理」只在这一刻读一次：任务跑起来后改开关不影响本次
+            reasoning = self._reasoning()
+            self._write_state(paper_id, stage="translate", total=len(blocks), progress=0,
+                              reasoning=reasoning)
             apply_text_budgets(pdf_path, blocks, layout)
             translate_blocks(
                 self.services.llm, blocks,
@@ -585,6 +618,7 @@ class Translator:
                 on_block=lambda done, total: self._write_state(
                     paper_id, stage="translate", progress=done, total=total),
                 workers=self._translation_limit(), slots=self._translation_slots,
+                reasoning=reasoning,
             )
             if self._should_cancel(paper_id):
                 return
@@ -592,7 +626,7 @@ class Translator:
             translate_seconds = round(time.monotonic() - phase_started, 2)
             self._render(paper, pdf_path, source_hash, layout, blocks, {
                 "normalization": normalization, "warning": mineru_warning,
-                "stageSeconds": {"parse": parse_seconds},
+                "stageSeconds": {"parse": parse_seconds}, "reasoning": reasoning,
             }, started, translate_seconds)
             if self._should_cancel(paper_id):
                 return
@@ -656,6 +690,7 @@ class Translator:
                 "captions": sum(block["type"] == "caption" for block in blocks),
                 "renderedCaptions": sum(page["caption_replaced"] for page in pages),
                 "warning": previous["warning"],
+                "reasoning": bool(previous.get("reasoning")),
                 "seconds": round(time.time() - started, 1),
             }
             retryable = {block["id"] for block in blocks if not block.get("protected_layout")}
@@ -683,6 +718,7 @@ class Translator:
                     paper_id, state="done", stage="done", error="", progress=total, total=total,
                     pages=len(pages), pagesDone=len(pages), translated=report["translated"], preservedOriginal=preserved,
                     renderedCaptions=report["renderedCaptions"], warning=report["warning"],
+                    reasoning=report["reasoning"],
                     seconds=report["seconds"], outputSource=paper["pdfFile"], outputRevision=revision,
                 )
                 try:

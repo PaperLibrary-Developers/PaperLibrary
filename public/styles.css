@@ -1073,6 +1073,10 @@ a.external-title:hover { color: var(--accent-text); }
   gap: 8px 10px;
   padding: 9px 12px;
   container-type: inline-size;
+  /* container-type 会生成独立的层叠上下文：不提升层级，⋮ 菜单和推理提示会被下面
+     PDF 阅读区盖住。头部本来就不与正文重叠，这里只影响绘制顺序。 */
+  position: relative;
+  z-index: 20;
 }
 .pdf-doc-tabs {
   display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%;
@@ -1511,6 +1515,103 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 .btn-group .btn { border-radius: 0; margin-left: -1px; }
 .btn-group .btn:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); margin-left: 0; }
 .btn-group .btn:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+
+/* ---------- 「全文重译 ⋮」：一个胶囊里的两个热区 ----------
+ * 边框、圆角、底色都画在 .translate-split 上，里面两段按钮透明、无圆角，
+ * 中间只用一道内阴影当分界——不再是「两个各自带圆角的小胶囊拼一起」。
+ * 放在 .btn / .btn-group 之后定义，才能盖掉 .btn.sm 的 border-radius 与背景。 */
+.pdf-head-actions .translate-split {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  transition: border-color .15s;
+}
+.pdf-head-actions .translate-split:hover { border-color: var(--border-strong); }
+.pdf-head-actions .translate-split > .btn.sm.split-main,
+.pdf-head-actions .translate-split > .split-caret.translate-caret {
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+.pdf-head-actions .translate-split > .btn.sm.split-main { padding: 5px 9px 5px 11px; }
+.pdf-head-actions .translate-split > .split-caret.translate-caret {
+  min-width: 21px; padding: 0 5px;
+  font-size: 13px; line-height: 1; letter-spacing: 0;
+  display: grid; place-items: center;
+  /* 分界用内阴影而不是 border：不会多撑 1px 把胶囊顶开 */
+  box-shadow: inset 1px 0 0 var(--border);
+}
+.pdf-head-actions .translate-split > .btn.sm.split-main:hover,
+.pdf-head-actions .translate-split > .split-caret.translate-caret:hover { background: var(--surface-3); }
+.pdf-head-actions .translate-split > .split-caret.translate-caret[aria-expanded="true"] {
+  background: var(--accent-soft); color: var(--accent-text);
+}
+.pdf-head-actions .translate-split > .btn.sm.split-main:disabled { background: transparent; }
+
+/* 翻译选项菜单：和上面的胶囊**等宽等高**，打开时从右上角弹出——缩放+下移淡入，避免「啪」地跳出来。 */
+.more-menu.translate-menu {
+  /* .split 有 1px 边框，菜单相对它的 padding box 定位：左右各外扩 1px 才能正好压住胶囊边框，
+     宽高与胶囊完全一致（width/height 100% 拿到的是 padding box）。 */
+  top: calc(100% + 6px); right: -1px; left: -1px;
+  width: auto; height: calc(100% + 2px); min-width: 0; max-width: none;
+  padding: 2px;
+  transform-origin: top right;
+}
+.more-menu.translate-menu[hidden] { display: none; }
+.translate-split.is-open .translate-menu { animation: translate-menu-in .18s cubic-bezier(.22, .8, .28, 1) both; }
+@keyframes translate-menu-in {
+  from { opacity: 0; transform: translateY(-5px) scale(.94); }
+  to { opacity: 1; transform: none; }
+}
+.more-item.translate-reasoning {
+  display: flex; align-items: center; gap: 4px;
+  width: 100%; height: 100%; min-height: 0;
+  padding: 0 5px 0 6px; font-size: 12.5px; border-radius: 5px;
+}
+.more-item.translate-reasoning[disabled] { cursor: default; }
+/* 菜单项被脚本聚焦时不画 UA 的粗黑焦点框，键盘走到这里用淡底色表示位置 */
+.more-item.translate-reasoning:focus { outline: none; }
+.more-item.translate-reasoning:focus-visible { background: var(--accent-soft); color: var(--accent-text); }
+.more-item.translate-reasoning .translate-reasoning-label { white-space: nowrap; }
+/* 勾放在右侧：未勾选时只占位，不显示文字 */
+.more-item.translate-reasoning .reasoning-tick {
+  margin-left: auto; width: 11px; flex: 0 0 auto;
+  color: var(--accent-text); opacity: 0; transition: opacity .12s ease;
+}
+.more-item.translate-reasoning[aria-checked="true"] .reasoning-tick { opacity: 1; }
+/* 红圈叹号：圆和内文都用固定尺寸画，不依赖字体基线，「!」永远在圈心 */
+.reasoning-warn {
+  display: grid; place-items: center;
+  width: 13px; height: 13px; flex: 0 0 auto;
+  border: 1.4px solid var(--danger); border-radius: 50%;
+  color: var(--danger); cursor: help;
+}
+.reasoning-bang { display: flex; flex-direction: column; align-items: center; }
+.reasoning-bang::before {
+  content: ''; width: 1.5px; height: 4.2px; border-radius: 1px; background: currentColor;
+}
+.reasoning-bang::after {
+  content: ''; width: 1.5px; height: 1.5px; border-radius: 50%;
+  margin-top: 1px; background: currentColor;
+}
+/* 提示只在鼠标停在叹号上时展开（JS 挂 is-open），出现在菜单**右侧**、与菜单垂直居中 */
+.reasoning-tip {
+  position: absolute; left: calc(100% + 8px); right: auto; top: -8px; z-index: 60;
+  width: 186px; padding: 7px 9px; border-radius: var(--radius-sm);
+  background: var(--surface); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-2); color: var(--text);
+  font-size: 12px; font-weight: 400; line-height: 1.5; text-align: left;
+  white-space: normal;
+  visibility: hidden; opacity: 0; transform: translateX(-4px);
+  transition: opacity .13s ease, transform .13s ease;
+  pointer-events: none;
+}
+.reasoning-tip b { font-weight: 700; }
+.reasoning-tip.is-open { visibility: visible; opacity: 1; transform: none; }
+/* 面板太窄时右边放不下（会顶出视口），退回菜单下方 */
+@container (max-width: 560px) {
+  .reasoning-tip { left: auto; right: 0; top: calc(100% + 6px); transform: translateY(-3px); }
+}
+
 
 /* ---------- 内容区 ---------- */
 /* 浏览型页面（书库、搜索、时间线）尽量用满宽屏 */

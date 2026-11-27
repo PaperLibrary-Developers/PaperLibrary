@@ -149,8 +149,9 @@ export function buildSummaryAndAi ({
       toast(res.translated === false ? '原文已经是中文，直接用原文' : '已生成并保存')
       summaryZhMeta.style.color = 'var(--accent-text)'
     } catch (err) {
-      summaryZhMeta.textContent = '失败：' + err.message
-      summaryZhMeta.style.color = 'var(--danger)'
+      // 失败统一走右下角 toast，不在页面上留一行红字
+      summaryZhMeta.textContent = ''
+      summaryZhMeta.style.color = ''
       toast('失败：' + err.message, 'error')
     } finally {
       btn.removeAttribute('disabled')
@@ -441,8 +442,9 @@ export function buildSummaryAndAi ({
       paper.aiSummary = acc
       renderFtState()
     } catch (err) {
-      aiStatus.textContent = '失败：' + err.message
-      aiStatus.style.color = 'var(--danger)'
+      // 同上：只在右下角提示，页面上不再留红字
+      aiStatus.textContent = ''
+      aiStatus.style.color = ''
       if (!acc) renderAiSummary('')
       toast('生成失败：' + err.message, 'error')
     } finally {

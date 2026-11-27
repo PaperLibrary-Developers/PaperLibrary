@@ -105,6 +105,68 @@ class SmokeTest(unittest.TestCase):
         finally:
             self.fx.json("PUT", path, {"translationConcurrency": 64})
 
+    def test_translation_reasoning_switch_persists_and_is_boolean_only(self):
+        path = "/api/ai/settings"
+        self.assertFalse(self.fx.json("GET", path)[1]["settings"]["translationReasoning"])
+        try:
+            status, data = self.fx.json("PUT", path, {"translationReasoning": True})
+            self.assertEqual(status, 200)
+            self.assertTrue(data["settings"]["translationReasoning"])
+            self.assertTrue(LLM(self.fx.data_dir).public_settings()["translationReasoning"])
+            # 「false」这种字符串不能被当成 True 静默写进去
+            for invalid in ("false", "true", 1, 0, None):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(self.fx.json("PUT", path, {"translationReasoning": invalid})[0], 400)
+            # 关掉以后仍然留在文件里（默认值 false 也要能写回）
+            self.assertEqual(self.fx.json("PUT", path, {"translationReasoning": False})[0], 200)
+            self.assertFalse(LLM(self.fx.data_dir).public_settings()["translationReasoning"])
+        finally:
+            self.fx.json("PUT", path, {"translationReasoning": False})
+
+    def test_translation_status_reports_preflight_reason_when_unconfigured(self):
+        status, data = self.fx.json("POST", "/api/papers", {"title": "Preflight sample"})
+        self.assertEqual(status, 201)
+        paper_id = data["paper"]["id"]
+        with patch.object(self.fx.services.llm, "translate_problem", return_value="还没有填写 API 密钥"), \
+                patch.object(self.fx.services.mineru, "ready", return_value=True):
+            preflight = self.fx.json("GET", "/api/papers/" + paper_id + "/translation")[1]["translation"]["preflight"]
+        self.assertEqual(preflight, {"ok": False, "reason": "还没有填写 API 密钥", "warning": ""})
+        with patch.object(self.fx.services.llm, "translate_problem", return_value=""), \
+                patch.object(self.fx.services.mineru, "ready", return_value=True):
+            preflight = self.fx.json("GET", "/api/papers/" + paper_id + "/translation")[1]["translation"]["preflight"]
+        self.assertEqual(preflight, {"ok": True, "reason": "", "warning": ""})
+
+    def test_missing_mineru_only_warns_and_never_blocks_translation(self):
+        """MinerU 是可选件：没配置只降级本地版面，preflight 仍为 ok。"""
+        status, data = self.fx.json("POST", "/api/papers", {"title": "MinerU optional"})
+        self.assertEqual(status, 201)
+        paper_id = data["paper"]["id"]
+        with patch.object(self.fx.services.llm, "translate_problem", return_value=""), \
+                patch.object(self.fx.services.mineru, "ready", return_value=False):
+            preflight = self.fx.json("GET", "/api/papers/" + paper_id + "/translation")[1]["translation"]["preflight"]
+        self.assertTrue(preflight["ok"])
+        self.assertEqual(preflight["reason"], "")
+        self.assertIn("降级为本地版面", preflight["warning"])
+
+    def test_translation_preflight_reasons_cover_missing_and_broken_config(self):
+        llm = LLM(self.fx.data_dir)
+        saved = dict(llm.settings)
+        try:
+            llm.settings.update({"apiKey": "sk-selftest-1234567890"})
+            self.assertEqual(llm.translate_problem(), "")
+            for patch_settings, expected in (
+                ({"baseURL": ""}, "接口地址"),
+                ({"baseURL": "api.deepseek.com/v1"}, "http"),
+                ({"apiKey": ""}, "API 密钥"),
+            ):
+                with self.subTest(expected=expected):
+                    probe = dict(saved, apiKey="sk-selftest-1234567890")
+                    probe.update(patch_settings)
+                    llm.settings = probe
+                    self.assertIn(expected, llm.translate_problem())
+        finally:
+            llm.settings = saved
+
     def test_translation_recovers_interrupted_job_and_cancel_preserves_pdf(self):
         import pymupdf
 

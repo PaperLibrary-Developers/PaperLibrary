@@ -55,6 +55,9 @@ DEFAULT_SETTINGS = {
     "temperature": 0.3,
     "maxTokens": DEFAULT_MAX_TOKENS,
     "translationConcurrency": MAX_TRANSLATION_CONCURRENCY,
+    # 翻译的「开启推理」（阅读器里「全文重译 ⋮」菜单）。默认关闭：
+    # 它只是把「本次请求要推理」这个意图传到请求构造层，具体服务商字段见 _reasoning_fields。
+    "translationReasoning": False,
     "promptTemplate": "\n".join([
         "你是一名严谨的科研助手。请阅读文献题录和提供的正文、补充材料，输出结构化的中文总结。",
         "",
@@ -204,6 +207,7 @@ class LLM:
             self.settings.update(raw)
         if not valid_translation_concurrency(self.settings["translationConcurrency"]):
             self.settings["translationConcurrency"] = MAX_TRANSLATION_CONCURRENCY
+        self.settings["translationReasoning"] = bool(self.settings.get("translationReasoning"))
         if load_secret_field(self.settings, "apiKey") and self.file.is_file():
             try:
                 self.save()
@@ -225,6 +229,7 @@ class LLM:
             "temperature": self.settings.get("temperature"),
             "maxTokens": self.settings.get("maxTokens"),
             "translationConcurrency": self.settings["translationConcurrency"],
+            "translationReasoning": bool(self.settings.get("translationReasoning")),
             "promptTemplate": self.settings.get("promptTemplate"),
             "autoSummaryZh": self.settings.get("autoSummaryZh") is not False,
             "hasKey": bool(key),
@@ -259,6 +264,11 @@ class LLM:
             if not valid_translation_concurrency(value):
                 raise ValueError(f"翻译最高并发数须为 1–{MAX_TRANSLATION_CONCURRENCY} 的整数")
             nxt["translationConcurrency"] = value
+        if "translationReasoning" in patch:
+            value = patch["translationReasoning"]
+            if not isinstance(value, bool):
+                raise ValueError("开启推理只接受 true / false")
+            nxt["translationReasoning"] = value
         if patch.get("autoSummaryZh") is not None:
             nxt["autoSummaryZh"] = bool(patch.get("autoSummaryZh"))
         explicit_new_key = False
@@ -296,6 +306,30 @@ class LLM:
 
     def install_hint(self):
         return "还没有配置大模型：到「设置 → API服务 → 大模型」填入 API Key（或切到本地 Ollama）"
+
+    def translate_problem(self):
+        """翻译前的大模型自检：返回不可用的原因（空串=可用）。
+
+        只读本地配置、不发网络请求：字段缺失、接口地址不可解析或不是 http(s)、缺密钥。
+        「密钥填了但被服务端拒绝」这类问题只能在真正调用后才知道，由翻译任务的失败状态带回。
+        """
+        base_url = str(self.settings.get("baseURL") or "").strip()
+        model = str(self.settings.get("model") or "").strip()
+        if not base_url or not model:
+            return "还没有填写接口地址或模型名称（设置 → API服务 → 大模型）"
+        try:
+            parts = urlsplit(base_url)
+        except ValueError:
+            return "接口地址无法解析（设置 → API服务 → 大模型）"
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return "接口地址无效，要以 http:// 或 https:// 开头（设置 → API服务 → 大模型）"
+        if not LOCAL_URL_RE.match(base_url) and not str(self.settings.get("apiKey") or "").strip():
+            return "还没有填写 API 密钥（设置 → API服务 → 大模型）"
+        return ""
+
+    def reasoning_enabled(self):
+        """翻译的「开启推理」开关（默认关闭，跟着 settings.json 持久化）。"""
+        return bool(self.settings.get("translationReasoning"))
 
     # ---------- 协议分支：OpenAI 兼容 / Anthropic ----------
     def _is_anthropic(self):
@@ -351,14 +385,35 @@ class LLM:
             }
             if system:
                 payload["system"] = system
-            return payload
-        return {
-            "model": self.settings.get("model"),
-            "stream": bool(stream),
-            "temperature": temperature if temperature else 0.3,
-            "max_tokens": int(max_tokens),
-            "messages": list(messages or []),
-        }
+        else:
+            payload = {
+                "model": self.settings.get("model"),
+                "stream": bool(stream),
+                "temperature": temperature if temperature else 0.3,
+                "max_tokens": int(max_tokens),
+                "messages": list(messages or []),
+            }
+        # 「开启推理」的接入点：只有调用方显式要求（翻译任务勾选了开关）才会走到这里，
+        # 其它调用（总结/问答/识图）行为完全不变。
+        if opts.get("reasoning"):
+            payload.update(self._reasoning_fields(payload))
+        return payload
+
+    def _reasoning_fields(self, payload):
+        """把「开启推理」翻译成所选服务商的请求字段；默认返回空字典。
+
+        Nexus 目前把这个开关做到「请求构造层之前都通了」：UI → settings.json →
+        Translator → translate_blocks → 每个文本块的 chat() 调用都会带上 reasoning=True，
+        但还没有给任何服务商下发私有参数，避免给不认识该字段的 OpenAI 兼容服务发 400。
+
+        接某个服务商时只需在这里按 payload 判断返回对应字段，例如：
+          · OpenAI o 系列 / GPT-5：{"reasoning_effort": "high"}
+          · Anthropic：{"thinking": {"type": "enabled", "budget_tokens": 4096}}  ← 同时 temperature 必须是 1
+          · 通义千问（兼容模式）：{"enable_thinking": True}
+          · DeepSeek：推理强度目前只能靠切模型名（deepseek-reasoner），无独立参数
+        注意返回的字段会原样并入请求体，务必先确认目标服务接受它。
+        """
+        return {}
 
     def _open(self, payload, timeout_ms):
         """POST 到对应协议的对话端点，返回可读的响应对象；错误统一折成 LLMError。"""
