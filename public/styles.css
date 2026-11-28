@@ -152,6 +152,34 @@ html::-webkit-scrollbar-button,
 .chat-scroll::-webkit-scrollbar-button,
 .lv-pdf-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 
+/* ---------- 滚动条预留（scrollbar-gutter: stable） ----------
+   本机的滚动条是「占位式」的（10px，不算绘制在内容之上），所以一个容器在「不出滚动条」和
+   「出滚动条」之间切换时，内容区会突然窄 10px：
+     · 页面级最明显——html 的 clientWidth 从 1440 变 1430，.main 跟着窄 10px，
+       居中的 .content 整体左移 5px，切栏/展开面板时整屏「抖一下」；
+     · 面板内部同理，右对齐的计数、居中的 PDF 页、靠右的按钮都会横跳。
+   这里给所有纵向滚动容器固定预留滚动条的位置：没有滚动条时也按「有」来排版，
+   出现滚动条的瞬间布局不变，跳变消失。
+   新增滚动容器（overflow-y: auto|scroll）时，记得把它加进这个列表。 */
+html,
+.sidebar,
+.side-folders .fld-tree,
+.fld-left,
+.cw-log,
+.cp-log,
+.ai-scroll,
+.chat-scroll,
+.chat-q-list,
+.tag-suggest,
+#facet-panel .panel-body,
+#web-facet-panel .panel-body,
+.panel.compact .panel-body.more-body,
+.cmp-scroll,
+.fig-modal-img,
+.cite-text {
+  scrollbar-gutter: stable;
+}
+
 /* ---------- 启动占位 ---------- */
 .app-loading {
   position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;

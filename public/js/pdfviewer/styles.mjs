@@ -24,7 +24,7 @@ export const STYLE_TEXT = `
 .lv-pdf-translation-preview h3, .lv-pdf-translation-preview h4 { margin: 0; }
 .lv-pdf-translation-preview [hidden] { display: none; }
 .lv-pdf-translation-preview h4 { font-size: 13px; }
-.lv-pdf-region-preview-text { min-height: 0; overflow: auto; margin-block: 12px; }
+.lv-pdf-region-preview-text { min-height: 0; overflow: auto; margin-block: 12px; scrollbar-gutter: stable; }
 .lv-pdf-region-preview-text section + section {
   margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px;
 }
@@ -182,6 +182,9 @@ export const STYLE_TEXT = `
   background: var(--surface-2, #f8f7f3);
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong, #cfcabb) transparent;
+  /* 与全站一致：固定预留滚动条位置。翻到短页 / 关掉批注面板时滚动条会消失，
+     不留位的话居中的页面会横跳 5px。 */
+  scrollbar-gutter: stable;
   /* 把页面内容装进自己的层叠上下文：pdf.js 的 .linkAnnotation 带 z-index:12，
      不隔离时会盖过侧边的批注面板（z-index:3），点批注项会被文档超链接吃掉。
      隔离后页面里再高的 z-index 也只在滚动区内比较，面板/框选层/状态层正常压在页面之上。 */
@@ -349,6 +352,7 @@ export const STYLE_TEXT = `
   flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px;
   display: flex; flex-direction: column; gap: 4px;
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 .lv-pdf-viewer .lv-pdf-hit {
   display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left;
