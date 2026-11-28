@@ -3,7 +3,7 @@ import * as util from '../util.mjs'
 import { api } from '../api.mjs'
 import { notifyChanged as refreshFolders, parentOf } from '../folders.mjs'
 import { getState } from '../state/store.mjs'
-import { refreshMeta, render, savePrefs } from '../shell/app-api.mjs'
+import { go, refreshMeta, render, savePrefs } from '../shell/app-api.mjs'
 import { autoCheckEnabled, autoDownloadEnabled } from '../update-auto.mjs'
 import { isWebViewHost, requestInstall, fallbackInstallMessage } from '../update-install.mjs'
 import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
@@ -1193,49 +1193,43 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
     })
 
     /* 隐私提示：这段话是「数据会发给谁」，属于看一次就够、但必须能查到的东西。
-       平铺在表单底部会挤掉真正要填的参数，所以收进标题栏的琥珀色三角「⚠」：点开在图标右侧展开，
-       点页面别处或按 Esc 收起。监听只在打开期间挂着，页面重绘不会越积越多。 */
+       平铺在表单底部会挤掉真正要填的参数，所以收进标题栏的琥珀色三角「⚠」。
+       悬浮（或键盘聚焦）时在三角**右侧**浮出气泡，移开自动收起；气泡是绝对定位，
+       不占位、不挤动标题栏。三角本身贴着面板右边界，右边只剩一点窗宽，所以打开前先量一次：
+       右侧放不下就压窄，实在放不下再翻到左侧，保证气泡永远不出窗口。 */
     const privacyNote = h('div.privacy-note', {
-      hidden: '', role: 'note',
+      id: 'ai-privacy-note', role: 'note',
       // 气泡长在 <summary> 里：不挡冒泡的话，点文字、拖选都会把面板收起
-      onclick: ev => ev.stopPropagation()
+      onclick: ev => { ev.preventDefault(); ev.stopPropagation() }
     },
       '生成总结或提问时，文献题录、正文与补充材料（SI）的可提取全文会一次发给你选择的模型服务商。' +
       '问答请求也会发送已有的 AI 总结和近期对话。')
-    let privacyOutside = null
-    let privacyKey = null
-    function setPrivacyOpen (open) {
-      privacyNote.hidden = !open
-      privacyBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
-      privacyBtn.classList.toggle('on', !!open)
-      if (open) {
-        privacyOutside = ev => {
-          if (privacyNote.contains(ev.target) || privacyBtn.contains(ev.target)) return
-          setPrivacyOpen(false)
-        }
-        privacyKey = ev => { if (ev.key === 'Escape') setPrivacyOpen(false) }
-        document.addEventListener('click', privacyOutside)
-        document.addEventListener('keydown', privacyKey)
-      } else {
-        if (privacyOutside) document.removeEventListener('click', privacyOutside)
-        if (privacyKey) document.removeEventListener('keydown', privacyKey)
-        privacyOutside = null
-        privacyKey = null
-      }
-    }
     const privacyBtn = h('button.privacy-btn', {
       type: 'button',
-      title: '生成总结 / 提问时，哪些内容会被发出去',
+      // 不用 title：悬停时浏览器会再叠一个黑色原生提示，和右侧气泡重复
       'aria-label': '生成总结 / 提问时，哪些内容会被发出去',
-      'aria-expanded': 'false',
+      'aria-describedby': 'ai-privacy-note',
       // 标题栏在 <summary> 里：不挡住冒泡的话，点 ⚠ 会顺手把面板收起
       onclick: ev => {
         ev.preventDefault()
         ev.stopPropagation()
-        setPrivacyOpen(privacyNote.hidden)
       }
     }, h('span.privacy-mark', { 'aria-hidden': 'true' }, '!'))
     const privacyBox = h('span.privacy', privacyBtn, privacyNote)
+
+    /* 气泡落位：优先贴在三角右侧；右侧不足 160px 才翻到左边，宽度按可用空间收窄 */
+    function placePrivacyNote () {
+      const box = privacyBtn.getBoundingClientRect()
+      const gap = 9
+      const margin = 12
+      const rightSpace = window.innerWidth - box.right - gap - margin
+      const flip = rightSpace < 160
+      privacyNote.classList.toggle('is-left', flip)
+      const room = flip ? box.left - gap - margin : rightSpace
+      privacyNote.style.width = Math.round(Math.max(160, Math.min(340, room))) + 'px'
+    }
+    privacyBtn.addEventListener('mouseenter', placePrivacyNote)
+    privacyBtn.addEventListener('focus', placePrivacyNote)
 
     function readTranslationConcurrency () {
       if (fTranslationConcurrency.reportValidity()) return Number(fTranslationConcurrency.value)
@@ -1791,9 +1785,18 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
       }
     }, '全部展开')
 
+    /* 返回键：与文献详情页、新增文献页、深度分析页同一枚（btn.sm.ghost「← 返回」），
+       放在标题上方一行；有历史就回上一个页面（从哪个页面进来就回哪里），
+       没有历史（直接打开设置页）才退回全部文献。 */
+    const backBtn = h('button.btn.sm.ghost', {
+      type: 'button',
+      onclick: () => (history.length > 1 ? history.back() : go('#/'))
+    }, '← 返回')
+
     outlet.replaceChildren(h('div.content.detail.settings',
       h('div.page-head',
-        h('div',
+        h('div', { style: { display: 'grid', gap: '6px' } },
+          h('div', backBtn),
           h('div.page-title', '设置与备份'),
           libraryStats
         ),

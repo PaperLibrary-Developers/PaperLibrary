@@ -3031,16 +3031,18 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
 }
 .panel.sub[open] > .panel-head .sub-mark { transform: rotate(180deg); }
 
-/* ---------- 设置页 · 大模型：隐私提示（⚠ 展开） ----------
-   「数据会发给谁」看一次就够，平铺在表单底部会挤掉真正要填的参数，
-   所以收进标题栏：黄色 ⚠ 点一下，在图标右侧展开这段文字，点别处 / Esc 收起。 */
-.privacy { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+/* ---------- 设置页 · 大模型：隐私提示（⚠ 右侧悬浮气泡） ----------
+   「数据会发给谁」看一次就够，平铺在表单底部会挤掉真正要填的参数，所以收进标题栏的琥珀三角。
+   鼠标停在三角上（或键盘 Tab 到三角上）就在**三角右侧**浮出气泡，移开自动收起，不用点一下。
+   气泡是绝对定位：不占位、不挤动标题栏，也不改变表单布局；宽度由 JS 按右侧可用空间算，
+   右侧真的放不下时才翻到左边（.is-left）。 */
+.privacy { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 /* 图标不用「⚠」这个字符：U+26A0 走的是细线字形，13px 下淡得像个装饰；
    带 VS16 的彩色 emoji 在 WebView 里又不一定生效。这里用实心琥珀三角 + 白色「!」，
    深浅主题都清楚，也和 --star 的金色呼应。按钮盒子本身不裁切，焦点框还能正常画。 */
 .privacy-btn {
   flex: none; position: relative; width: 20px; height: 17px; padding: 0;
-  border: 0; background: transparent; cursor: pointer;
+  border: 0; background: transparent; cursor: help;
 }
 .privacy-mark {
   position: absolute; inset: 0; display: grid; place-items: center;
@@ -3050,19 +3052,46 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
   font-size: 10.5px; font-weight: 700; line-height: 1;
   transition: background .15s;
 }
-.privacy-btn:hover .privacy-mark,
-.privacy-btn.on .privacy-mark { background: color-mix(in srgb, var(--star) 78%, #000); }
+.privacy-btn:hover .privacy-mark { background: color-mix(in srgb, var(--star) 78%, #000); }
 .privacy-btn:focus-visible { outline: 2px solid var(--star); outline-offset: 3px; border-radius: 4px; }
 .privacy-note {
-  flex: 0 1 auto; min-width: 0; max-width: 430px;
+  position: absolute; left: calc(100% + 9px); top: -6px; z-index: 50;
+  display: none;                 /* 收起时 display:none：绝对定位的隐藏盒子仍会把页面撑出横向滚动条 */
+  width: 240px;                 /* JS 会按右侧剩余空间改写 */
   padding: 8px 11px; border-radius: var(--radius-sm);
-  font-size: 12.5px; line-height: 1.65; font-weight: 400; color: var(--text);
+  font-size: 12.5px; line-height: 1.65; font-weight: 400; color: var(--text); text-align: left;
   background: color-mix(in srgb, var(--star) 10%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--star) 40%, var(--border));
+  box-shadow: var(--shadow-2);
   overflow-wrap: anywhere;
 }
-/* 作者样式里的 display 会盖住浏览器给的 [hidden]，这条必须显式写 */
-.privacy-note[hidden] { display: none; }
+/* 右侧空间不够时的兜底：翻到三角左边展开 */
+.privacy-note.is-left { left: auto; right: calc(100% + 9px); }
+/* 指向三角的小箭头：让气泡读起来是「长在这个三角上」，而不是贴在窗口边的一片字 */
+.privacy-note::before {
+  content: ''; position: absolute; left: -5px; top: 11px;
+  width: 8px; height: 8px; transform: rotate(45deg);
+  background: color-mix(in srgb, var(--star) 10%, var(--surface));
+  border-left: 1px solid color-mix(in srgb, var(--star) 40%, var(--border));
+  border-bottom: 1px solid color-mix(in srgb, var(--star) 40%, var(--border));
+}
+.privacy-note.is-left::before {
+  left: auto; right: -5px;
+  border-left: 0; border-bottom: 0;
+  border-right: 1px solid color-mix(in srgb, var(--star) 40%, var(--border));
+  border-top: 1px solid color-mix(in srgb, var(--star) 40%, var(--border));
+}
+/* 悬浮显示；键盘 Tab 到三角上（:focus-visible）也显示。
+   故意不用 :focus-within——鼠标点一下三角后按钮会拿到焦点，那样气泡会一直挂着不消失。 */
+.privacy:hover .privacy-note,
+.privacy-btn:focus-visible ~ .privacy-note {
+  display: block;
+  animation: privacy-note-in .14s ease both;
+}
+@keyframes privacy-note-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
 
 /* ---------- 设置页 · 大模型面板的版式 ----------
    分三组：连接（服务商 / 模型 / 地址 / 密钥）、生成参数（温度 / 输出 / 并发）、提示词。
