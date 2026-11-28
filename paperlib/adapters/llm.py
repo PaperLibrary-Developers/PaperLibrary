@@ -31,7 +31,7 @@ from paperlib.util import read_json, write_json_atomic
 # 兼容旧接口：public_settings["presets"] 仍给一份扁平预设（前端新版用 providerPresets）
 PRESETS = [
     {"id": "deepseek", "label": "DeepSeek（推荐，便宜、中文好）",
-     "baseURL": "https://api.deepseek.com/v1", "model": "deepseek-chat",
+     "baseURL": "https://api.deepseek.com/v1", "model": models_cfg.DEFAULT_MODEL_ID,
      "docs": "https://platform.deepseek.com/api_keys"},
     {"id": "anthropic", "label": "Claude（Anthropic，长文与推理强）",
      "baseURL": "https://api.anthropic.com/v1", "model": "claude-sonnet-4-5",
@@ -55,7 +55,7 @@ DEFAULT_SETTINGS = {
     "provider": "deepseek",
     "baseURL": "https://api.deepseek.com/v1",
     "apiKey": "",
-    "model": "deepseek-chat",
+    "model": models_cfg.DEFAULT_MODEL_ID,
     "temperature": 0.3,
     "maxTokens": DEFAULT_MAX_TOKENS,
     "translationConcurrency": MAX_TRANSLATION_CONCURRENCY,

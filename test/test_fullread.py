@@ -80,9 +80,12 @@ class FullReadRequestTests(AiTestBase):
 
         self.assertEqual(request.call_count, 3)
         summary_request, first_request, second_request = [call.args[0] for call in request.call_args_list]
+        # max_tokens 现在跟随当前模型的「最大输出」（默认 deepseek-flash 是 393216），
+        # 不再是写死的全局 128000
+        expected_max = services.llm.settings["maxTokens"]
         for payload in (summary_request, first_request, second_request):
             self.assertTrue(payload["stream"])
-            self.assertEqual(payload["max_tokens"], 128000)
+            self.assertEqual(payload["max_tokens"], expected_max)
             self.assertEqual(payload["messages"][0], summary_request["messages"][0])
         reference = summary_request["messages"][0]["content"]
         self.assertTrue(reference.endswith(

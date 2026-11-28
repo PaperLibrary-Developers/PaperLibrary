@@ -208,13 +208,14 @@ class LLMSettingsTests(AiTestBase):
 
     def test_update_semantics_and_persistence(self):
         llm = LLM(self.tmp)
-        llm.update({"apiKey": "sk-1234567890abcd", "model": "deepseek-chat"})
+        default_model = llm.settings["model"]
+        llm.update({"apiKey": "sk-1234567890abcd", "model": default_model})
         public = llm.public_settings()
         self.assertTrue(public["hasKey"])
         self.assertEqual(public["keyHint"], "sk-1…abcd")
         # 空串=不改；打码值也不能覆盖
         llm.update({"model": "", "apiKey": "sk-1…abcd", "baseURL": ""})
-        self.assertEqual(llm.settings["model"], "deepseek-chat")
+        self.assertEqual(llm.settings["model"], default_model)
         self.assertEqual(llm.settings["apiKey"], "sk-1234567890abcd")
         # None=清空，落盘
         llm.update({"apiKey": None})
@@ -224,13 +225,66 @@ class LLMSettingsTests(AiTestBase):
 
         # 清空后兜底补回默认值，模型不至于彻底不可用
         llm.update({"model": None, "baseURL": None})
-        self.assertEqual(llm.settings["model"], "deepseek-chat")
+        self.assertEqual(llm.settings["model"], default_model)
         self.assertEqual(llm.settings["baseURL"], "https://api.deepseek.com/v1")
 
     def test_anthropic_preset_is_offered(self):
         ids = [item["id"] for item in PRESETS]
         self.assertIn("anthropic", ids)
         self.assertIn("deepseek", ids)
+
+    def test_fresh_install_uses_deepseek_flash_default(self):
+        """出厂默认：deepseek-flash + 1M 上下文 / 384K 输出 / 支持图片 + 开推理 high 档。"""
+        llm = LLM(self.tmp)
+        public = llm.public_settings()
+        self.assertEqual(public["model"], "deepseek-flash")
+        model = public["providers"][0]["models"][0]
+        self.assertEqual((model["contextWindow"], model["maxOutput"]), (1048576, 393216))
+        self.assertEqual(model["inputTypes"], ["text", "image"])
+        self.assertTrue(model["reasoning"]["enabled"])
+        self.assertEqual(model["reasoning"]["level"], "high")
+        self.assertEqual([x["level"] for x in model["reasoning"]["levels"]],
+                         ["off", "low", "high", "max"])
+        # 出厂带 flash + pro 两个模型，当前选中的仍是 flash
+        self.assertEqual([m["id"] for m in public["providers"][0]["models"]],
+                         ["deepseek-flash", "deepseek-v4-pro"])
+        self.assertEqual(public["activeModel"], {"provider": "deepseek", "model": "deepseek-flash"})
+        pro = public["providers"][0]["models"][1]
+        self.assertEqual((pro["contextWindow"], pro["maxOutput"]), (1048576, 393216))
+        self.assertEqual(pro["inputTypes"], ["text", "image"])
+        # 输出上限跟着当前模型走，不再是旧的 128000
+        self.assertEqual(public["maxTokens"], 393216)
+        self.assertTrue(public["reasoningAvailable"])
+        payload = llm._payload({}, [{"role": "user", "content": "hi"}], False)
+        self.assertEqual(payload["reasoning_effort"], "high")
+
+    def test_upgrade_swaps_untouched_default_but_keeps_user_choice(self):
+        """升级只替换「完全没动过」的出厂默认，用户自己选的模型 / 换过的地址都保留。"""
+        cases = [
+            # (落盘配置, 期望模型, 期望地址)
+            ({"model": "deepseek-chat", "baseURL": "https://api.deepseek.com/v1"},
+             "deepseek-flash", "https://api.deepseek.com/v1"),
+            # 填了密钥但仍用默认模型：也算没动过模型，跟着升级（密钥保留）
+            ({"model": "deepseek-chat", "baseURL": "https://api.deepseek.com/v1", "apiKey": "sk-user-1"},
+             "deepseek-flash", "https://api.deepseek.com/v1"),
+            # 自己换过模型：保留
+            ({"model": "deepseek-reasoner", "baseURL": "https://api.deepseek.com/v1"},
+             "deepseek-reasoner", "https://api.deepseek.com/v1"),
+            # 自己换过地址：保留
+            ({"model": "deepseek-chat", "baseURL": "https://proxy.example.com/v1"},
+             "deepseek-chat", "https://proxy.example.com/v1"),
+        ]
+        for raw, model, base_url in cases:
+            with self.subTest(raw=raw):
+                path = self.tmp / "settings.json"
+                path.write_text(json.dumps(dict({"provider": "deepseek"}, **raw)), encoding="utf-8")
+                llm = LLM(self.tmp)
+                self.assertEqual(llm.settings["model"], model)
+                self.assertEqual(llm.settings["baseURL"], base_url)
+                if model == "deepseek-flash":
+                    self.assertEqual(llm.settings["maxTokens"], 393216)
+                if raw.get("apiKey"):
+                    self.assertTrue(llm.settings["apiKey"])
 
 
 class AnthropicProtocolTests(AiTestBase):
@@ -754,7 +808,8 @@ class ReasoningFlowTests(AiTestBase):
         self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
         llm.update({"activeModel": {"provider": "acme", "model": "acme-1"}})
         self.assertEqual(llm.public_settings()["reasoningLevel"], "high")
-        llm.update({"activeModel": {"provider": "deepseek", "model": "deepseek-chat"}})
+        deepseek_model = llm.settings["providers"][0]["models"][0]["id"]
+        llm.update({"activeModel": {"provider": "deepseek", "model": deepseek_model}})
         self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
 
     def test_reasoning_available_reflects_switch_and_level(self):
@@ -776,10 +831,10 @@ class ModelCatalogTests(AiTestBase):
         llm = LLM(self.tmp)
         public = llm.public_settings()
         self.assertEqual([p["id"] for p in public["providers"]], ["deepseek"])
-        self.assertEqual(public["activeModel"], {"provider": "deepseek", "model": "deepseek-chat"})
+        self.assertEqual(public["activeModel"], {"provider": "deepseek", "model": llm.settings["model"]})
         # 扁平字段仍然镜像当前模型，历史调用点不用改
         self.assertEqual((llm.settings["model"], llm.settings["protocol"]),
-                         ("deepseek-chat", "openai-chat"))
+                         (llm.settings["model"], "openai-chat"))
 
     def test_providers_roundtrip_masks_keys_and_keeps_them(self):
         llm = LLM(self.tmp)
@@ -818,7 +873,7 @@ class ModelCatalogTests(AiTestBase):
         llm.update({"activeModel": {"provider": "anthropic", "model": "claude-test"}})
         self.assertEqual((llm.settings["model"], llm.settings["apiKey"]), ("claude-test", "sk-ant-2222"))
         # 切回去：两个服务商的密钥都还在，没有被「换地址就清密钥」误伤
-        llm.update({"activeModel": {"provider": "deepseek", "model": "deepseek-chat"}})
+        llm.update({"activeModel": {"provider": "deepseek", "model": providers[0]["models"][0]["id"]}})
         self.assertEqual(llm.settings["apiKey"], "sk-deep-1111")
         self.assertEqual([p["apiKey"] for p in llm.settings["providers"]],
                          ["sk-deep-1111", "sk-ant-2222"])
@@ -833,7 +888,8 @@ class ModelCatalogTests(AiTestBase):
         llm.update({"activeModel": {"provider": "acme", "model": "acme-1"}})
         # 删掉 acme 后，activeModel 自动回退到还剩的那个服务商的第一个模型
         public = llm.update({"providers": [p for p in providers if p["id"] != "acme"]})
-        self.assertEqual(public["activeModel"], {"provider": "deepseek", "model": "deepseek-chat"})
+        self.assertEqual(public["activeModel"],
+                         {"provider": "deepseek", "model": providers[0]["models"][0]["id"]})
 
     def test_unknown_active_model_is_rejected(self):
         llm = LLM(self.tmp)
@@ -879,14 +935,15 @@ class ModelCatalogTests(AiTestBase):
         # 切到另一个模型：它记着自己的 low，切回来还是 low（互不影响）
         llm.update({"activeModel": {"provider": "acme", "model": "acme-1"}})
         self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
-        llm.update({"activeModel": {"provider": "deepseek", "model": "deepseek-chat"}})
+        deepseek_model = llm.settings["providers"][0]["models"][0]["id"]
+        llm.update({"activeModel": {"provider": "deepseek", "model": deepseek_model}})
         self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
         llm.update({"reasoningLevel": "high"})
         llm.update({"activeModel": {"provider": "acme", "model": "acme-1"}})
         self.assertEqual(llm.public_settings()["reasoningLevel"], "low")   # acme 没被改成 high
 
         # off 档：一个推理字段都不发（但模型仍然是「可用」的）
-        llm.update({"activeModel": {"provider": "deepseek", "model": "deepseek-chat"}})
+        llm.update({"activeModel": {"provider": "deepseek", "model": deepseek_model}})
         llm.update({"reasoningLevel": "off"})
         payload = llm._payload({}, [{"role": "user", "content": "hi"}], False)
         self.assertNotIn("reasoning_effort", payload)
@@ -913,6 +970,11 @@ class ModelCatalogTests(AiTestBase):
 
     def test_reasoning_unavailable_when_model_has_no_levels(self):
         llm = LLM(self.tmp)
+        # 出厂默认是「开推理、high 档」，先把它关掉再验证「不可用」分支
+        providers = self.presets(llm)
+        providers[0]["models"][0]["reasoning"] = {
+            "enabled": False, "level": "off", "levels": [{"level": "off", "value": "none"}]}
+        llm.update({"providers": providers})
         self.assertFalse(llm.public_settings()["reasoningAvailable"])
         payload = llm._payload({"reasoning": True}, [{"role": "user", "content": "hi"}], False)
         self.assertNotIn("reasoning_effort", payload)

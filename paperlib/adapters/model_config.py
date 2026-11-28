@@ -36,6 +36,57 @@ REASONING_LEVELS = ["off", "minimal", "low", "medium", "high", "max"]
 PROVIDER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 INPUT_TYPES = ("text", "image")
 
+# 开局默认模型：第一次启动、或老配置里只有「默认值」时用它。
+# 以前默认 deepseek-chat（64K 上下文 / 8K 输出，纯文本），现在换成 flash：
+# 1M 上下文、384K 输出、支持图片。参数按 DeepSeek 官方模型页的数值填。
+DEFAULT_MODEL_ID = "deepseek-flash"
+DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
+# 出厂默认的档位表：off/low/high/max 四档，档位名直接就是该协议认的参数值。
+# 默认「开启推理、用 high」——deepseek-flash 是推理型模型，开局就用它擅长的模式。
+DEFAULT_DEEPSEEK_REASONING = {
+    "enabled": True,
+    "level": "high",
+    "levels": [
+        {"level": "off", "value": "none"},
+        {"level": "low", "value": "low"},
+        {"level": "high", "value": "high"},
+        {"level": "max", "value": "max"},
+    ],
+}
+DEFAULT_DEEPSEEK_MODEL = {
+    "id": "deepseek-flash", "name": "deepseek-flash",
+    "contextWindow": 1048576, "maxOutput": 393216,
+    "inputTypes": ["text", "image"],
+    "reasoning": DEFAULT_DEEPSEEK_REASONING,
+}
+# 出厂带两个模型：flash（快、便宜，默认选中）与 pro（更强）。参数同 flash，
+# 显式的 name 让列表里两个条目不会因为 id 不同却同名而看起来像重复。
+DEFAULT_DEEPSEEK_PRO_MODEL = {
+    "id": "deepseek-v4-pro", "name": "deepseek-v4-pro",
+    "contextWindow": 1048576, "maxOutput": 393216,
+    "inputTypes": ["text", "image"],
+    "reasoning": DEFAULT_DEEPSEEK_REASONING,
+}
+DEFAULT_DEEPSEEK_MODELS = [DEFAULT_DEEPSEEK_MODEL, DEFAULT_DEEPSEEK_PRO_MODEL]
+# 上一版的默认模型：只在「用户完全没动过默认配置」时替换，不要覆盖用户自己选的模型
+LEGACY_DEFAULT_MODELS = {"deepseek-chat"}
+
+
+def is_default_model_id(model_id):
+    """模型名是否就是「出厂默认」（上一版的或这一版的）。"""
+    return str(model_id or "").strip() in LEGACY_DEFAULT_MODELS | {DEFAULT_MODEL_ID, ""}
+
+
+def is_untouched_default(model_id, base_url):
+    """配置是否仍是出厂默认（用户从没改过模型）。
+
+    判据：模型名是默认的其中一个，且地址还是 DeepSeek 官方地址。
+    这样升级能自动用上新默认模型，而真正自己选了模型 / 换了地址的人不会被悄悄改掉。
+    """
+    return (is_default_model_id(model_id)
+            and str(base_url or "").strip().rstrip("/") == DEFAULT_DEEPSEEK_BASE_URL)
+
 # 预设服务商：只提供「地址 + 协议 + 一个能跑的默认模型」，密钥仍然要用户自己填。
 # models 里的字段与自定义模型同构，添加预设时直接抄过去即可。
 PROVIDER_PRESETS = [
@@ -43,9 +94,7 @@ PROVIDER_PRESETS = [
         "id": "deepseek", "name": "DeepSeek", "protocol": "openai-chat",
         "baseURL": "https://api.deepseek.com/v1",
         "docs": "https://platform.deepseek.com/api_keys",
-        "models": [{"id": "deepseek-chat", "name": "deepseek-chat",
-                    "contextWindow": 64000, "maxOutput": 8192,
-                    "inputTypes": ["text"]}],
+        "models": [dict(m) for m in DEFAULT_DEEPSEEK_MODELS],
     },
     {
         "id": "anthropic", "name": "Claude（Anthropic）", "protocol": "anthropic-messages",
@@ -220,7 +269,9 @@ def preset_provider(preset_id, existing_ids=()):
         "protocol": preset["protocol"],
         "baseURL": preset["baseURL"],
         "docs": preset["docs"],
-        "models": [dict(item, reasoning=default_reasoning(item["id"], preset["protocol"]))
+        # 预设自带推理配置时用它（DeepSeek 预设默认开 high），否则给该协议的通用档位
+        "models": [dict(item, reasoning=item.get("reasoning")
+                        or default_reasoning(item["id"], preset["protocol"]))
                    for item in preset["models"]],
     })
 
@@ -401,6 +452,19 @@ def provider_from_legacy(settings):
     pid = str(settings.get("provider") or "default").strip().lower() or "default"
     preset = PRESET_BY_ID.get(pid)
     protocol = "anthropic-messages" if pid == "anthropic" else (preset["protocol"] if preset else "openai-chat")
+    # 上一版的出厂默认 —— 说明用户从没选过模型，直接升级成新默认（参数一起换掉），
+    # 而不是把 deepseek-chat 原样搬过来。用户自己配过的模型一律保留。
+    if is_untouched_default(model_id, base_url):
+        return normalize_provider({
+            "id": pid if PROVIDER_ID_RE.match(pid) else "deepseek",
+            "name": preset["name"] if preset else "DeepSeek",
+            "preset": pid if preset else "deepseek",
+            "protocol": preset["protocol"] if preset else "openai-chat",
+            "baseURL": base_url,
+            "apiKey": str(settings.get("apiKey") or ""),
+            "docs": preset["docs"] if preset else "",
+            "models": [dict(m) for m in DEFAULT_DEEPSEEK_MODELS],
+        })
     return normalize_provider({
         "id": pid if PROVIDER_ID_RE.match(pid) else "default",
         "name": preset["name"] if preset else (pid or "默认服务商"),

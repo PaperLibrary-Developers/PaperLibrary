@@ -55,7 +55,7 @@ function openModelDialog ({ model, protocol, onSave, canRemove }) {
     draft.reasoning.levels = defaultLevels(protocol)
   }
 
-  const fId = h('input.input', { type: 'text', value: draft.id || '', placeholder: 'deepseek-v4.1-flash-1017' })
+  const fId = h('input.input', { type: 'text', value: draft.id || '', placeholder: 'deepseek-flash' })
   const fName = h('input.input', { type: 'text', value: draft.name || '', placeholder: '显示名称（可留空）' })
   const fCtx = h('input.input', { type: 'text', inputmode: 'numeric', value: draft.contextWindow ? String(draft.contextWindow) : '', placeholder: '1M / 128000' })
   const fOut = h('input.input', { type: 'text', inputmode: 'numeric', value: draft.maxOutput ? String(draft.maxOutput) : '', placeholder: '384K / 8192' })

@@ -112,7 +112,7 @@ export const FAQ_GROUPS = [
     items: [
       {
         q: 'AI 总结 / 对话为什么是灰的？',
-        a: '这两项需要大模型：到「设置 → API服务 → 大模型」填服务商、模型 id（例如 deepseek-chat）、接口地址和 API Key，保存并测试。没有配置时，检索、分类、横向对比、图表、导出都不受影响。',
+        a: '这两项需要大模型：到「设置 → API服务 → 大模型」选一个服务商、填 API Key（模型 id 与地址会带默认值，例如 deepseek-flash），保存并测试。没有配置时，检索、分类、横向对比、图表、导出都不受影响。',
         keywords: ['ai', '总结', '对话', '灰', '大模型', 'key', '配置'],
         links: [{ label: '去设置', hash: '#/settings' }]
       },
