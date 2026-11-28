@@ -63,6 +63,7 @@ ROUTES = [
     # ---------------- 设置（方法不匹配时自己回 405） ----------------
     {"name": "prefs", "methods": ("*",), "pattern": "/api/prefs", "handler": settings.prefs},
     {"name": "ai-settings", "methods": ("*",), "pattern": "/api/ai/settings", "handler": settings.ai_settings},
+    {"name": "ai-models", "methods": ("POST",), "pattern": "/api/ai/models", "handler": ai.models},
     {"name": "sources-settings", "methods": ("*",), "pattern": "/api/sources/settings", "handler": settings.sources_settings},
     {"name": "websearch-settings", "methods": ("*",), "pattern": "/api/websearch/settings", "handler": settings.websearch_settings},
     {"name": "mineru-settings", "methods": ("*",), "pattern": "/api/mineru/settings", "handler": settings.mineru_settings},

@@ -36,6 +36,8 @@ BODIES = {
     "papers-cleanup-duplicates": {},
     "papers-summary-zh-batch": {},
     "ai-settings-put": {},
+    # 用不存在的服务商：只验证 404 分支，不触发真正的外网请求
+    "ai-models": {"providerId": "no-such-provider"},
     "ai-summarize": {"paperId": "0000000000000000"},
     "ai-summarize-sync": {"paperId": "0000000000000000"},
     "ai-summarize-sync-missing": {"paperId": "0000000000000000"},

@@ -698,5 +698,322 @@ class WebSearchTests(AiTestBase):
         self.assertEqual(len(ok["sample"]), 2)
 
 
+class ReasoningFlowTests(AiTestBase):
+    """推理的四条链路：模型各记档位、总结/问答自动带、翻译独立开关、模型未开则拒。"""
+
+    def make(self, enabled=True, level='low'):
+        llm = LLM(self.tmp)
+        providers = json.loads(json.dumps(llm.public_settings()["providers"]))
+        providers[0]["apiKey"] = "sk-test"
+        providers[0]["models"][0]["reasoning"] = {
+            "enabled": enabled, "level": level,
+            "levels": [{"level": "off", "value": "none"}, {"level": "low", "value": "low"},
+                       {"level": "high", "value": "high"}],
+        }
+        llm.update({"providers": providers})
+        return llm
+
+    def msgs(self):
+        return [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}]
+
+    def test_summary_and_chat_follow_model_config(self):
+        llm = self.make()
+        # 调用方完全不知道推理这回事，也照样带上（取决于模型配置）
+        self.assertEqual(llm._payload({}, self.msgs(), True)["reasoning_effort"], "low")
+        llm.update({"reasoningLevel": "high"})
+        self.assertEqual(llm._payload({}, self.msgs(), True)["reasoning_effort"], "high")
+        # 模型关掉：谁都不带
+        llm.update({"reasoningLevel": "off"})
+        self.assertNotIn("reasoning_effort", llm._payload({}, self.msgs(), True))
+
+    def test_translation_switch_does_not_touch_model_config(self):
+        llm = self.make(level="low")
+        llm.update({"translationReasoning": True})
+        # 开关只决定「这次翻译要不要」，档位仍是模型自己那一档
+        self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
+        self.assertEqual(llm._payload({"reasoning": True}, self.msgs(), False)["reasoning_effort"], "low")
+        llm.update({"translationReasoning": False})
+        self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
+        # 关掉开关只影响翻译那一路，总结/问答照旧
+        self.assertEqual(llm._payload({}, self.msgs(), True)["reasoning_effort"], "low")
+
+    def test_explicit_false_suppresses_even_when_model_enabled(self):
+        llm = self.make()
+        self.assertNotIn("reasoning_effort", llm._payload({"reasoning": False}, self.msgs(), False))
+
+    def test_each_model_keeps_its_own_level(self):
+        llm = self.make(level="low")
+        providers = json.loads(json.dumps(llm.public_settings()["providers"]))
+        providers.append({"id": "acme", "name": "ACME", "protocol": "openai-chat",
+                          "baseURL": "https://gw.example/v1", "apiKey": "sk-acme",
+                          "models": [{"id": "acme-1", "reasoning": {
+                              "enabled": True, "level": "high",
+                              "levels": [{"level": "low", "value": "low"},
+                                         {"level": "high", "value": "high"}]}}]})
+        llm.update({"providers": providers})
+        self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
+        llm.update({"activeModel": {"provider": "acme", "model": "acme-1"}})
+        self.assertEqual(llm.public_settings()["reasoningLevel"], "high")
+        llm.update({"activeModel": {"provider": "deepseek", "model": "deepseek-chat"}})
+        self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
+
+    def test_reasoning_available_reflects_switch_and_level(self):
+        llm = self.make(enabled=False)
+        self.assertFalse(llm.public_settings()["reasoningAvailable"])
+        llm = self.make(enabled=True, level="off")
+        self.assertFalse(llm.public_settings()["reasoningAvailable"])
+        llm = self.make(enabled=True, level="low")
+        self.assertTrue(llm.public_settings()["reasoningAvailable"])
+
+
+class ModelCatalogTests(AiTestBase):
+    """多服务商 / 多模型目录：providers + activeModel，以及各协议的请求字段。"""
+
+    def presets(self, llm):
+        return json.loads(json.dumps(llm.public_settings()["providers"]))
+
+    def test_legacy_flat_config_becomes_one_provider(self):
+        llm = LLM(self.tmp)
+        public = llm.public_settings()
+        self.assertEqual([p["id"] for p in public["providers"]], ["deepseek"])
+        self.assertEqual(public["activeModel"], {"provider": "deepseek", "model": "deepseek-chat"})
+        # 扁平字段仍然镜像当前模型，历史调用点不用改
+        self.assertEqual((llm.settings["model"], llm.settings["protocol"]),
+                         ("deepseek-chat", "openai-chat"))
+
+    def test_providers_roundtrip_masks_keys_and_keeps_them(self):
+        llm = LLM(self.tmp)
+        providers = self.presets(llm)
+        providers[0]["apiKey"] = "sk-deep-1111"
+        providers.append({
+            "id": "acme", "name": "ACME", "protocol": "openai-responses",
+            "baseURL": "https://gw.example/v1", "apiKey": "sk-acme-2222",
+            "models": [{"id": "acme-1", "maxOutput": 384000,
+                        "inputTypes": ["text", "image"],
+                        "reasoning": {"enabled": True, "levels": [{"level": "high", "value": "high"}]}}],
+        })
+        public = llm.update({"providers": providers})
+        self.assertEqual([p["id"] for p in public["providers"]], ["deepseek", "acme"])
+        self.assertTrue(public["providers"][1]["hasKey"])
+        self.assertEqual(public["providers"][1]["keyHint"], "sk-a…2222")
+        self.assertNotIn("sk-acme-2222", json.dumps(public))
+        # 打码值回传不会覆盖真实密钥
+        masked = json.loads(json.dumps(public["providers"]))
+        llm.update({"providers": masked})
+        self.assertEqual(llm.settings["providers"][1]["apiKey"], "sk-acme-2222")
+        # 落盘是密文
+        raw = (self.tmp / "settings.json").read_text(encoding="utf-8")
+        self.assertNotIn("sk-acme-2222", raw)
+
+    def test_switching_active_model_moves_flat_fields_and_keeps_keys(self):
+        llm = LLM(self.tmp)
+        providers = self.presets(llm)
+        providers[0]["apiKey"] = "sk-deep-1111"
+        providers.append({
+            "id": "anthropic", "name": "Claude", "protocol": "anthropic-messages",
+            "baseURL": "https://api.anthropic.com/v1", "apiKey": "sk-ant-2222",
+            "models": [{"id": "claude-test", "maxOutput": 8192}],
+        })
+        llm.update({"providers": providers})
+        llm.update({"activeModel": {"provider": "anthropic", "model": "claude-test"}})
+        self.assertEqual((llm.settings["model"], llm.settings["apiKey"]), ("claude-test", "sk-ant-2222"))
+        # 切回去：两个服务商的密钥都还在，没有被「换地址就清密钥」误伤
+        llm.update({"activeModel": {"provider": "deepseek", "model": "deepseek-chat"}})
+        self.assertEqual(llm.settings["apiKey"], "sk-deep-1111")
+        self.assertEqual([p["apiKey"] for p in llm.settings["providers"]],
+                         ["sk-deep-1111", "sk-ant-2222"])
+
+    def test_active_model_falls_back_when_removed(self):
+        llm = LLM(self.tmp)
+        providers = self.presets(llm)
+        providers.append({"id": "acme", "name": "ACME", "protocol": "openai-chat",
+                          "baseURL": "https://gw.example/v1", "apiKey": "sk-1",
+                          "models": [{"id": "acme-1"}]})
+        llm.update({"providers": providers})
+        llm.update({"activeModel": {"provider": "acme", "model": "acme-1"}})
+        # 删掉 acme 后，activeModel 自动回退到还剩的那个服务商的第一个模型
+        public = llm.update({"providers": [p for p in providers if p["id"] != "acme"]})
+        self.assertEqual(public["activeModel"], {"provider": "deepseek", "model": "deepseek-chat"})
+
+    def test_unknown_active_model_is_rejected(self):
+        llm = LLM(self.tmp)
+        with self.assertRaises(ValueError):
+            llm.update({"activeModel": {"provider": "nope", "model": "x"}})
+
+    def test_providers_cannot_be_emptied(self):
+        llm = LLM(self.tmp)
+        with self.assertRaises(ValueError):
+            llm.update({"providers": []})
+
+    def test_model_remembers_its_own_reasoning_level(self):
+        llm = LLM(self.tmp)
+        providers = self.presets(llm)
+        providers[0]["apiKey"] = "sk-test"
+        providers[0]["models"][0]["reasoning"] = {
+            "enabled": True,
+            "levels": [{"level": "off", "value": "none"},
+                       {"level": "low", "value": "low"},
+                       {"level": "high", "value": "high"}],
+        }
+        providers.append({"id": "acme", "name": "ACME", "protocol": "openai-chat",
+                          "baseURL": "https://gw.example/v1", "apiKey": "sk-acme",
+                          "models": [{"id": "acme-1", "reasoning": {
+                              "enabled": True, "level": "low",
+                              "levels": [{"level": "low", "value": "low"},
+                                         {"level": "high", "value": "high"}]}}]})
+        public = llm.update({"providers": providers})
+        # 默认档位：normalize 会挑最高的非 off 档
+        self.assertEqual(public["reasoningLevel"], "high")
+        self.assertTrue(public["reasoningAvailable"])
+
+        # 总结/问答：不带 reasoning 标记也自动带推理（取决于模型配置）
+        payload = llm._payload({}, [{"role": "user", "content": "hi"}], False)
+        self.assertEqual(payload["reasoning_effort"], "high")
+
+        # 给当前模型换成 low
+        public = llm.update({"reasoningLevel": "low"})
+        self.assertEqual(public["reasoningLevel"], "low")
+        payload = llm._payload({}, [{"role": "user", "content": "hi"}], False)
+        self.assertEqual(payload["reasoning_effort"], "low")
+
+        # 切到另一个模型：它记着自己的 low，切回来还是 low（互不影响）
+        llm.update({"activeModel": {"provider": "acme", "model": "acme-1"}})
+        self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
+        llm.update({"activeModel": {"provider": "deepseek", "model": "deepseek-chat"}})
+        self.assertEqual(llm.public_settings()["reasoningLevel"], "low")
+        llm.update({"reasoningLevel": "high"})
+        llm.update({"activeModel": {"provider": "acme", "model": "acme-1"}})
+        self.assertEqual(llm.public_settings()["reasoningLevel"], "low")   # acme 没被改成 high
+
+        # off 档：一个推理字段都不发（但模型仍然是「可用」的）
+        llm.update({"activeModel": {"provider": "deepseek", "model": "deepseek-chat"}})
+        llm.update({"reasoningLevel": "off"})
+        payload = llm._payload({}, [{"role": "user", "content": "hi"}], False)
+        self.assertNotIn("reasoning_effort", payload)
+        self.assertFalse(llm.public_settings()["reasoningAvailable"])
+
+    def test_translation_switch_is_independent_of_model_reasoning(self):
+        llm = LLM(self.tmp)
+        providers = self.presets(llm)
+        providers[0]["apiKey"] = "sk-test"
+        providers[0]["models"][0]["reasoning"] = {
+            "enabled": True, "level": "low",
+            "levels": [{"level": "low", "value": "low"}, {"level": "high", "value": "high"}],
+        }
+        llm.update({"providers": providers})
+        # 翻译开关默认关：但翻译请求走 reasoning=True 时才带（此时模型档位是 low）
+        llm.update({"translationReasoning": True})
+        self.assertFalse(llm.settings.get("translationReasoning") is None)
+        payload = llm._payload({"reasoning": True}, [{"role": "user", "content": "hi"}], False)
+        self.assertEqual(payload["reasoning_effort"], "low")
+        self.assertEqual(llm.public_settings()["reasoningLevel"], "low")  # 开关不改模型档位
+        # 显式 False：这次不带（内部用）
+        payload = llm._payload({"reasoning": False}, [{"role": "user", "content": "hi"}], False)
+        self.assertNotIn("reasoning_effort", payload)
+
+    def test_reasoning_unavailable_when_model_has_no_levels(self):
+        llm = LLM(self.tmp)
+        self.assertFalse(llm.public_settings()["reasoningAvailable"])
+        payload = llm._payload({"reasoning": True}, [{"role": "user", "content": "hi"}], False)
+        self.assertNotIn("reasoning_effort", payload)
+        self.assertNotIn("thinking", payload)
+
+    def test_bad_reasoning_level_is_rejected(self):
+        llm = LLM(self.tmp)
+        with self.assertRaises(ValueError):
+            llm.update({"reasoningLevel": "extreme"})
+
+    def test_legacy_global_level_migrates_into_model(self):
+        (self.tmp / "settings.json").write_text(json.dumps({
+            "provider": "deepseek", "baseURL": "https://api.deepseek.com/v1",
+            "model": "deepseek-chat", "apiKey": "sk-legacy",
+            "translationReasoningLevel": "low",
+        }), encoding="utf-8")
+        llm = LLM(self.tmp)
+        model = llm.settings["providers"][0]["models"][0]
+        self.assertEqual(model["reasoning"]["level"], "low")
+        self.assertNotIn("translationReasoningLevel", llm.settings)
+
+    def test_anthropic_thinking_uses_budget_and_temperature_one(self):
+        llm = LLM(self.tmp)
+        providers = self.presets(llm)
+        providers.append({
+            "id": "anthropic", "name": "Claude", "protocol": "anthropic-messages",
+            "baseURL": "https://api.anthropic.com/v1", "apiKey": "sk-ant",
+            "models": [{"id": "claude-x", "reasoning": {"enabled": True, "levels": [
+                {"level": "high", "value": "16384"}]}}],
+        })
+        llm.update({"providers": providers,
+                    "activeModel": {"provider": "anthropic", "model": "claude-x"}})
+        payload = llm._payload({"reasoning": True},
+                               [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}], True)
+        self.assertEqual(payload["thinking"], {"type": "enabled", "budget_tokens": 16384})
+        self.assertEqual(payload["temperature"], 1)
+        self.assertEqual(payload["system"], "s")
+
+    def test_gemini_payload_shape(self):
+        llm = LLM(self.tmp)
+        providers = self.presets(llm)
+        providers.append({
+            "id": "gemini", "name": "Gemini", "protocol": "gemini",
+            "baseURL": "https://generativelanguage.googleapis.com/v1beta", "apiKey": "g-key",
+            "models": [{"id": "gemini-x", "reasoning": {"enabled": True, "levels": [
+                {"level": "medium", "value": "8192"}]}}],
+        })
+        llm.update({"providers": providers, "activeModel": {"provider": "gemini", "model": "gemini-x"}})
+        payload = llm._payload({"reasoning": True},
+                               [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}], False)
+        self.assertEqual(payload["contents"], [{"role": "user", "parts": [{"text": "hi"}]}])
+        self.assertEqual(payload["systemInstruction"], {"parts": [{"text": "sys"}]})
+        self.assertEqual(payload["generationConfig"]["thinkingConfig"], {"thinkingBudget": 8192})
+        self.assertNotIn("messages", payload)
+
+    def test_openai_responses_payload_shape(self):
+        llm = LLM(self.tmp)
+        providers = self.presets(llm)
+        providers.append({
+            "id": "acme", "name": "ACME", "protocol": "openai-responses",
+            "baseURL": "https://gw.example/v1", "apiKey": "sk-acme",
+            "models": [{"id": "acme-1", "maxOutput": 1024,
+                        "reasoning": {"enabled": True, "levels": [{"level": "high", "value": "high"}]}}],
+        })
+        llm.update({"providers": providers, "activeModel": {"provider": "acme", "model": "acme-1"}})
+        payload = llm._payload({"reasoning": True},
+                               [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}], False)
+        self.assertEqual(payload["max_output_tokens"], 1024)
+        self.assertEqual(payload["instructions"], "sys")
+        self.assertEqual(payload["reasoning"], {"effort": "high"})
+        self.assertNotIn("messages", payload)
+
+    def test_test_connection_can_target_other_provider(self):
+        self.fake.set({"sse": [delta("连接正常")]})
+        llm = LLM(self.tmp)
+        llm.update({"provider": "deepseek", "baseURL": self.fake.base_url,
+                    "model": "deepseek-chat", "apiKey": "sk-test"})
+        providers = self.presets(llm)
+        providers.append({"id": "acme", "name": "ACME", "protocol": "openai-chat",
+                          "baseURL": self.fake.base_url, "apiKey": "sk-acme",
+                          "models": [{"id": "acme-1"}]})
+        llm.update({"providers": providers})
+        result = llm.test("acme", "acme-1")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["model"], "acme-1")
+        # 测完不影响当前选择
+        self.assertEqual(llm.settings["activeModel"], {"provider": "deepseek", "model": "deepseek-chat"})
+
+    def test_model_normalization_drops_junk(self):
+        llm = LLM(self.tmp)
+        public = llm.update({"providers": [{
+            "id": "Weird Id!", "name": "", "protocol": "not-a-protocol",
+            "baseURL": "https://x.example/v1", "apiKey": "sk-1",
+            "models": [{"id": "a"}, {"id": "a"}, {"id": ""}, {"id": "b", "inputTypes": ["image", "bogus"]}],
+        }]})
+        provider = public["providers"][0]
+        self.assertEqual(provider["protocol"], "openai-chat")   # 未知协议退回默认
+        self.assertEqual([m["id"] for m in provider["models"]], ["a", "b"])  # 去重、丢空 id
+        self.assertEqual(provider["models"][1]["inputTypes"], ["image"])
+        self.assertEqual(provider["name"], provider["id"])       # 没名字就用 id
+
+
 if __name__ == "__main__":
     unittest.main()

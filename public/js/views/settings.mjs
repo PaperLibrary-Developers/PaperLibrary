@@ -7,9 +7,9 @@ import { go, refreshMeta, render, savePrefs } from '../shell/app-api.mjs'
 import { autoCheckEnabled, autoDownloadEnabled } from '../update-auto.mjs'
 import { isWebViewHost, requestInstall, fallbackInstallMessage } from '../update-install.mjs'
 import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
+import { createAiModelsSection } from './settings-ai-models.mjs'
 
   const { h, toast, rich, confirmDialog, fileSize, formatDate } = util
-  const DEFAULT_AI_MAX_TOKENS = 128000
   const MAX_TRANSLATION_CONCURRENCY = 64
   
   function download (url) {
@@ -1273,13 +1273,7 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
         ? `已配置：${ai.model}${ai.hasKey ? '（密钥 ' + ai.keyHint + '）' : '（本地模型，无需密钥）'}`
         : `尚未可用：${aiReady.reason || '请填写下面的配置'}`))
 
-    const presetSelect = h('select.select', { style: { width: '100%' } },
-      ...(ai.presets || []).map(p => h('option', { value: p.id, selected: ai.provider === p.id }, p.label)))
-    const fBase = h('input.input', { type: 'text', value: ai.baseURL || '', placeholder: 'https://api.deepseek.com/v1' })
-    const fModel = h('input.input', { type: 'text', value: ai.model || '', placeholder: 'deepseek-chat' })
-    const fKey = h('input.input', { type: 'password', value: '', placeholder: ai.hasKey ? '已保存，留空表示不修改' : '粘贴你的 API 密钥', autocomplete: 'off' })
     const fTemp = h('input.input', { type: 'text', inputmode: 'decimal', value: String(ai.temperature != null ? ai.temperature : 0.3) })
-    const fTokens = h('input.input', { type: 'text', id: 'ai-max-tokens', inputmode: 'numeric', value: String(ai.maxTokens ?? DEFAULT_AI_MAX_TOKENS) })
     const fTranslationConcurrency = h('input.input', {
       type: 'number', id: 'ai-translation-concurrency', min: 1, max: MAX_TRANSLATION_CONCURRENCY, step: 1,
       required: true, value: ai.translationConcurrency ?? MAX_TRANSLATION_CONCURRENCY,
@@ -1298,16 +1292,6 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
     const fAutoSummary = h('input.check', { type: 'checkbox', checked: ai.autoSummaryZh !== false })
     const autoSummaryField = h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center', fontSize: '13.5px' } },
       fAutoSummary, '新增文献后自动生成中文一句话总结（每次约一个很短的模型调用）')
-
-    presetSelect.addEventListener('change', () => {
-      const preset = (ai.presets || []).find(p => p.id === presetSelect.value)
-      if (!preset) return
-      fBase.value = preset.baseURL
-      fModel.value = preset.model
-      if (preset.docs) {
-        fKey.placeholder = '到 ' + preset.docs + ' 申请密钥'
-      }
-    })
 
     /* 隐私提示：这段话是「数据会发给谁」，属于看一次就够、但必须能查到的东西。
        平铺在表单底部会挤掉真正要填的参数，所以收进标题栏的琥珀色三角「⚠」。
@@ -1354,133 +1338,74 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
       return null
     }
 
+    /* 当前模型 + 服务商目录：列表、切换、增删改都在 settings-ai-models.mjs 里，
+       这里只负责把它挂进面板，并在保存后刷新状态条。 */
+    function paintAiStatus (settings, ready) {
+      const ok = !!(ready && ready.ready)
+      aiStatus.dataset.ok = ok ? 'true' : 'false'
+      aiStatus.querySelector('.ai-status-text').textContent = ok
+        ? `当前模型：${settings.model}${settings.hasKey ? '（密钥 ' + settings.keyHint + '）' : '（本地模型，无需密钥）'}`
+        : `尚未可用：${(ready && ready.reason) || '请添加模型服务商并填写密钥'}`
+    }
+    const modelSection = createAiModelsSection({
+      ai,
+      onChange: res => {
+        if (!res || !res.settings) return
+        paintAiStatus(res.settings, res.ready)
+      }
+    })
+
     const testResult = h('div.hint', '')
 
-    /* 大模型面板的版式：连接 / 生成参数 / 提示词 三组，组名左边一条细线分隔。
-       原来是一路平铺的字段流，宽度还忽宽忽窄（成对字段两列、单个字段整行、并发数占半行留空），
-       眼睛找不到「哪些是要填给服务商的、哪些是调模型的、哪些是写给模型的」。 */
+    /* 大模型面板的版式：当前模型 / 模型提供商 / 生成参数 / 提示词 四组，组名左边一条细线分隔。
+       服务商与模型目录是可增删的列表，参数只留真正全局的那几个（温度、并发、提示词）。 */
     const group = (title, ...children) => h('section.ai-group',
       h('div.ai-group-title', title),
       h('div.ai-group-body', children)
     )
 
-    // 「申请密钥 ↗」跟着所选服务商走：放在密钥输入框下面，比挂在标题栏更贴近使用位置
-    const keyDocLink = h('a.hint-link', { target: '_blank', rel: 'noopener' }, '申请密钥 ↗')
-    function paintKeyDoc () {
-      const preset = (ai.presets || []).find(p => p.id === presetSelect.value)
-      if (preset && preset.docs) {
-        keyDocLink.href = preset.docs
-        keyDocLink.hidden = false
-        keyDocLink.title = '到 ' + preset.docs + ' 申请密钥'
-      } else {
-        keyDocLink.hidden = true
-        keyDocLink.removeAttribute('href')
-      }
-    }
-    presetSelect.addEventListener('change', paintKeyDoc)
-    paintKeyDoc()
-    // 没有服务商预设时（自定义接口）也要能藏起来
-    if (!keyDocLink.getAttribute('href')) keyDocLink.hidden = true
-
     const aiPanel = foldPanel('api-ai', '大模型',
       h('div.ai-form',
         aiStatus,
-        group('连接',
-          h('div.form-grid.pair',
-            h('div.field', h('label', '服务商'), presetSelect),
-            h('div.field', h('label', '模型名称'), fModel)
-          ),
-          h('div.field', h('label', '接口地址（baseURL）'), fBase,
-            h('div.hint', 'OpenAI 兼容接口即可。本地 Ollama 填 http://127.0.0.1:11434/v1，无需密钥。')),
-          h('div.field', h('label', 'API 密钥'), fKey,
-            h('div.hint', '密钥只保存在你这台电脑的 data/settings.json 里，不会上传到任何地方。', keyDocLink))
-        ),
+        group('当前模型', modelSection.activeBox),
+        group('模型提供商', modelSection.providersBox),
         group('生成参数',
-          h('div.ai-params',
+          h('div.ai-params.two',
             h('div.field', h('label', '温度 temperature'), fTemp, h('div.hint', '越低越稳定，0.2~0.4 适合总结')),
-            h('div.field', h('label', { for: 'ai-max-tokens' }, '最大输出 max_tokens'), fTokens),
             h('div.field', h('label', { for: 'ai-translation-concurrency' }, '翻译最高并发数'), fTranslationConcurrency,
               h('div.hint', { id: 'ai-translation-concurrency-hint' }, '1–' + MAX_TRANSLATION_CONCURRENCY +
                 '，全文翻译与框选重译共用；限流时调低。'))
-          )
+          ),
+          // 自动总结是整行的一句说明，单独占一行，不挤在参数三列里
+          h('div.field', autoSummaryField)
         ),
         group('提示词',
           h('div.field', h('label', { for: 'ai-prompt-template' }, '总结用提示词'), fPrompt,
-            h('div.hint', '只影响 AI 总结的结构与口吻；全文翻译使用内置的专业译法提示词。')),
-          // 这一行本身就是一句完整说明，不再单独顶一个「自动生成」的字段名
-          h('div.field', autoSummaryField)
+            h('div.hint', '只影响 AI 总结的结构与口吻；全文翻译使用内置的专业译法提示词。'))
         ),
         h('div.ai-actions',
           h('button.btn.primary', {
             type: 'button',
             onclick: async () => {
               if (!aiLoaded) { toast('配置还没读取成功，刷新页面后再保存', 'error'); return }
-              if (!trimValue(fBase.value) || !trimValue(fModel.value)) {
-                toast('接口地址和模型名称不能为空（空值不会覆盖已保存的配置）', 'error')
-                return
-              }
               const translationConcurrency = readTranslationConcurrency()
               if (translationConcurrency === null) return
               try {
                 const res = await api.aiSaveSettings({
-                  provider: presetSelect.value,
-                  baseURL: trimValue(fBase.value),
-                  model: trimValue(fModel.value),
-                  apiKey: fKey.value.trim(),
                   temperature: Number(fTemp.value) || 0.3,
-                  maxTokens: Number(fTokens.value) || DEFAULT_AI_MAX_TOKENS,
                   translationConcurrency,
                   promptTemplate: fPrompt.value,
                   autoSummaryZh: !!fAutoSummary.checked
                 })
-                fKey.value = ''
-                toast('大模型配置已保存')
-                render()
-                void res
+                if (res && res.settings) paintAiStatus(res.settings, res.ready)
+                toast('生成参数已保存')
               } catch (err) { toast('保存失败：' + err.message, 'error') }
             }
-          }, '保存配置'),
-          h('button.btn', {
-            type: 'button',
-            onclick: async ev => {
-              if (!aiLoaded) { toast('配置还没读取成功，刷新页面后再试', 'error'); return }
-              if (!trimValue(fBase.value) || !trimValue(fModel.value)) {
-                toast('接口地址和模型名称不能为空', 'error')
-                return
-              }
-              const translationConcurrency = readTranslationConcurrency()
-              if (translationConcurrency === null) return
-              const btn = ev.target
-              btn.setAttribute('disabled', '')
-              testResult.textContent = '正在测试…'
-              try {
-                await api.aiSaveSettings({
-                  provider: presetSelect.value,
-                  baseURL: trimValue(fBase.value),
-                  model: trimValue(fModel.value),
-                  apiKey: fKey.value.trim(),
-                  temperature: Number(fTemp.value) || 0.3,
-                  maxTokens: Number(fTokens.value) || DEFAULT_AI_MAX_TOKENS,
-                  translationConcurrency,
-                  promptTemplate: fPrompt.value,
-                  autoSummaryZh: !!fAutoSummary.checked
-                })
-                fKey.value = ''
-                const res = await api.aiTest()
-                testResult.textContent = (res.ok ? '✓ ' : '✗ ') + res.message
-                testResult.style.color = res.ok ? 'var(--accent-text)' : 'var(--danger)'
-              } catch (err) {
-                testResult.textContent = '✗ ' + err.message
-                testResult.style.color = 'var(--danger)'
-              } finally {
-                btn.removeAttribute('disabled')
-              }
-            }
-          }, '保存并测试连接'),
+          }, '保存生成参数'),
           testResult
         )
       ),
-      // 标题栏只留「这段数据会发给谁」的 ⚠：申请密钥的入口挪到密钥输入框下面了
+      // 标题栏只留「这段数据会发给谁」的 ⚠：服务商与密钥都在下面的目录里
       privacyBox
     )
     // 子面板收起时量不到提示词的真实高度：展开后（以及初始已展开时）各补量一次

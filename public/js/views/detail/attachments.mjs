@@ -157,7 +157,7 @@ export function buildPdfAndAttachments ({
     'aria-describedby': 'translate-reasoning-tip',
     onclick: () => toggleReasoning()
   },
-  h('span.translate-reasoning-label', '开启推理'),
+  h('span.translate-reasoning-label.reasoning-label', '开启推理'),
   reasoningWarn,
   h('span.reasoning-tick', { 'aria-hidden': 'true' }, '✓'))
   const translateMenu = h('div.more-menu.translate-menu', {
@@ -177,6 +177,10 @@ export function buildPdfAndAttachments ({
   }, '⋮')
   const translateSplit = h('div.split.translate-split', translateBtn, translateCaret, translateMenu)
   let reasoningOn = false
+  /* 当前模型能不能推理（模型页里给它开了推理档位）+ 它记住的档位名。
+     翻译开关只是「这次翻译要不要推理」，档位始终用模型自己的那一档。 */
+  let reasonReady = true
+  let reasoningLevel = ''
   let reasoningBusy = false
   let translateOutside = null
   /* 原文 / 翻译开关不再单独占一个位置：它被渲染进「PDF」标签内部（见 paintPdfTabs），
@@ -266,6 +270,18 @@ export function buildPdfAndAttachments ({
   function paintReasoning () {
     reasoningItem.setAttribute('aria-checked', reasoningOn ? 'true' : 'false')
     reasoningItem.disabled = reasoningBusy
+    // 模型没开推理时，把档位说清楚：勾了也只会在启动时被拒绝，不如直接标出来
+    const levelHint = reasoningLevel ? '（' + reasoningLevel + ' 档）' : ''
+    const label = reasoningItem.querySelector('.reasoning-label')
+    if (label) {
+      label.textContent = reasonReady
+        ? '开启推理' + levelHint
+        : '开启推理（当前模型未启用）'
+    }
+    reasoningItem.title = reasonReady
+      ? '这次翻译带上推理（用当前模型记住的' + (reasoningLevel || '默认') + '档）'
+      : '当前模型没有启用推理：先到「设置 → 大模型」为它打开推理'
+    reasoningItem.classList.toggle('is-unavailable', !reasonReady)
   }
 
   /* 提示只跟着红色叹号走：鼠标停在开关文字上不该把说明顶出来 */
@@ -305,9 +321,16 @@ export function buildPdfAndAttachments ({
   }
 
   /* 开关落在 settings.json 的 translationReasoning 上（PUT /api/ai/settings）：
-     后端 Translator 在整篇翻译开始时读一次，再随每个文本块的请求下发。 */
+     后端 Translator 在整篇翻译开始时读一次，再随每个文本块的请求下发；
+     具体下发哪些字段由「当前模型」的推理档位决定（模型页里每个模型自己配）。
+     模型没启用推理时不写这个开关：勾了也只会让翻译被拒绝，直接说清楚更好。 */
   async function toggleReasoning () {
     if (reasoningBusy) return
+    if (!reasoningOn && !reasonReady) {
+      toast('当前模型没有启用推理：先到「设置 → API服务 → 大模型」编辑该模型并打开推理等级', 'error')
+      setTranslateMenu(false)
+      return
+    }
     const next = !reasoningOn
     reasoningBusy = true
     paintReasoning()
@@ -328,7 +351,10 @@ export function buildPdfAndAttachments ({
   api.aiSettings()
     .then(res => {
       if (signal.aborted) return
-      reasoningOn = !!(res && res.settings && res.settings.translationReasoning)
+      const settings = (res && res.settings) || {}
+      reasoningOn = !!settings.translationReasoning
+      reasoningLevel = String(settings.reasoningLevel || '')
+      reasonReady = settings.reasoningAvailable !== false
       paintReasoning()
     })
     .catch(() => { /* 读不到就按默认「未勾选」显示，点一下仍会写回 */ })

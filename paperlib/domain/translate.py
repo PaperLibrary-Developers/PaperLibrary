@@ -97,7 +97,7 @@ class Translator:
 
     def _reasoning(self):
         """「全文重译 ⋮ → 开启推理」：默认关闭，勾选后每个文本块的请求都会带上 reasoning。"""
-        check = getattr(self.services.llm, "reasoning_enabled", None)
+        check = getattr(getattr(self.services, "llm", None), "reasoning_enabled", None)
         return bool(check()) if callable(check) else False
 
     def preflight(self):
@@ -115,6 +115,13 @@ class Translator:
             reason = str(check() or "")
         elif llm is not None and not getattr(llm, "ready", lambda: True)():
             reason = "还没有配置可用的大模型（设置 → API服务 → 大模型）"
+        # 「开启推理」是翻译自己的独立开关：勾了但当前模型没开推理，直接拒绝，
+        # 免得跑一遍才发现请求里根本没带推理参数（白花时间，还以为是模型不支持）。
+        if not reason and self._reasoning():
+            ready = getattr(llm, "reasoning_available", None)
+            if callable(ready) and not ready():
+                reason = ("已勾选「开启推理」，但当前模型没有启用推理"
+                          "（设置 → API服务 → 大模型 → 编辑该模型 → 推理等级）")
         mineru = getattr(self.services, "mineru", None)
         warning = ""
         if mineru is not None and not mineru.ready():

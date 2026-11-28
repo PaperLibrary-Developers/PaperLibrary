@@ -153,7 +153,9 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     // 大模型（AI 总结）
     aiSettings: () => request('GET', '/api/ai/settings'),
     aiSaveSettings: patch => request('PUT', '/api/ai/settings', { body: patch }),
-    aiTest: () => request('POST', '/api/ai/test'),
+    aiTest: options => request('POST', '/api/ai/test', { body: options || {} }),
+    /** 拉服务商可用模型：传 providerId 与未保存的草稿（地址/密钥在编辑中也能试） */
+    aiModels: options => request('POST', '/api/ai/models', { body: options || {} }),
     aiSummarizeSync: (paperId, options) => request('POST', '/api/ai/summarize-sync', {
       body: Object.assign({ paperId }, options || {})
     }),

@@ -4,6 +4,9 @@
    ============================================================ */
 
 :root {
+  /* 告诉浏览器「这里是浅色界面」：否则 Windows 上未勾选的 checkbox 会按系统深色模式
+     画成一块实心黑方块（本项目的浅色主题并不是系统浅色），看起来像坏了。 */
+  color-scheme: light;
   --bg: #f3f1ea;
   --surface: #fffefb;
   --surface-2: #f8f7f3;
@@ -42,6 +45,7 @@
 }
 
 html[data-theme="night"] {
+  color-scheme: dark;
   --bg: #14161a;
   --surface: #1b1e24;
   --surface-2: #212530;
@@ -176,9 +180,34 @@ html,
 .panel.compact .panel-body.more-body,
 .cmp-scroll,
 .fig-modal-img,
-.cite-text {
+.cite-text,
+.am-pick-list,
+.am-active-menu {
   scrollbar-gutter: stable;
 }
+
+/* 设置页的两个新滚动区（模型目录、当前模型菜单）：照搬 .ai-scroll 那套写法
+   （标准属性 + webkit 伪元素双写），保证和其它滚动区是同一个观感。
+   说明：当前这套 Edge 渲染器会无视 ::-webkit-scrollbar-button，两端仍画原生小三角；
+   这不是这里引入的——页面主滚动条（html，同样写了这段）也是这个样子。 */
+.am-pick-list,
+.am-active-menu {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.am-pick-list::-webkit-scrollbar,
+.am-active-menu::-webkit-scrollbar { width: 10px; height: 10px; }
+.am-pick-list::-webkit-scrollbar-track,
+.am-active-menu::-webkit-scrollbar-track { background: transparent; }
+.am-pick-list::-webkit-scrollbar-thumb,
+.am-active-menu::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 99px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+.am-pick-list::-webkit-scrollbar-button,
+.am-active-menu::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 
 /* ---------- 启动占位 ---------- */
 .app-loading {
@@ -1577,10 +1606,12 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 
 /* 翻译选项菜单：和上面的胶囊**等宽等高**，打开时从右上角弹出——缩放+下移淡入，避免「啪」地跳出来。 */
 .more-menu.translate-menu {
-  /* .split 有 1px 边框，菜单相对它的 padding box 定位：左右各外扩 1px 才能正好压住胶囊边框，
-     宽高与胶囊完全一致（width/height 100% 拿到的是 padding box）。 */
-  top: calc(100% + 6px); right: -1px; left: -1px;
-  width: auto; height: calc(100% + 2px); min-width: 0; max-width: none;
+  /* .split 有 1px 边框，菜单相对它的 padding box 定位：右外扩 1px 才能压住胶囊右边框。
+     高度与胶囊一致；宽度以胶囊为下限、按内容放宽（文案带档位后会变长），
+     但右缘固定贴胶囊右侧、向左生长，所以永远不会被面板右边裁掉。 */
+  top: calc(100% + 6px); right: -1px; left: auto;
+  width: max-content; min-width: calc(100% + 2px); max-width: min(320px, calc(100vw - 40px));
+  height: calc(100% + 2px);
   padding: 2px;
   transform-origin: top right;
 }
@@ -1593,17 +1624,24 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 .more-item.translate-reasoning {
   display: flex; align-items: center; gap: 4px;
   width: 100%; height: 100%; min-height: 0;
-  padding: 0 5px 0 6px; font-size: 12.5px; border-radius: 5px;
+  /* 右侧留出勾的位置：文案最长时（含「当前模型未启用」）文字会被压缩，
+     勾不会跟着被挤出菜单。padding-right = 勾宽 + 间距 */
+  padding: 0 20px 0 6px; font-size: 12.5px; border-radius: 5px;
+  position: relative;
 }
 .more-item.translate-reasoning[disabled] { cursor: default; }
 /* 菜单项被脚本聚焦时不画 UA 的粗黑焦点框，键盘走到这里用淡底色表示位置 */
 .more-item.translate-reasoning:focus { outline: none; }
 .more-item.translate-reasoning:focus-visible { background: var(--accent-soft); color: var(--accent-text); }
-.more-item.translate-reasoning .translate-reasoning-label { white-space: nowrap; }
-/* 勾放在右侧：未勾选时只占位，不显示文字 */
+.more-item.translate-reasoning .translate-reasoning-label {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+/* 模型没开推理时：文字压暗一档，不看 tooltip 也知道「勾了也不会生效」 */
+.more-item.translate-reasoning.is-unavailable .translate-reasoning-label { color: var(--muted); }
+/* 勾固定在菜单项右下角：绝对定位，不参与 flex 计算，文案再长也不会把它挤出去 */
 .more-item.translate-reasoning .reasoning-tick {
-  margin-left: auto; width: 11px; flex: 0 0 auto;
-  color: var(--accent-text); opacity: 0; transition: opacity .12s ease;
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  width: 11px; color: var(--accent-text); opacity: 0; transition: opacity .12s ease;
 }
 .more-item.translate-reasoning[aria-checked="true"] .reasoning-tick { opacity: 1; }
 /* 红圈叹号：圆和内文都用固定尺寸画，不依赖字体基线，「!」永远在圈心 */
@@ -3031,6 +3069,151 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
 }
 .panel.sub[open] > .panel-head .sub-mark { transform: rotate(180deg); }
 
+/* ---------- 设置页 · 大模型：多服务商 / 多模型 ---------- */
+.am-active-row { display: flex; align-items: center; gap: 9px; }
+.am-active-field { position: relative; flex: 1 1 auto; min-width: 0; }
+.am-active-btn { min-height: 40px; }
+.am-active-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.am-active-hint { font-size: 12px; color: var(--muted); flex: 0 0 auto; }
+.am-active-hint[hidden] { display: none; }
+.am-active-menu { left: 0; right: 0; max-height: 280px; overflow: auto; }
+.am-active-option .mu-opt-hint { margin-left: auto; }
+.am-test-result:empty { display: none; }
+
+.am-providers-wrap { display: grid; gap: 8px; }
+.am-providers { display: grid; gap: 8px; }
+.am-provider {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.am-provider-main { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; min-width: 0; }
+.am-provider-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+.am-provider-dot[data-ok="true"] { background: #2f9e6b; }
+.am-provider-name { font-size: 13.5px; font-weight: 600; }
+.am-badge {
+  font-size: 11px; padding: 1px 6px; border-radius: 5px;
+  border: 1px solid var(--border); color: var(--muted);
+}
+.am-provider-meta { font-size: 12px; color: var(--faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.am-provider-actions { display: flex; gap: 6px; margin-left: auto; }
+.am-add-provider {
+  display: block; width: 100%; padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong); background: transparent;
+  color: var(--muted); font-size: 13px; cursor: pointer; text-align: center;
+}
+.am-add-provider:hover { color: var(--accent-text); border-color: var(--accent); background: var(--accent-soft); }
+.am-empty { font-size: 12.5px; color: var(--muted); padding: 10px 12px; }
+
+/* 弹窗 */
+.am-back { z-index: 95; }
+.am-modal { width: min(720px, 94vw); max-width: min(720px, 94vw); max-height: min(86vh, 900px); overflow: auto; display: grid; gap: 12px; }
+.am-form { display: grid; gap: 12px; }
+.am-tabs {
+  display: inline-flex; justify-self: start; gap: 4px; padding: 3px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.am-tab {
+  border: 0; background: transparent; color: var(--muted);
+  padding: 6px 12px; border-radius: 7px; font-size: 13px; cursor: pointer;
+}
+.am-tab.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
+/* 焦点框画在标签外面：贴着边画会看着像「这个标签有边框」，和选中态混在一起 */
+.am-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.am-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+.am-preset {
+  display: grid; gap: 3px; text-align: left; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); cursor: pointer;
+}
+.am-preset:hover { border-color: var(--accent); background: var(--accent-soft); }
+.am-preset-name { font-size: 13px; font-weight: 600; }
+.am-preset-meta { font-size: 11.5px; color: var(--muted); }
+.am-checks { display: flex; gap: 16px; flex-wrap: wrap; }
+.am-check { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; }
+.am-catalog { display: grid; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
+.am-catalog-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.am-catalog-title { font-size: 13px; font-weight: 600; }
+.am-catalog-actions { display: flex; gap: 6px; margin-left: auto; }
+.am-model-list { display: grid; gap: 6px; }
+.am-model {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.am-model-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.am-model-name { font-size: 13px; font-weight: 600; }
+.am-model-meta { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.am-model-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.am-tag { font-size: 11px; color: var(--muted); background: var(--surface-3); padding: 1px 6px; border-radius: 5px; }
+.am-model-actions { display: flex; gap: 5px; }
+.am-reasoning { display: grid; gap: 8px; }
+.am-reasoning-head { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.am-help {
+  display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%;
+  border: 1px solid var(--border-strong); color: var(--muted);
+  font-size: 10px; cursor: help;
+}
+.am-switch { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12.5px; color: var(--muted); }
+.am-reasoning-body { display: grid; gap: 6px; }
+.am-reasoning-body[hidden] { display: none; }
+.am-level-head, .am-level-row { display: grid; grid-template-columns: 130px 1fr 34px; gap: 8px; align-items: center; }
+/* 「当前档位」与下面的档位表是两件事：中间拉一条细线 + 小标题，避免两个标签粘在一起 */
+.am-level-title {
+  font-size: 12px; font-weight: 600; color: var(--muted);
+  margin-top: 6px; padding-top: 9px; border-top: 1px solid var(--border);
+}
+.am-level-head { font-size: 11.5px; color: var(--faint); }
+.am-level-row .input, .am-level-row .select { height: 34px; padding: 4px 9px; }
+.am-level-del { padding: 4px 8px; color: var(--muted); }
+.am-add-level { justify-self: start; }
+.am-error:empty { display: none; }
+.am-error { color: var(--danger); }
+
+/* 可用模型选择器：勾选要加进目录的那几个（不直接全部灌进去） */
+.am-pick-modal { width: min(460px, 94vw); max-width: min(460px, 94vw); max-height: min(82vh, 720px); }
+.am-pick-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.am-pick-close {
+  flex: none; width: 26px; height: 26px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); font-size: 13px; cursor: pointer;
+}
+.am-pick-close:hover { background: var(--surface-3); color: var(--text); }
+.am-pick-desc { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin-top: -4px; }
+.am-pick-toolbar { display: flex; align-items: center; gap: 10px; }
+.am-pick-search { flex: 1 1 auto; min-width: 0; }
+.am-pick-all {
+  flex: none; border: 0; background: transparent; color: var(--accent-text);
+  font-size: 12.5px; cursor: pointer; padding: 4px 2px;
+}
+.am-pick-all:hover { text-decoration: underline; }
+.am-pick-list {
+  display: grid; gap: 1px; overflow: auto; min-height: 120px; max-height: 340px;
+  padding: 2px 0; scrollbar-gutter: stable;
+}
+.am-pick-row {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 6px; border-radius: 6px; cursor: pointer; font-size: 13px;
+}
+.am-pick-row:hover { background: var(--surface-2); }
+.am-pick-row.is-existing { cursor: default; opacity: .55; }
+.am-pick-row.is-existing:hover { background: transparent; }
+.am-pick-row[hidden] { display: none; }
+.am-pick-main { display: grid; gap: 1px; min-width: 0; }
+.am-pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.am-pick-id { font-size: 11.5px; color: var(--muted); }
+.am-pick-badge {
+  margin-left: auto; font-size: 11px; color: var(--muted);
+  border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px;
+}
+.am-pick-foot { display: flex; align-items: center; gap: 12px; }
+.am-pick-count { font-size: 12.5px; color: var(--muted); flex: 1 1 auto; }
+.am-pick-foot .actions { flex: none; }
+
+/* 模型弹窗里的「当前档位」：这个模型记住的那一档 */
+.am-current { display: grid; gap: 6px; }
+.am-current-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.am-current-level { width: 130px; flex: none; }
+.am-current-row .hint { flex: 1 1 160px; min-width: 0; }
+
 /* ---------- 设置页 · MinerU：版面解析档位下拉 ----------
    原生 <select> 的 <option> 只能是一段纯文本（Chromium 会把子元素拍平），
    没法只给「说明」换灰、缩字号。所以档位这一项用一个轻量 listbox：
@@ -3158,6 +3341,8 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
 .ai-group-title::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--border); }
 .ai-group-body { display: grid; gap: 11px; }
 .ai-params { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+/* 现在全局参数只剩两个（温度、翻译并发），用两列更紧凑，第三列不再留空 */
+.ai-params.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 720px) { .ai-params { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .ai-params { grid-template-columns: minmax(0, 1fr); } }
 .ai-actions { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; padding-top: 3px; }

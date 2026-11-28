@@ -208,13 +208,14 @@ data: {"type":"done", ...}
 >
 > `/api/papers` 和 `/api/facets` 共用同一套命中规则。正文关键词的完整命中集合参与计数和分页，摘录只为当前页生成。
 
-### 3.4 AI（5）
+### 3.4 AI（6）
 
 | 方法 | 路径 | 入参 | 出参 | 错误 |
 |---|---|---|---|---|
 | GET | `/api/ai/settings` | — | `{ok, settings, ready}` | — |
-| PUT/POST | `/api/ai/settings` | 局部字段（apiKey/baseUrl/model 等） | `{ok, settings, ready}` | — |
-| POST | `/api/ai/test` | — | `{ok, ...}`（network） | 400 |
+| PUT/POST | `/api/ai/settings` | 局部字段（apiKey/baseUrl/model 等）；或 `{providers}` 整体替换服务商目录、`{activeModel:{provider,model}}` 切换当前模型、`{reasoningLevel}` 改**当前模型**的推理档位 | `{ok, settings, ready}` | 400 |
+| POST | `/api/ai/test` | 可选 `{providerId, modelId}`（测某个服务商而不切换当前模型） | `{ok, ...}`（network） | 400 |
+| POST | `/api/ai/models` | `{providerId}`，可选 `provider`（未保存的地址/密钥草稿） | `{ok, models:[{id,name,contextWindow,maxOutput}]}` | 404 / 400 |
 | POST | `/api/ai/summarize` | `{paperId, save?, useFulltext?}` | **SSE** | 404 / 400 |
 | POST | `/api/ai/summarize-sync` | `{paperId, save?}` | `{ok, text, usedFulltext, usage}` | 400 / 404 / 502 |
 

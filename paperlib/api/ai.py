@@ -63,13 +63,43 @@ def _fail_from(ctx, result):
 
 
 # POST /api/ai/test —— 保存并测试连接（未配置 → 400）
+# body 可选：{providerId, modelId}，用于在模型页里单独测某个服务商/模型
 def test(ctx):
-    result = ctx.services.llm.test() or {}
+    body = _body(ctx, tolerate_bad_json=True)
+    result = ctx.services.llm.test(body.get("providerId"), body.get("modelId")) or {}
     ok = bool(result.get("ok"))
-    body = {"ok": ok}
-    body.update(result)
-    body["ok"] = ok
-    return ctx.json(200 if ok else 400, body)
+    body_out = {"ok": ok}
+    body_out.update(result)
+    body_out["ok"] = ok
+    return ctx.json(200 if ok else 400, body_out)
+
+
+# POST /api/ai/models —— 从服务商的 /models 拉可用模型列表（只读，不落盘）
+def models(ctx):
+    body = _body(ctx, tolerate_bad_json=True)
+    provider_id = str(body.get("providerId") or "")
+    llm = ctx.services.llm
+    provider = None
+    for item in llm.settings.get("providers") or []:
+        if item.get("id") == provider_id:
+            provider = item
+            break
+    draft = body.get("provider") if isinstance(body.get("provider"), dict) else {}
+    if provider is None and draft:
+        # 新建服务商还没保存：直接用草稿里的地址/协议/密钥试一次
+        provider = draft
+    if provider is None:
+        return ctx.fail(404, "找不到这个模型服务商：" + provider_id)
+    probe = dict(provider)
+    for key in ("baseURL", "protocol", "apiKey", "id"):
+        value = draft.get(key)
+        if isinstance(value, str) and value.strip() and "…" not in value:
+            probe[key] = value.strip()
+    try:
+        items = llm.discover_models(probe)
+    except ValueError as exc:
+        return ctx.fail(400, str(exc))
+    return ctx.json(200, {"ok": True, "models": items})
 
 
 # POST /api/papers/:id/summary-zh  { mode?: translate|generate }

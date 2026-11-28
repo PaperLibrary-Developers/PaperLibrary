@@ -444,7 +444,10 @@
       "path": "/api/papers/0000000000000000/attachments/a.pdf/annotations",
       "status": 404,
       "statusClass": "4xx",
-      "jsonKeys": ["error", "ok"],
+      "jsonKeys": [
+        "error",
+        "ok"
+      ],
       "contentType": "application/json",
       "kind": "api"
     },
@@ -454,7 +457,10 @@
       "path": "/api/papers/0000000000000000/attachments/a.pdf/annotations",
       "status": 404,
       "statusClass": "4xx",
-      "jsonKeys": ["error", "ok"],
+      "jsonKeys": [
+        "error",
+        "ok"
+      ],
       "contentType": "application/json",
       "kind": "api"
     },
@@ -637,6 +643,19 @@
     {
       "id": "ai-test",
       "statusClass": "4xx"
+    },
+    {
+      "id": "ai-models",
+      "method": "POST",
+      "path": "/api/ai/models",
+      "status": 404,
+      "statusClass": "4xx",
+      "jsonKeys": [
+        "error",
+        "ok"
+      ],
+      "contentType": "application/json",
+      "kind": "api"
     },
     {
       "id": "ai-summarize",

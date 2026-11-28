@@ -148,6 +148,36 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(preflight["reason"], "")
         self.assertIn("降级为本地版面", preflight["warning"])
 
+    def test_preflight_rejects_reasoning_switch_when_model_has_none(self):
+        """翻译勾了「开启推理」但当前模型没开推理：直接拒绝，而不是跑一遍才发现没带参数。"""
+        status, data = self.fx.json("POST", "/api/papers", {"title": "Reasoning gate"})
+        self.assertEqual(status, 201)
+        paper_id = data["paper"]["id"]
+        with patch.object(self.fx.services.llm, "translate_problem", return_value=""), \
+                patch.object(self.fx.services.llm, "reasoning_enabled", return_value=True), \
+                patch.object(self.fx.services.llm, "reasoning_available", return_value=False), \
+                patch.object(self.fx.services.mineru, "ready", return_value=True):
+            preflight = self.fx.json("GET", "/api/papers/" + paper_id + "/translation")[1]["translation"]["preflight"]
+        self.assertFalse(preflight["ok"])
+        self.assertIn("开启推理", preflight["reason"])
+        self.assertIn("没有启用推理", preflight["reason"])
+
+        # 没开这个开关时，模型有没有推理都不影响翻译
+        with patch.object(self.fx.services.llm, "translate_problem", return_value=""), \
+                patch.object(self.fx.services.llm, "reasoning_enabled", return_value=False), \
+                patch.object(self.fx.services.llm, "reasoning_available", return_value=False), \
+                patch.object(self.fx.services.mineru, "ready", return_value=True):
+            preflight = self.fx.json("GET", "/api/papers/" + paper_id + "/translation")[1]["translation"]["preflight"]
+        self.assertTrue(preflight["ok"])
+
+        # 模型开了推理：开关可以使用
+        with patch.object(self.fx.services.llm, "translate_problem", return_value=""), \
+                patch.object(self.fx.services.llm, "reasoning_enabled", return_value=True), \
+                patch.object(self.fx.services.llm, "reasoning_available", return_value=True), \
+                patch.object(self.fx.services.mineru, "ready", return_value=True):
+            preflight = self.fx.json("GET", "/api/papers/" + paper_id + "/translation")[1]["translation"]["preflight"]
+        self.assertTrue(preflight["ok"])
+
     def test_translation_preflight_reasons_cover_missing_and_broken_config(self):
         llm = LLM(self.fx.data_dir)
         saved = dict(llm.settings)
