@@ -57,12 +57,19 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
   }
 
   /* ---------------- 折叠动画 ----------------
-     原生 <details> 是「啪」地开合。这里接管 summary 的点击：先量内容高度，用 Web Animations
-     做 180ms 的 height + opacity 过渡，再把状态落回原生 open，键盘（Enter/Space 也会触发 click）
-     和读屏都不受影响。系统开了「减少动态效果」时直接跳变。 */
+     原生 <details> 是「啪」地开合。这里接管 summary 的点击：量出内容高度，用 Web Animations
+     做 200ms 的 height + padding + opacity 过渡，再把状态落回原生 open，键盘（Enter/Space 也会
+     触发 click）和读屏都不受影响。系统开了「减少动态效果」时直接跳变。
+
+     为什么连 padding 一起动：全局是 border-box，height 小于 padding 和时会被 padding 顶住
+     （.set-sec-body 是 14+15=29px）。只动 height 的话，动画最后 ~15% 高度停在 29px 不动、
+     结束时再整块消失——看起来就是「先收成一条小条，顿一下才收回去」。把 padding 一起收到 0，
+     高度才能连续走到 0，两端都不会卡。 */
   const FOLD_MS = 200
   const FOLD_EASE = 'cubic-bezier(.4, 0, .2, 1)'
   const foldSeq = new WeakMap()
+  const foldAnim = new WeakMap()      // body → 正在跑的动画
+  const foldTarget = new WeakMap()    // body → 这次动画要去的方向（收起动画期间 details.open 仍是 true）
 
   function prefersReducedMotion () {
     try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch (err) { return false }
@@ -72,40 +79,68 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
     return details.querySelector(':scope > .set-sec-body, :scope > .panel-body')
   }
 
+  /** 当前「要去」的状态：动画进行中看的是目标，不是 details.open（收起时它还是 true） */
+  function foldIsOpen (details) {
+    const body = foldBodyOf(details)
+    const target = body ? foldTarget.get(body) : undefined
+    return target === undefined ? details.open : target
+  }
+
   function toggleFold (details, open) {
     const body = foldBodyOf(details)
     if (!body || prefersReducedMotion()) {
       details.open = !!open
       return
     }
-    // 收起状态下 Chromium 仍能量到内容高度（内容只是 content-visibility: hidden），
-    // 所以起始高度不能靠量——展开一律从 0 起，收起才用当前高度。
+    const running = foldAnim.get(body)
+    const inFlight = !!running && running.playState !== 'finished'
+    // 动画中途打断时，起点用当前视觉高度，避免「先跳回 0 再长出来」
+    const current = body.getBoundingClientRect().height
+    const seq = (foldSeq.get(body) || 0) + 1
+    foldSeq.set(body, seq)
+    if (running) running.cancel()
     let from, to
     if (open) {
-      from = 0
+      // 收起状态下 Chromium 仍能量到内容高度（内容只是 content-visibility: hidden），
+      // 所以静止时展开一律从 0 起；动画中途则是接着当前高度走。
+      from = inFlight ? Math.max(0, current) : 0
       details.open = true               // 先展开才量得到目标高度
       to = body.getBoundingClientRect().height
     } else {
-      from = body.getBoundingClientRect().height
+      from = current
       to = 0                            // 收起时先动画，结束再真正关掉，边框不跳
     }
-    const seq = (foldSeq.get(body) || 0) + 1
-    foldSeq.set(body, seq)
+    foldTarget.set(body, !!open)
     if (from === to) {
+      foldTarget.delete(body)
       if (!open) details.open = false
       return
     }
+    // 起止两端的 padding 取自然值（动画结束后 WAAPI 不带 fill，会自己回到这个值）
+    const cs = getComputedStyle(body)
+    const padTop = parseFloat(cs.paddingTop) || 0
+    const padBottom = parseFloat(cs.paddingBottom) || 0
+    const full = { height: from + 'px', paddingTop: padTop + 'px', paddingBottom: padBottom + 'px' }
+    const flat = { height: '0px', paddingTop: '0px', paddingBottom: '0px' }
+    const frames = open
+      ? [{ ...flat, opacity: 0 }, { ...full, height: to + 'px', opacity: 1 }]
+      : [{ ...full, height: from + 'px', opacity: 1 }, { ...flat, opacity: 0 }]
     body.style.overflow = 'hidden'
-    const anim = body.animate(
-      [{ height: from + 'px', opacity: open ? 0 : 1 }, { height: to + 'px', opacity: open ? 1 : 0 }],
-      { duration: FOLD_MS, easing: FOLD_EASE }
-    )
+    const anim = body.animate(frames, { duration: FOLD_MS, easing: FOLD_EASE })
+    foldAnim.set(body, anim)
     anim.onfinish = () => {
       if (foldSeq.get(body) !== seq) return
       body.style.overflow = ''
+      foldAnim.delete(body)
+      foldTarget.delete(body)
       if (!open) details.open = false
     }
-    anim.oncancel = () => { if (foldSeq.get(body) === seq) body.style.overflow = '' }
+    anim.oncancel = () => {
+      if (foldSeq.get(body) !== seq) return
+      body.style.overflow = ''
+      foldAnim.delete(body)
+      foldTarget.delete(body)
+    }
   }
 
   /** summary 的默认开合由我们接管：先拦住默认行为，再走动画 */
@@ -115,7 +150,9 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
     summary.addEventListener('click', ev => {
       // 标题栏右侧的按钮/链接自己会 stopPropagation，这里不用再判断
       ev.preventDefault()
-      toggleFold(details, !details.open)
+      // 用「目标状态」而不是 details.open：收起动画期间 open 仍是 true，
+      // 这时再点一下应当是重新展开，而不是又收一次。
+      toggleFold(details, !foldIsOpen(details))
     })
     return details
   }
@@ -154,7 +191,15 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
   function expandAll (root, open) {
     root.querySelectorAll('details').forEach(item => {
       const body = foldBodyOf(item)
-      if (body) { body.style.overflow = ''; body.style.opacity = ''; foldSeq.set(body, 0) }
+      if (body) {
+        const running = foldAnim.get(body)
+        if (running) running.cancel()          // 先把在跑的动画停掉，别和新状态抢高度
+        body.style.overflow = ''
+        body.style.opacity = ''
+        foldSeq.set(body, 0)
+        foldAnim.delete(body)
+        foldTarget.delete(body)
+      }
       item.open = !!open
     })
   }
