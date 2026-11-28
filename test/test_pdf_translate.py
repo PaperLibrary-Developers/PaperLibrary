@@ -12,8 +12,10 @@ from zipfile import ZipFile
 import pymupdf as fitz
 
 from paperlib.adapters.mineru import MinerU, MinerUError
+from paperlib.adapters.llm import LLMError
 from paperlib.adapters.pdf_translate import (
-    _font_dir, _protected_boxes, apply_text_budgets, blocks_from_content_list_v2, blocks_from_layout, build_html,
+    RateLimited, _block_max_tokens, _font_dir, _protected_boxes, apply_text_budgets,
+    blocks_from_content_list_v2, blocks_from_layout, build_html,
     normalize_mineru_layout, read_mineru_result, render_translated, repair_sources,
     supplement_mineru_frames, translate_blocks,
 )
@@ -267,6 +269,88 @@ class TranslationFramesTest(unittest.TestCase):
         self.assertEqual([block.get("translation") for block in blocks], ["第一段。", "第二段。", None])
         self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
         self.assertEqual(llm.chat.call_count, 2)
+
+    def test_rate_limit_lowers_concurrency_and_retries_until_success(self):
+        """429 → 并发压到服务商报的上限、退避后重试同一块，直到成功。"""
+        notes = []
+        sleeps = []
+        calls = {"n": 0}
+        blocks = [{"id": "a", "source": "First paragraph."},
+                  {"id": "b", "source": "Second paragraph."}]
+
+        def chat(messages, _opts):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise LLMError("too many requests", status=429, retryable=True, concurrency_limit=5)
+            return {"text": "第%s段。" % ("一" if "First" in messages[1]["content"] else "二")}
+
+        llm = Mock()
+        llm.chat.side_effect = chat
+        limits = []
+
+        class Slots:
+            def __init__(self):
+                self.cap = None
+
+            def effective_limit(self):
+                return min(20, self.cap) if self.cap else 20
+
+            def lower_cap(self, value):
+                self.cap = value if self.cap is None else min(self.cap, value)
+                return self.cap
+
+            def acquire(self, timeout=None):
+                return True
+
+            def release(self):
+                pass
+
+        slots = Slots()
+        translate_blocks(llm, blocks, workers=4, slots=slots,
+                         on_throttle=notes.append, sleep=sleeps.append)
+        self.assertEqual([b.get("translation") for b in blocks], ["第一段。", "第二段。"])
+        self.assertEqual(slots.cap, 5)          # 压到服务商上限
+        self.assertEqual(notes, [5])            # 只提示一次
+        self.assertGreaterEqual(len(sleeps), 2)  # 有退避
+
+    def test_quota_error_fails_block_without_infinite_retry(self):
+        """额度不足不属于限流：宁可失败，也不要一直重试。"""
+        blocks = [{"id": "a", "source": "Only paragraph."}]
+        llm = Mock()
+        llm.chat.side_effect = LLMError("额度不足", status=429, retryable=True, quota=True)
+        translate_blocks(llm, blocks, workers=1)
+        self.assertEqual(blocks[0]["translation"], "")
+        self.assertEqual(blocks[0]["translation_issue"], "missing_translation")
+        self.assertEqual(llm.chat.call_count, 1)
+
+    def test_failed_blocks_do_not_count_as_progress(self):
+        """失败的块不进进度：否则界面显示「全部完成」，实际留原文。"""
+        progress = []
+        blocks = [{"id": "ok", "source": "Fine."}, {"id": "bad", "source": "Broken."}]
+
+        def chat(messages, _):
+            if "Broken." in messages[1]["content"]:
+                raise LLMError("bad key", status=401)
+            return {"text": "好的。"}
+
+        llm = Mock()
+        llm.chat.side_effect = chat
+        translate_blocks(llm, blocks, workers=1, on_block=lambda d, t: progress.append((d, t)))
+        self.assertEqual(blocks[0]["translation"], "好的。")
+        self.assertEqual(blocks[1]["translation"], "")
+        self.assertEqual(progress, [(1, 2)])   # 只有成功那块推进了进度
+
+    def test_block_max_tokens_follows_model_setting(self):
+        """单块 max_tokens 跟随模型配置，不再写死 4096。"""
+        class Llm:
+            settings = {"maxTokens": 393216}
+
+        self.assertEqual(_block_max_tokens(Llm(), {}), 393216)
+
+        class Empty:
+            settings = {}
+
+        self.assertEqual(_block_max_tokens(Empty(), {}), 8192)
 
     def test_explicit_tex_spacing_in_ocr_formula_is_displayed_as_space(self):
         html = build_html(r"范围为⟦(n = 1, \ 2, \ 3)⟧")

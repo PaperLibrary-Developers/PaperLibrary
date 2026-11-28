@@ -188,6 +188,8 @@ export function buildPdfAndAttachments ({
   let reasonReady = true
   let reasoningLevel = ''
   let reasoningBusy = false
+  /* 已提示过的降档上限：后端每轮都会带 throttledLimit，只在数值变化时弹一次 toast */
+  let lastThrottled = 0
   let translateOutside = null
   /* 原文 / 翻译开关不再单独占一个位置：它被渲染进「PDF」标签内部（见 paintPdfTabs），
      这样面板头只剩「标签条 + 动作组」两组，宽度变化时不会再出现两组各自 margin-left:auto
@@ -414,6 +416,12 @@ export function buildPdfAndAttachments ({
     const wasRunning = translationInfo.state === 'running'
     translationInfo = state
     paintLangSwitch()
+    // 服务商限流自动降档：同一次降档只提示一次（后端把降到的并发数写在 throttledLimit 里）
+    const throttled = Number(state.throttledLimit || 0)
+    if (throttled && throttled !== lastThrottled) {
+      lastThrottled = throttled
+      if (!signal.aborted) toast(state.throttledNote || ('服务商最大并发数为 ' + throttled + '，已自动降档为 ' + throttled), 'warn')
+    }
     if (!wasRunning) return
     if (state.state !== 'running' && regionDraft) void refreshRegion()
     if (state.retryBlock) {

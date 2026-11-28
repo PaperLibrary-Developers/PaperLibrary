@@ -59,16 +59,36 @@ def translated_pdf_name(paper):
 
 
 class TranslationSlots:
-    """Limit model requests across translation jobs, including when settings change."""
+    """Limit model requests across translation jobs, including when settings change.
+
+    `cap` 是本次任务运行中被服务商限流后降下来的上限（None=没降），
+    只影响当前任务，不动用户设置的 translationConcurrency。
+    """
 
     def __init__(self, limit):
         self.limit = limit
+        self.cap = None
         self.active = 0
         self.condition = Condition()
 
+    def effective_limit(self):
+        value = self.limit() if callable(self.limit) else self.limit
+        if self.cap is not None:
+            value = min(value, self.cap)
+        return max(1, int(value or 1))
+
+    def lower_cap(self, value):
+        """把上限压到 value（只降不升）：已在跑的请求不打断，后来的排队变慢。"""
+        with self.condition:
+            target = max(1, int(value))
+            if self.cap is None or target < self.cap:
+                self.cap = target
+            self.condition.notify_all()
+            return self.cap
+
     def acquire(self, *, timeout):
         with self.condition:
-            if not self.condition.wait_for(lambda: self.active < self.limit(), timeout):
+            if not self.condition.wait_for(lambda: self.active < self.effective_limit(), timeout):
                 return False
             self.active += 1
             return True
@@ -94,6 +114,14 @@ class Translator:
         settings = getattr(self.services.llm, "settings", None)
         value = settings.get("translationConcurrency") if isinstance(settings, dict) else None
         return value if valid_translation_concurrency(value) else MAX_TRANSLATION_CONCURRENCY
+
+    def _note_throttle(self, paper_id, limit):
+        """服务商限流后并发被压到了 limit：只写状态给前端提示，不改用户设置。"""
+        print("[translate] 服务商限流，本次并发降为 %d" % limit)
+        self._write_state(
+            paper_id, throttledLimit=int(limit),
+            throttledNote="服务商最大并发数为 %d，已自动降档为 %d"
+                          % (limit, self._translation_slots.effective_limit()))
 
     def _model_label(self):
         """当前翻译要用的模型名（给按钮上的「deepseek-flash 翻译中 3/12」用）。
@@ -193,6 +221,10 @@ class Translator:
         data.setdefault("error", "")
         data.setdefault("updatedAt", "")
         data.setdefault("reasoning", False)
+        data.setdefault("modelName", "")
+        data.setdefault("layoutEngine", "")
+        data.setdefault("throttledLimit", 0)
+        data.setdefault("throttledNote", "")
         data["exists"] = has_pdf
         data["url"] = ("/api/papers/%s/translation.pdf" % paper_id) if has_pdf else ""
         # 前置条件自检跟着状态一起回给前端：配置改好后再拉一次状态，提示会自己消失。
@@ -448,7 +480,8 @@ class Translator:
             for block in candidates:
                 block.pop("protected_layout", None)
             translate_blocks(self.services.llm, candidates, workers=self._translation_limit(),
-                             slots=self._translation_slots, should_cancel=lambda: not self._preview_active(token))
+                             slots=self._translation_slots, should_cancel=lambda: not self._preview_active(token),
+                             on_throttle=lambda limit: self._note_throttle(paper_id, limit))
             translations = []
             for block in candidates:
                 text = block.get("translation") or ""
@@ -632,13 +665,15 @@ class Translator:
             self._write_state(paper_id, stage="translate", total=len(blocks), progress=0,
                               reasoning=reasoning, modelName=self._model_label())
             apply_text_budgets(pdf_path, blocks, layout)
+            # 服务商限流时自动降档：只压本次任务的并发，**不动用户设置里的最大并发数**。
+            # 降到几路写进状态（throttledLimit），前端据此弹一次提示。
             translate_blocks(
                 self.services.llm, blocks,
                 should_cancel=lambda: self._should_cancel(paper_id),
                 on_block=lambda done, total: self._write_state(
                     paper_id, stage="translate", progress=done, total=total),
                 workers=self._translation_limit(), slots=self._translation_slots,
-                reasoning=reasoning,
+                reasoning=reasoning, on_throttle=lambda limit: self._note_throttle(paper_id, limit),
             )
             if self._should_cancel(paper_id):
                 return

@@ -11,7 +11,8 @@ import lzma
 import math
 import re
 import zipfile
-from collections import Counter
+import time
+from collections import Counter, deque
 from contextlib import contextmanager
 from difflib import SequenceMatcher
 from hashlib import sha256
@@ -26,9 +27,30 @@ from unicodedata import east_asian_width, normalize
 
 import pymupdf as fitz
 
+from paperlib.adapters.llm import LLMError
 from paperlib.adapters.mineru_layout import (
     iter_child_blocks, iter_direct_lines, restore_cross_page_spans, valid_bbox,
 )
+
+
+# 「这一块需要稍后重试」的哨兵（限流退避用）
+_RETRY = object()
+
+
+class RateLimited(Exception):
+    """服务商限流（429）：由 translate_blocks 统一降档 + 退避重试，单块不自行重试。
+
+    带上并发上限（服务商在响应里报的那个），用来决定降到几路。
+    """
+
+    def __init__(self, error, limit=None):
+        super().__init__(str(error))
+        self.error = error
+        self.limit = limit
+
+DEFAULT_BLOCK_MAX_TOKENS = 8192
+# 截断重试时的上限：再大也没有意义，模型自己会截
+MAX_BLOCK_MAX_TOKENS = 65536
 
 TRANSLATABLE = ("text", "title", "abstract", "caption")
 CAPTION_TYPES = ("caption", "image_caption", "chart_caption", "table_caption")
@@ -1468,6 +1490,22 @@ def _translation_problem(source, candidate):
     return ""
 
 
+def _block_max_tokens(llm, block):
+    """单块请求的 max_tokens：直接用当前模型的「最大输出」。
+
+    模型配置里的 maxOutput 是它自己的输出上限，翻译请求跟随它即可；
+    取不到（老配置/自建接口没填）时退回 DEFAULT_BLOCK_MAX_TOKENS。
+    """
+    settings = getattr(llm, "settings", None)
+    value = 0
+    if isinstance(settings, dict):
+        try:
+            value = int(settings.get("maxTokens") or 0)
+        except (TypeError, ValueError):
+            value = 0
+    return value if value > 0 else DEFAULT_BLOCK_MAX_TOKENS
+
+
 def _translate_block(llm, block, timeout_ms, cancelled, reasoning=False):
     # OCR may mark the accent of an accented Latin letter as superscript.
     source = _normalize_pdf_symbols(block["source"])
@@ -1490,7 +1528,10 @@ def _translate_block(llm, block, timeout_ms, cancelled, reasoning=False):
     best_width = float("inf")
     expected = Counter(tokens.keys())
     issue = "missing_translation"
-    max_tokens = 4096
+    # max_tokens 跟随当前模型的「最大输出」，不再写死 4096：
+    # 这个模型会先输出思考内容（实测一块 247 字的正文花掉 2700+ 思考 token），
+    # 写死 4096 会让长块被思考吃光、finish_reason=length、正文为空。
+    max_tokens = _block_max_tokens(llm, block)
     for attempt in range(3):
         if cancelled():
             return None
@@ -1503,9 +1544,20 @@ def _translate_block(llm, block, timeout_ms, cancelled, reasoning=False):
                 return None
             if result.get("finish_reason") == "length":
                 issue = "truncated_response"
-                max_tokens = 8192
+                # 截断就翻倍再试（模型输出上限由它自己决定，这里只保证预算够大）
+                max_tokens = min(max_tokens * 2, MAX_BLOCK_MAX_TOKENS)
                 continue
             candidate = str(result.get("text") or "").strip()
+        except LLMError as exc:
+            if cancelled():
+                return None
+            if exc.status == 429 and not exc.quota:
+                # 限流不在这里硬扛：抛给 translate_blocks 统一降档 + 退避重试，
+                # 否则每块各自重试只会继续撞上限。
+                raise RateLimited(exc, exc.concurrency_limit) from None
+            # 额度不足 / 密钥失效 / 模型不存在：这块一定失败，不必再试（也不值得重试）
+            print("[translate] 块 %s 翻译失败：%s" % (block["id"], exc))
+            return "", "missing_translation"
         except Exception as exc:  # noqa: BLE001 - 单块失败留空，最后统一报告
             if cancelled():
                 return None
@@ -1539,60 +1591,120 @@ def _translate_block(llm, block, timeout_ms, cancelled, reasoning=False):
 
 
 def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_block=None,
-                     workers=1, slots=None, reasoning=False):
-    """Translate blocks in place, reporting completed work in a single sequence."""
+                     workers=1, slots=None, reasoning=False, on_throttle=None, sleep=None):
+    """Translate blocks in place, reporting completed work in a single sequence.
+
+    限流（429）的处理：
+      · 不加给单块重试——那样每块都会继续撞上限；
+      · 抛到这一层，把并发压到服务商报的上限（只降不升，不动用户设置），
+        退避后把这一块放回队列重试，直到成功；
+      · 额度不足（quota）不重试，直接失败并把原因带出去。
+    失败不再计入进度：以前 429 只打一行日志、块留空但 progress 照样 +1，
+    界面显示翻译完成，实际大段原文没翻——这是「漏译」的直接来源。
+    """
     total = len(blocks)
-    remaining = iter(blocks)
+    pending = deque(blocks)
     lock = Lock()
     stop = Event()
     errors = []
     completed = 0
+    throttle_reported = 0     # 已上报过的降档上限，避免每块都弹一次提示
+    do_sleep = sleep or time.sleep
 
     def cancelled():
         return stop.is_set() or (should_cancel is not None and should_cancel())
+
+    def lower_limit(target):
+        """把本次任务的并发压到 target；返回需要提示的新上限（不需要提示时 None）。"""
+        nonlocal throttle_reported
+        if slots is not None:
+            applied = slots.lower_cap(target)
+        else:
+            applied = target
+        if applied < throttle_reported or throttle_reported == 0:
+            throttle_reported = applied
+            return applied
+        return None
 
     def work():
         nonlocal completed
         try:
             while not cancelled():
                 with lock:
-                    block = next(remaining, None)
-                if block is None:
-                    return
+                    if not pending:
+                        return
+                    block = pending.popleft()
 
-                outcome = None
-                if not block.get("protected_layout"):
-                    if slots is not None:
-                        while not slots.acquire(timeout=0.1):
-                            if cancelled():
-                                return
-                    try:
-                        outcome = _translate_block(llm, block, timeout_ms, cancelled, reasoning=reasoning)
-                    finally:
-                        if slots is not None:
-                            slots.release()
+                if block.get("protected_layout"):
+                    # 图表/公式这类受保护块不翻译，但它是「已处理」的，计入进度
+                    with lock:
+                        if cancelled():
+                            return
+                        completed += 1
+                        if on_block:
+                            on_block(completed, total)
+                    continue
+
+                outcome = _work_one(block)
+                if outcome is _RETRY:
+                    with lock:
+                        pending.append(block)   # 放回队尾，稍后重试
+                    continue
+
                 with lock:
                     if cancelled():
                         return
-                    if outcome is not None:
-                        translation, issue = outcome
-                        block["translation"] = translation
-                        if translation:
-                            block.pop("translation_issue", None)
-                        else:
-                            block["translation_issue"] = issue
+                    # 只有真正拿到译文才算完成：失败块留空、不进进度，
+                    # 否则界面会显示「全部翻译完」，实际有块还是原文（漏译）。
+                    if not outcome:
+                        continue
+                    translation, issue = outcome
+                    block["translation"] = translation
+                    if not translation:
+                        block["translation_issue"] = issue
+                        continue
+                    block.pop("translation_issue", None)
                     completed += 1
                     if on_block:
                         on_block(completed, total)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             stop.set()
             with lock:
                 errors.append(exc)
 
-    count = min(total, workers)
+    def _work_one(block):
+        """跑一块；遇到限流就降档 + 退避，然后请求重试（返回 _RETRY）。"""
+        backoff = 1.0
+        while not cancelled():
+            acquired = False
+            if slots is not None:
+                while not slots.acquire(timeout=0.1):
+                    if cancelled():
+                        return None
+                acquired = True
+            try:
+                return _translate_block(llm, block, timeout_ms, cancelled, reasoning=reasoning)
+            except RateLimited as exc:
+                target = exc.limit or max(1, (slots.effective_limit() if slots is not None else workers) // 2)
+                announced = lower_limit(target)
+                if announced is not None and on_throttle:
+                    on_throttle(announced)
+                print("[translate] 块 %s 被限流，并发降到 %d，%.1fs 后重试：%s"
+                      % (block["id"], target, backoff, exc))
+                if cancelled():
+                    return None
+                do_sleep(backoff)
+                backoff = min(backoff * 2, 30.0)
+                return _RETRY
+            finally:
+                if acquired:
+                    slots.release()
+        return None
+
+    count = max(1, min(total, workers))
     if count == 1:
         work()
-    elif count > 1:
+    else:
         threads = []
         try:
             for _ in range(count):

@@ -86,7 +86,46 @@ ANTHROPIC_VERSION = "2023-06-01"
 
 
 class LLMError(RuntimeError):
-    """模型调用失败：消息已是中文可读文案，上层直接拼进 {ok:false,error}。"""
+    """模型调用失败：消息已是中文可读文案，上层直接拼进 {ok:false,error}。
+
+    额外带上结构化信息，供上层决定「重试 / 降档 / 直接放弃」：
+      · status     HTTP 状态码（连不上时为 None）
+      · retryable  是否值得重试（429/5xx/超时 为 True；401/402/404 这类为 False）
+      · concurrency_limit  服务商在 429 响应里报的并发上限（拿不到就是 None）
+      · quota      是否「额度/余额不足」这类不可恢复的错误
+    """
+
+    def __init__(self, message, status=None, retryable=False, concurrency_limit=None, quota=False):
+        super().__init__(message)
+        self.status = status
+        self.retryable = bool(retryable)
+        self.concurrency_limit = concurrency_limit
+        self.quota = bool(quota)
+
+
+# 429 响应里形如「your concurrency limit of 5」：把服务商的并发上限抠出来用于自动降档
+_CONCURRENCY_LIMIT_RE = re.compile(r"concurrency limit of\s*(\d+)", re.I)
+# 「额度不足」类文案：这些重试也没用，直接失败并把原因说出来
+_QUOTA_HINTS = (
+    "insufficient balance", "insufficient_quota", "quota exceeded", "exceeded your current quota",
+    "余额不足", "额度不足", "欠费",
+)
+
+
+def _concurrency_limit_of(text):
+    match = _CONCURRENCY_LIMIT_RE.search(str(text or ""))
+    if not match:
+        return None
+    try:
+        value = int(match.group(1))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _is_quota_error(text):
+    low = str(text or "").lower()
+    return any(hint in low for hint in _QUOTA_HINTS)
 
 
 class Readiness(dict):
@@ -148,6 +187,8 @@ def _status_message(status, text):
     if status == 404:
         return "接口或模型名不对（HTTP 404）：" + detail
     if status == 429:
+        if _is_quota_error(text):
+            return "服务商额度或余额不足（HTTP 429）：" + detail
         return "请求太频繁或超出限额（HTTP 429）：" + detail
     return "模型接口返回 %d：%s" % (status, detail)
 
@@ -729,14 +770,22 @@ class LLM:
                 exc.close()
             except Exception:  # noqa: BLE001
                 pass
-            raise LLMError(_status_message(exc.code, body)) from None
+            # 429：把服务商报的并发上限带出去，上层据此自动降档；5xx 视为临时故障可重试
+            raise LLMError(
+                _status_message(exc.code, body),
+                status=exc.code,
+                retryable=exc.code == 429 or exc.code >= 500,
+                concurrency_limit=_concurrency_limit_of(body) if exc.code == 429 else None,
+                quota=exc.code == 402 or (exc.code == 429 and _is_quota_error(body)),
+            ) from None
         except urllib.error.URLError as exc:
             reason = getattr(exc, "reason", exc)
             if isinstance(reason, (socket.timeout, TimeoutError)):
-                raise LLMError(TIMEOUT_MESSAGE) from None
-            raise LLMError("连不上模型接口：" + str(reason) + "（请检查 baseURL 与网络）") from None
+                raise LLMError(TIMEOUT_MESSAGE, retryable=True) from None
+            raise LLMError("连不上模型接口：" + str(reason) + "（请检查 baseURL 与网络）",
+                           retryable=True) from None
         except (socket.timeout, TimeoutError):
-            raise LLMError(TIMEOUT_MESSAGE) from None
+            raise LLMError(TIMEOUT_MESSAGE, retryable=True) from None
 
     # ---------- 调用 ----------
     def _delta_of(self, chunk):
