@@ -2923,6 +2923,11 @@ html[data-theme="night"] .notice-actions .btn.primary {
    折叠用原生 <details>/<summary>：键盘可达、Ctrl+F 能自动展开、不依赖脚本状态，
    所以这里只负责样子——栏是「外壳卡片」，栏内的面板降一格（无投影 + 浅底标题条），
    免得卡片套卡片看成一堆同级块。栏间距沿用 .content.detail 的 grid gap（20px）。 */
+/* 设置页整页收窄：详情页那种 2000px 的行长对表单来说太长——一条输入框横跨整屏，
+   标签和它自己的输入框离得老远，视线来回跑。收到 880px 居中（参照 Edge 设置页的比例），
+   宽屏两侧留白，窄屏自动跟着视口缩。 */
+.content.detail.settings { max-width: 880px; }
+
 .set-sec {
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius); box-shadow: var(--shadow-1);
@@ -3030,6 +3035,45 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
 }
 /* 作者样式里的 display 会盖住浏览器给的 [hidden]，这条必须显式写 */
 .privacy-note[hidden] { display: none; }
+
+/* ---------- 设置页 · 大模型面板的版式 ----------
+   分三组：连接（服务商 / 模型 / 地址 / 密钥）、生成参数（温度 / 输出 / 并发）、提示词。
+   组名右边拖一条细线，把「填给服务商的」和「调模型的」分开；参数按三个一组等宽排开，
+   不再出现「成对字段两列 + 单个字段占半行留白」的锯齿。
+   下次要加推理等级一类的开关，直接往「生成参数」里再塞一列即可。 */
+.ai-form { display: grid; gap: 16px; }
+.ai-group { display: grid; gap: 10px; }
+.ai-group-title {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 12px; letter-spacing: .04em; color: var(--faint);
+}
+.ai-group-title::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--border); }
+.ai-group-body { display: grid; gap: 11px; }
+.ai-params { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+@media (max-width: 720px) { .ai-params { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .ai-params { grid-template-columns: minmax(0, 1fr); } }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; padding-top: 3px; }
+/* 测试结果自己占一行，不跟按钮抢宽度 */
+.ai-actions .hint { flex: 1 1 100%; }
+/* 状态条：左侧圆点表示可用 / 未配置，比整块浅色底更像「状态」而不是「提示框」 */
+.ai-status {
+  display: flex; align-items: center; gap: 9px;
+  font-size: 13px; line-height: 1.5; color: var(--muted);
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 8px 11px;
+}
+.ai-status[data-ok="true"] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+}
+.ai-status-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--star); }
+.ai-status[data-ok="true"] .ai-status-dot { background: var(--accent); }
+.ai-status-text { min-width: 0; }
+/* 密钥说明后面那行「申请密钥 ↗」 */
+.hint-link { margin-left: 6px; color: var(--accent-text); text-decoration: none; white-space: nowrap; }
+.hint-link:hover { text-decoration: underline; }
+.hint-link[hidden] { display: none; }
 
 /* 成对字段用两列等宽：.form-grid 是 auto-fit，宽屏会切出 4~5 列，
    相邻两个字段就一宽一窄、右边对不齐（大模型的「服务商 / 模型名称」就是这个问题）。 */

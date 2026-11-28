@@ -56,6 +56,70 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
     return saved == null ? !!defaultOpen : !!saved
   }
 
+  /* ---------------- 折叠动画 ----------------
+     原生 <details> 是「啪」地开合。这里接管 summary 的点击：先量内容高度，用 Web Animations
+     做 180ms 的 height + opacity 过渡，再把状态落回原生 open，键盘（Enter/Space 也会触发 click）
+     和读屏都不受影响。系统开了「减少动态效果」时直接跳变。 */
+  const FOLD_MS = 200
+  const FOLD_EASE = 'cubic-bezier(.4, 0, .2, 1)'
+  const foldSeq = new WeakMap()
+
+  function prefersReducedMotion () {
+    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch (err) { return false }
+  }
+
+  function foldBodyOf (details) {
+    return details.querySelector(':scope > .set-sec-body, :scope > .panel-body')
+  }
+
+  function toggleFold (details, open) {
+    const body = foldBodyOf(details)
+    if (!body || prefersReducedMotion()) {
+      details.open = !!open
+      return
+    }
+    // 收起状态下 Chromium 仍能量到内容高度（内容只是 content-visibility: hidden），
+    // 所以起始高度不能靠量——展开一律从 0 起，收起才用当前高度。
+    let from, to
+    if (open) {
+      from = 0
+      details.open = true               // 先展开才量得到目标高度
+      to = body.getBoundingClientRect().height
+    } else {
+      from = body.getBoundingClientRect().height
+      to = 0                            // 收起时先动画，结束再真正关掉，边框不跳
+    }
+    const seq = (foldSeq.get(body) || 0) + 1
+    foldSeq.set(body, seq)
+    if (from === to) {
+      if (!open) details.open = false
+      return
+    }
+    body.style.overflow = 'hidden'
+    const anim = body.animate(
+      [{ height: from + 'px', opacity: open ? 0 : 1 }, { height: to + 'px', opacity: open ? 1 : 0 }],
+      { duration: FOLD_MS, easing: FOLD_EASE }
+    )
+    anim.onfinish = () => {
+      if (foldSeq.get(body) !== seq) return
+      body.style.overflow = ''
+      if (!open) details.open = false
+    }
+    anim.oncancel = () => { if (foldSeq.get(body) === seq) body.style.overflow = '' }
+  }
+
+  /** summary 的默认开合由我们接管：先拦住默认行为，再走动画 */
+  function bindFold (details) {
+    const summary = details.querySelector(':scope > summary')
+    if (!summary) return details
+    summary.addEventListener('click', ev => {
+      // 标题栏右侧的按钮/链接自己会 stopPropagation，这里不用再判断
+      ev.preventDefault()
+      toggleFold(details, !details.open)
+    })
+    return details
+  }
+
   function section (id, title, hint, panels, defaultOpen) {
     const el = h('details.set-sec', { id: 'set-sec-' + id, open: foldState(id, defaultOpen) || null },
       h('summary.set-sec-sum',
@@ -67,7 +131,7 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
       h('div.set-sec-body', panels)
     )
     el.addEventListener('toggle', () => writeSectionState(id, el.open))
-    return el
+    return bindFold(el)
   }
 
   /** 栏内子面板：标题条本身是 <summary>，点一下展开/收起，状态同样记在 set.sections 里。
@@ -82,13 +146,17 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
       h('div.panel-body', body)
     )
     el.addEventListener('toggle', () => writeSectionState(id, el.open))
-    return el
+    return bindFold(el)
   }
 
   /** 「全部展开 / 全部收起」：想用 Ctrl+F 通页找关键词时，点两下比逐个展开快。
-      栏和子面板一起摊开，否则摊开的栏里还是收着的块。 */
+      栏和子面板一起摊开，否则摊开的栏里还是收着的块。批量操作不做逐块动画（会像抽搐）。 */
   function expandAll (root, open) {
-    root.querySelectorAll('details').forEach(item => { item.open = !!open })
+    root.querySelectorAll('details').forEach(item => {
+      const body = foldBodyOf(item)
+      if (body) { body.style.overflow = ''; body.style.opacity = ''; foldSeq.set(body, 0) }
+      item.open = !!open
+    })
   }
 
   async function settingsHandler (ctx) {
@@ -1037,15 +1105,11 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
     // 否则一点「保存并测试」就把 model / baseURL 整体写空（真实踩过的坑）。
     const aiLoaded = !!(ai.baseURL || ai.model)
 
-    const aiStatus = h('div', {
-      style: {
-        fontSize: '13px', borderRadius: 'var(--radius-sm)', padding: '9px 12px',
-        background: aiReady.ready ? 'var(--accent-soft)' : 'var(--surface-3)',
-        color: aiReady.ready ? 'var(--accent-text)' : 'var(--muted)'
-      }
-    }, aiReady.ready
-      ? `已配置：${ai.model}${ai.hasKey ? '（密钥 ' + ai.keyHint + '）' : '（本地模型，无需密钥）'}`
-      : `尚未可用：${aiReady.reason || '请填写下面的配置'}`)
+    const aiStatus = h('div.ai-status', { 'data-ok': aiReady.ready ? 'true' : 'false', role: 'status' },
+      h('span.ai-status-dot', { 'aria-hidden': 'true' }),
+      h('span.ai-status-text', aiReady.ready
+        ? `已配置：${ai.model}${ai.hasKey ? '（密钥 ' + ai.keyHint + '）' : '（本地模型，无需密钥）'}`
+        : `尚未可用：${aiReady.reason || '请填写下面的配置'}`))
 
     const presetSelect = h('select.select', { style: { width: '100%' } },
       ...(ai.presets || []).map(p => h('option', { value: p.id, selected: ai.provider === p.id }, p.label)))
@@ -1059,7 +1123,15 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
       required: true, value: ai.translationConcurrency ?? MAX_TRANSLATION_CONCURRENCY,
       'aria-describedby': 'ai-translation-concurrency-hint'
     })
-    const fPrompt = h('textarea.textarea', { rows: 7 }, ai.promptTemplate || '')
+    /* 提示词框按内容自动长高（上限 300px）：固定 rows 会在长提示词上把最后一行切成半截，
+       看着像排版坏了。输入时也重新量一次，用户加行不会出现内滚动条一闪一闪。 */
+    const fPrompt = h('textarea.textarea', { rows: 6, id: 'ai-prompt-template' }, ai.promptTemplate || '')
+    function fitPrompt () {
+      fPrompt.style.height = 'auto'
+      fPrompt.style.height = Math.min(fPrompt.scrollHeight + 2, 300) + 'px'
+    }
+    fPrompt.addEventListener('input', fitPrompt)
+    requestAnimationFrame(fitPrompt)
     // 新增文献后是否自动生成中文一句话总结（默认开）
     const fAutoSummary = h('input.check', { type: 'checkbox', checked: ai.autoSummaryZh !== false })
     const autoSummaryField = h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center', fontSize: '13.5px' } },
@@ -1127,31 +1199,62 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
     }
 
     const testResult = h('div.hint', '')
+
+    /* 大模型面板的版式：连接 / 生成参数 / 提示词 三组，组名左边一条细线分隔。
+       原来是一路平铺的字段流，宽度还忽宽忽窄（成对字段两列、单个字段整行、并发数占半行留空），
+       眼睛找不到「哪些是要填给服务商的、哪些是调模型的、哪些是写给模型的」。 */
+    const group = (title, ...children) => h('section.ai-group',
+      h('div.ai-group-title', title),
+      h('div.ai-group-body', children)
+    )
+
+    // 「申请密钥 ↗」跟着所选服务商走：放在密钥输入框下面，比挂在标题栏更贴近使用位置
+    const keyDocLink = h('a.hint-link', { target: '_blank', rel: 'noopener' }, '申请密钥 ↗')
+    function paintKeyDoc () {
+      const preset = (ai.presets || []).find(p => p.id === presetSelect.value)
+      if (preset && preset.docs) {
+        keyDocLink.href = preset.docs
+        keyDocLink.hidden = false
+        keyDocLink.title = '到 ' + preset.docs + ' 申请密钥'
+      } else {
+        keyDocLink.hidden = true
+        keyDocLink.removeAttribute('href')
+      }
+    }
+    presetSelect.addEventListener('change', paintKeyDoc)
+    paintKeyDoc()
+    // 没有服务商预设时（自定义接口）也要能藏起来
+    if (!keyDocLink.getAttribute('href')) keyDocLink.hidden = true
+
     const aiPanel = foldPanel('api-ai', '大模型',
-      h('div', { style: { display: 'grid', gap: '13px' } },
+      h('div.ai-form',
         aiStatus,
-        // 成对的字段用两列等宽（.form-grid.pair）：auto-fit 会在宽屏切出 5 列，
-        // 服务商和模型名称就会一宽一窄、右边对不齐
-        h('div.form-grid.pair',
-          h('div.field', h('label', '服务商'), presetSelect),
-          h('div.field', h('label', '模型名称'), fModel)
+        group('连接',
+          h('div.form-grid.pair',
+            h('div.field', h('label', '服务商'), presetSelect),
+            h('div.field', h('label', '模型名称'), fModel)
+          ),
+          h('div.field', h('label', '接口地址（baseURL）'), fBase,
+            h('div.hint', 'OpenAI 兼容接口即可。本地 Ollama 填 http://127.0.0.1:11434/v1，无需密钥。')),
+          h('div.field', h('label', 'API 密钥'), fKey,
+            h('div.hint', '密钥只保存在你这台电脑的 data/settings.json 里，不会上传到任何地方。', keyDocLink))
         ),
-        h('div.field', h('label', '接口地址（baseURL）'), fBase,
-          h('div.hint', 'OpenAI 兼容接口即可。本地 Ollama 填 http://127.0.0.1:11434/v1，无需密钥。')),
-        h('div.field', h('label', 'API 密钥'), fKey,
-          h('div.hint', '密钥只保存在你这台电脑的 data/settings.json 里，不会上传到任何地方。')),
-        h('div.form-grid.pair',
-          h('div.field', h('label', '温度 temperature'), fTemp, h('div.hint', '越低越稳定，0.2~0.4 适合总结')),
-          h('div.field', h('label', { for: 'ai-max-tokens' }, '最大输出 max_tokens'), fTokens)
+        group('生成参数',
+          h('div.ai-params',
+            h('div.field', h('label', '温度 temperature'), fTemp, h('div.hint', '越低越稳定，0.2~0.4 适合总结')),
+            h('div.field', h('label', { for: 'ai-max-tokens' }, '最大输出 max_tokens'), fTokens),
+            h('div.field', h('label', { for: 'ai-translation-concurrency' }, '翻译最高并发数'), fTranslationConcurrency,
+              h('div.hint', { id: 'ai-translation-concurrency-hint' }, '1–' + MAX_TRANSLATION_CONCURRENCY +
+                '，全文翻译与框选重译共用；限流时调低。'))
+          )
         ),
-        h('div.form-grid.pair',
-          h('div.field', h('label', { for: 'ai-translation-concurrency' }, '翻译最高并发数'), fTranslationConcurrency,
-            h('div.hint', { id: 'ai-translation-concurrency-hint' }, '1–' + MAX_TRANSLATION_CONCURRENCY +
-              '，全文翻译与框选重译共用。服务商频繁限流时可调低。'))
+        group('提示词',
+          h('div.field', h('label', { for: 'ai-prompt-template' }, '总结用提示词'), fPrompt,
+            h('div.hint', '只影响 AI 总结的结构与口吻；全文翻译使用内置的专业译法提示词。')),
+          // 这一行本身就是一句完整说明，不再单独顶一个「自动生成」的字段名
+          h('div.field', autoSummaryField)
         ),
-        h('div.field', h('label', '提示词（决定总结的结构）'), fPrompt),
-        h('div.field', h('label', '自动生成'), autoSummaryField),
-        h('div', { style: { display: 'flex', gap: '9px', flexWrap: 'wrap', alignItems: 'center' } },
+        h('div.ai-actions',
           h('button.btn.primary', {
             type: 'button',
             onclick: async () => {
@@ -1221,9 +1324,11 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
           testResult
         )
       ),
-      [privacyBox,
-        h('a.btn.sm.ghost', { href: 'https://platform.deepseek.com/api_keys', target: '_blank', rel: 'noopener' }, '申请 DeepSeek 密钥 ↗')]
+      // 标题栏只留「这段数据会发给谁」的 ⚠：申请密钥的入口挪到密钥输入框下面了
+      privacyBox
     )
+    // 子面板收起时量不到提示词的真实高度：展开后（以及初始已展开时）各补量一次
+    aiPanel.addEventListener('toggle', () => { if (aiPanel.open) requestAnimationFrame(fitPrompt) })
 
     /* ---------- 关于与更新（阶段 1：只检查，不下载/不安装） ---------- */
 
@@ -1641,7 +1746,7 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
       }
     }, '全部展开')
 
-    outlet.replaceChildren(h('div.content.detail',
+    outlet.replaceChildren(h('div.content.detail.settings',
       h('div.page-head',
         h('div',
           h('div.page-title', '设置与备份'),
