@@ -3031,6 +3031,57 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
 }
 .panel.sub[open] > .panel-head .sub-mark { transform: rotate(180deg); }
 
+/* ---------- 设置页 · MinerU：版面解析档位下拉 ----------
+   原生 <select> 的 <option> 只能是一段纯文本（Chromium 会把子元素拍平），
+   没法只给「说明」换灰、缩字号。所以档位这一项用一个轻量 listbox：
+   收起时是一只和 .input 同盒子的按钮，展开是两项「档位名 + 灰色小字」。 */
+.mu-field { position: relative; }
+.mu-select {
+  display: flex; align-items: center; gap: 7px;
+  width: 100%; text-align: left; cursor: pointer;
+  /* 与原生 select.input（实测 40px）等高：按钮里是 13px 文字，不撑住会比旁边的
+     Token 输入框矮一截，看起来像没对齐 */
+  min-height: 40px; box-sizing: border-box;
+}
+.mu-opt-name { font-size: 13px; line-height: 1.4; }
+.mu-opt-hint { color: var(--muted); font-size: 12px; line-height: 1.4; }
+/* 下拉箭头用两条边框拼，跟着 .input 的文字色走，深色主题不用另配图 */
+.mu-caret {
+  margin-left: auto; flex: 0 0 auto;
+  width: 6px; height: 6px; margin-right: 3px;
+  border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform .15s ease;
+}
+.mu-select.is-open .mu-caret { transform: rotate(-135deg) translateY(-2px); }
+.mu-menu {
+  position: absolute; left: 0; right: 0; top: calc(100% + 5px); z-index: 40;
+  padding: 4px; background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-2);
+  transform-origin: top center;
+  animation: mu-menu-in .14s cubic-bezier(.22, .8, .28, 1);
+}
+@keyframes mu-menu-in {
+  from { opacity: 0; transform: translateY(-4px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+/* 下方空间不够时翻到按钮上方展开（JS 挂 is-up） */
+.mu-menu.is-up { top: auto; bottom: calc(100% + 5px); transform-origin: bottom center; animation-name: mu-menu-in-up; }
+@keyframes mu-menu-in-up {
+  from { opacity: 0; transform: translateY(4px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+.mu-option {
+  display: flex; align-items: baseline; gap: 7px; width: 100%;
+  padding: 7px 9px; border: 0; border-radius: 6px; background: transparent;
+  font: inherit; color: var(--text); text-align: left; cursor: pointer;
+}
+.mu-option:hover { background: var(--surface-2); }
+.mu-option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mu-option[aria-selected="true"] .mu-opt-name { font-weight: 600; }
+.mu-tick { margin-left: auto; flex: 0 0 auto; color: var(--accent-text); font-size: 12px; }
+
 /* ---------- 设置页 · 大模型：隐私提示（⚠ 右侧悬浮气泡） ----------
    「数据会发给谁」看一次就够，平铺在表单底部会挤掉真正要填的参数，所以收进标题栏的琥珀三角。
    鼠标停在三角上（或键盘 Tab 到三角上）就在**三角右侧**浮出气泡，移开自动收起，不用点一下。

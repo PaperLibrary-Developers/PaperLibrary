@@ -712,14 +712,133 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
       placeholder: mu.hasKey ? '已保存，留空表示不修改' : '粘贴 mineru.net 的 API Token（免费额度约 1000 页/天）'
     })
     const fMuEnabled = h('input', { type: 'checkbox', checked: mu.enabled !== false })
-    const fMuModel = h('select.input',
-      h('option', { value: 'pipeline' }, 'pipeline（默认：版面 + 公式 + 表格，CPU 可跑）'),
-      h('option', { value: 'vlm' }, 'vlm（更强，慢一些、更吃额度）'))
-    fMuModel.value = mu.modelVersion || 'pipeline'
+
+    /* 版面解析档位：原生 <select> 的 <option> 只能是一段纯文本——Chromium 会把子元素拍平，
+       没法只给「说明」那半段换灰、缩字号。所以这里用一个小 listbox：按钮和菜单项都是
+       「档位名 + 灰色小字说明」两段式，外观仍沿用 .input 的盒子。 */
+    const MU_MODELS = [
+      { value: 'pipeline', name: 'pipeline', hint: '默认' },
+      { value: 'vlm', name: 'vlm', hint: '更慢，但似乎更强？' }
+    ]
+    let muModel = mu.modelVersion === 'vlm' ? 'vlm' : 'pipeline'
+    const muModelName = h('span.mu-opt-name')
+    const muModelHint = h('span.mu-opt-hint')
+    const muModelChecks = []
+    const muModelMenu = h('div.mu-menu', {
+      id: 'mu-model-menu', role: 'listbox', 'aria-label': '版面解析档位', hidden: '',
+      // 菜单项是 button，方向键本身不移动焦点，这里按 listbox 的习惯补上
+      onkeydown: ev => {
+        const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
+        if (!keys.includes(ev.key)) return
+        ev.preventDefault()
+        const items = Array.from(muModelMenu.querySelectorAll('.mu-option'))
+        if (!items.length) return
+        const idx = items.indexOf(document.activeElement)
+        const next = ev.key === 'Home' ? 0
+          : ev.key === 'End' ? items.length - 1
+            : (idx + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+        items[next].focus()
+      }
+    }, MU_MODELS.map(item => {
+      const tick = h('span.mu-tick', { 'aria-hidden': 'true' }, '✓')
+      muModelChecks.push({ value: item.value, tick })
+      return h('button.mu-option', {
+        type: 'button', role: 'option', 'data-value': item.value,
+        onclick: ev => { ev.stopPropagation(); chooseMuModel(item.value) },
+        // 按钮的 Enter/Space 默认会再派发一次 click；这里自己处理，免得选两次
+        onkeydown: ev => {
+          if (ev.key !== 'Enter' && ev.key !== ' ') return
+          ev.preventDefault()
+          ev.stopPropagation()
+          chooseMuModel(item.value)
+        }
+      }, h('span.mu-opt-name', item.name), h('span.mu-opt-hint', item.hint), tick)
+    }))
+    const muModelBtn = h('button.input.mu-select', {
+      type: 'button',
+      'aria-haspopup': 'listbox',
+      'aria-expanded': 'false',
+      'aria-controls': 'mu-model-menu',
+      onclick: ev => { ev.stopPropagation(); setMuMenu(muModelMenu.hidden) },
+      onkeydown: ev => {
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          ev.preventDefault()
+          setMuMenu(true)
+          const pick = muModelMenu.querySelector('[aria-selected="true"]') || muModelMenu.firstElementChild
+          pick?.focus()
+        }
+      }
+    }, muModelName, muModelHint, h('span.mu-caret', { 'aria-hidden': 'true' }))
+
+    let muOutside = null
+    let muKey = null
+    let muFocusIn = null
+    function setMuMenu (open) {
+      muModelMenu.hidden = !open
+      muModelBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+      muModelBtn.classList.toggle('is-open', !!open)
+      if (open) {
+        // 档位控件在面板靠下的位置：下方放不下就翻到上方展开，别让菜单掉出窗口
+        muModelMenu.classList.remove('is-up')
+        const rect = muModelMenu.getBoundingClientRect()
+        if (rect.bottom > window.innerHeight - 8 &&
+            muModelBtn.getBoundingClientRect().top > rect.height + 16) {
+          muModelMenu.classList.add('is-up')
+        }
+      }
+      if (open && !muOutside) {
+        muOutside = ev => {
+          if (muModelMenu.contains(ev.target) || muModelBtn.contains(ev.target)) return
+          setMuMenu(false)
+        }
+        muKey = ev => {
+          if (ev.key !== 'Escape') return
+          setMuMenu(false)
+          muModelBtn.focus()
+        }
+        // Tab 离开这一组时收起：否则菜单会一直挂在那里，焦点却在下面的复选框上
+        muFocusIn = ev => {
+          if (muModelMenu.contains(ev.target) || muModelBtn.contains(ev.target)) return
+          setMuMenu(false)
+        }
+        document.addEventListener('click', muOutside)
+        document.addEventListener('keydown', muKey)
+        document.addEventListener('focusin', muFocusIn)
+      } else if (!open && muOutside) {
+        document.removeEventListener('click', muOutside)
+        document.removeEventListener('keydown', muKey)
+        document.removeEventListener('focusin', muFocusIn)
+        muOutside = null
+        muKey = null
+        muFocusIn = null
+      }
+    }
+    function chooseMuModel (value) {
+      setMuModel(value)
+      setMuMenu(false)
+      // 菜单收起后焦点留在 <body> 上会丢掉键盘位置，还给按钮
+      muModelBtn.focus()
+    }
+    function setMuModel (value) {
+      muModel = value === 'vlm' ? 'vlm' : 'pipeline'
+      paintMuModel()
+    }
+    function paintMuModel () {
+      const current = MU_MODELS.find(item => item.value === muModel) || MU_MODELS[0]
+      muModelName.textContent = current.name
+      muModelHint.textContent = current.hint
+      muModelChecks.forEach(item => {
+        const on = item.value === muModel
+        item.tick.style.visibility = on ? 'visible' : 'hidden'
+        const option = item.tick.closest('.mu-option')
+        option?.setAttribute('aria-selected', on ? 'true' : 'false')
+      })
+    }
+    paintMuModel()
     const muResult = h('div.hint', '')
 
     async function saveMineruSettings () {
-      const patch = { enabled: !!fMuEnabled.checked, modelVersion: fMuModel.value }
+      const patch = { enabled: !!fMuEnabled.checked, modelVersion: muModel }
       const key = trimValue(fMuKey.value)
       if (key) patch.apiKey = key
       const res = await api.mineruSaveSettings(patch)
@@ -739,14 +858,12 @@ import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
     const mineruPanel = foldPanel('api-mineru', 'MinerU API',
       h('div', { style: { display: 'grid', gap: '13px' } },
         h('div', { style: { color: 'var(--muted)', fontSize: '13.5px' } },
-          rich('MinerU 负责「看懂版面」：给每个文字块类型和坐标，把图注、参考文献、页眉页脚分出来。' +
-            '不填 Token 时翻译会退回本地 PyMuPDF 提取，图注与参考文献分不开。Token 只存本机、不回显；' +
-            '解析时 PDF 会上传到 mineru.net（免费额度约 1000 页/天）。')),
+          rich('MinerU 负责版面解析：把图注、参考文献、页眉页脚分出来。不填 Token 时退回本地提取，' +
+            '图注与参考文献会混在一起。Token 只存本机，解析时 PDF 会上传到 mineru.net。')),
         muStatus,
         muNote,
         h('div.field', h('label', 'MinerU API Token'), fMuKey),
-        h('div.field', h('label', '版面解析档位'), fMuModel,
-          h('div.hint', 'pipeline：约 30 秒 / 14 页；vlm：效果更好但更慢、更吃额度。')),
+        h('div.field.mu-field', h('label', '版面解析档位'), muModelBtn, muModelMenu),
         h('div', { style: { display: 'flex', gap: '9px', alignItems: 'center', flexWrap: 'wrap' } },
           h('label', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center', fontSize: '13px' } },
             fMuEnabled, '启用 MinerU 解析（关闭后一律用本地 PyMuPDF）'),
