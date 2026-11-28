@@ -1578,7 +1578,11 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
  * 中间只用一道内阴影当分界——不再是「两个各自带圆角的小胶囊拼一起」。
  * 放在 .btn / .btn-group 之后定义，才能盖掉 .btn.sm 的 border-radius 与背景。 */
 .pdf-head-actions .translate-split {
-  flex: 0 0 auto;
+  /* 允许被压缩：运行中按钮文案会变长（「deepseek-v4-pro 翻译中 87/240」），
+     写死 flex:0 0 auto 就会顶着右侧「更换文件」一起顶出面板。 */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -1590,6 +1594,38 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
   border: 0; border-radius: 0; background: transparent; box-shadow: none;
 }
 .pdf-head-actions .translate-split > .btn.sm.split-main { padding: 5px 9px 5px 11px; }
+/* 运行中：动作（取消翻译）+ 阶段说明 + 转圈的点，三段一行。
+   阶段文案会变长（「deepseek-flash 翻译中 3/12」），所以按钮要能放宽、文案要能省略；
+   上限卡住是为了别把右侧的 ⋮ 和「更换文件」挤走。 */
+.pdf-head-actions .translate-split > .btn.sm.split-main.is-running {
+  display: inline-flex; align-items: center; gap: 7px;
+  /* 上限跟着容器走（而不是跟着视口），两栏布局里 PDF 列很窄时也不会撑破头部 */
+  max-width: 100%;
+  min-width: 0;
+}
+/* 文案里最长的其实是模型名，先压它：阶段说明先不省略，用户最关心「翻译到第几块」 */
+.pdf-head-actions .translate-split > .btn.sm.split-main.is-running { overflow: hidden; }
+.translate-phase {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-variant-numeric: tabular-nums;
+}
+/* 三个点依次亮起（不是整块闪）：比旋转图标更轻，和「跑马灯」式的等待感一致 */
+.translate-spinner { display: inline-flex; align-items: center; gap: 2.5px; flex: 0 0 auto; }
+.translate-spinner > span {
+  width: 3px; height: 3px; border-radius: 50%;
+  background: var(--accent-text); opacity: .25;
+  animation: translate-dot 1.05s ease-in-out infinite;
+}
+.translate-spinner > span:nth-child(2) { animation-delay: .16s; }
+.translate-spinner > span:nth-child(3) { animation-delay: .32s; }
+@keyframes translate-dot {
+  0%, 70%, 100% { opacity: .22; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-1.5px); }
+}
+/* 尊重「减少动态效果」：改成静态的三个点，不再跳 */
+@media (prefers-reduced-motion: reduce) {
+  .translate-spinner > span { animation: none; opacity: .5; }
+}
 .pdf-head-actions .translate-split > .split-caret.translate-caret {
   min-width: 21px; padding: 0 5px;
   font-size: 13px; line-height: 1; letter-spacing: 0;

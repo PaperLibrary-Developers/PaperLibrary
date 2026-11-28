@@ -140,11 +140,17 @@ export function buildPdfAndAttachments ({
   let pdfMount = null
   const pdfTabBar = h('div.pdf-doc-tabs', { role: 'tablist', 'aria-label': 'PDF 文档' })
   const pdfBody = h('div', { id: 'pdf-document-panel', role: 'tabpanel' })
+  /* 翻译按钮的主体在运行时会变成「取消翻译 · 阶段说明」两段：
+     左边是动作（取消翻译），右边是实时进度（等待 MinerU 返回 / deepseek-flash 翻译中 3/12 /
+     渲染回填中 / 正在保存译文），末尾一个转圈的小点，让「还在动」这件事一眼可见。
+     以前只有一个「取消翻译 0」，用户看不出到底卡在哪一步、还要不要等。 */
+  const translateLabel = h('span.translate-label', '翻译')
+  const translateSpinner = h('span.translate-spinner', { 'aria-hidden': 'true' }, h('span'), h('span'), h('span'))
   const translateBtn = h('button.btn.sm.split-main', {
     type: 'button',
     title: '把原文就地翻译成中文并保留原版式，可随时切回原文',
     onclick: () => { setTranslateMenu(false); toggleTranslation() }
-  }, '翻译')
+  }, translateLabel)
   /* 「全文翻译 ⋮」：和按钮是同一个胶囊（边框、圆角都画在 .translate-split 上），
      主体=全文翻译 / 全文重译，右侧 ⋮ 只展开翻译选项（目前一条「开启推理」）。 */
   const reasoningTip = h('span.reasoning-tip', { role: 'tooltip', id: 'translate-reasoning-tip' },
@@ -223,6 +229,39 @@ export function buildPdfAndAttachments ({
   )
 
   /* ---------- 原文 / 译文切换（保留原版式的原位翻译） ---------- */
+  /* 运行中按钮上那句话：按后端 stage 翻成人话，尾部带一个转圈的点。
+     阶段含义（与 domain/translate.py 的 _write_state 一一对应）：
+       queued    → 排队
+       parse     → 等待 MinerU 返回 / 本地 PyMuPDF 分析
+       translate → <模型名> 翻译中 x/n
+       render    → 渲染回填中 x/n 页
+       publish   → 正在保存译文（抽复核帧、替换文件，这步之前没有提示，看起来像卡死）
+       cancelling→ 正在取消 */
+  function translationPhaseText () {
+    const info = translationInfo
+    if (info.retryBlock) return '重译写回中'
+    const stage = String(info.stage || '')
+    const progress = info.progress || 0
+    const total = info.total || 0
+    if (stage === 'cancelling') return '正在取消'
+    if (stage === 'parse') {
+      return info.layoutEngine === 'mineru' ? '等待 MinerU 返回结果' : '本地 PyMuPDF 分析中'
+    }
+    if (stage === 'translate') {
+      const model = info.modelName || '模型'
+      return total ? model + ' 翻译中 ' + progress + '/' + total : model + ' 翻译中'
+    }
+    if (stage === 'render') {
+      const pages = info.pages || 0
+      const done = info.pagesDone || 0
+      return pages ? '渲染回填中 ' + done + '/' + pages + ' 页' : '渲染回填中'
+    }
+    if (stage === 'publish') return '正在保存译文'
+    if (stage === 'queued') return '排队中'
+    // 刚点下去、状态还没回来：给个不误导的说法
+    return total ? '翻译中 ' + progress + '/' + total : '翻译中'
+  }
+
   function paintLangSwitch () {
     const hasTrans = !!translationInfo.exists
     const translating = translationInfo.state === 'running'
@@ -235,10 +274,22 @@ export function buildPdfAndAttachments ({
       btn.disabled = btn.dataset.mode === 'trans' && !hasTrans
     }
     translateBtn.disabled = translationAction
-    translateBtn.textContent = translating
-      ? (translationInfo.retryBlock ? '取消重译写回'
-          : '取消翻译 ' + (translationInfo.progress || 0) + (translationInfo.total ? '/' + translationInfo.total : ''))
-      : (hasTrans ? '全文重译' : '全文翻译')
+    translateBtn.classList.toggle('is-running', translating)
+    if (translating) {
+      translateLabel.textContent = '取消翻译'
+      const phase = translationPhaseText()
+      translateBtn.replaceChildren(
+        translateLabel,
+        h('span.translate-phase', { title: phase }, phase),
+        translateSpinner
+      )
+      // 读屏：状态每隔几秒变一次，用 aria-live 播报会让辅助技术很吵，这里只在 title 里给全
+      translateBtn.setAttribute('aria-label', '取消翻译（' + phase + '）')
+    } else {
+      translateLabel.textContent = hasTrans ? '全文重译' : '全文翻译'
+      translateBtn.replaceChildren(translateLabel)
+      translateBtn.removeAttribute('aria-label')
+    }
     translateBtn.title = translating
       ? '正在翻译：点一下取消（已经花掉的模型调用不会退回）'
       : (translationInfo.state === 'failed' && translationInfo.error
@@ -406,7 +457,9 @@ export function buildPdfAndAttachments ({
       await refreshTranslationState()
       translationPoll = null
       scheduleTranslationPoll()
-    }, 2500)
+      // 1.2 秒：阶段（解析 → 翻译 → 渲染 → 保存）切换得很密，
+      // 2.5 秒的间隔会让按钮上的说明明显「慢半拍」，看起来像卡住。
+    }, 1200)
   }
 
   /* 标签按钮上的说明文字（悬停提示）随原文/译文变化，但标签正文固定为「PDF」——

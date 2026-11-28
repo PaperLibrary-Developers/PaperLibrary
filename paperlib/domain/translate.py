@@ -95,6 +95,16 @@ class Translator:
         value = settings.get("translationConcurrency") if isinstance(settings, dict) else None
         return value if valid_translation_concurrency(value) else MAX_TRANSLATION_CONCURRENCY
 
+    def _model_label(self):
+        """当前翻译要用的模型名（给按钮上的「deepseek-flash 翻译中 3/12」用）。
+
+        只读配置、不发请求；取不到就给空串，前端退化成「翻译中」。
+        """
+        settings = getattr(getattr(self.services, "llm", None), "settings", None)
+        if not isinstance(settings, dict):
+            return ""
+        return str(settings.get("model") or "")
+
     def _reasoning(self):
         """「全文重译 ⋮ → 开启推理」：默认关闭，勾选后每个文本块的请求都会带上 reasoning。"""
         check = getattr(getattr(self.services, "llm", None), "reasoning_enabled", None)
@@ -554,11 +564,14 @@ class Translator:
 
             # 1) 版面解析
             phase_started = time.monotonic()
-            self._write_state(paper_id, stage="parse")
+            mineru = getattr(self.services, "mineru", None)
+            use_mineru = bool(mineru and mineru.ready() and mineru.settings.get("enabled"))
+            # 前端要显示「等待 MinerU 返回 / 本地 PyMuPDF 分析」，得先知道走哪条路
+            self._write_state(paper_id, stage="parse",
+                              layoutEngine="mineru" if use_mineru else "pymupdf")
             layout = None
             content_v2 = None
-            mineru = getattr(self.services, "mineru", None)
-            if mineru and mineru.ready() and mineru.settings.get("enabled"):
+            if use_mineru:
                 try:
                     work_dir = self.dir_for(paper_id) / "mineru"
                     batch_id, upload_url = mineru.submit(str(pdf_path), data_id=paper_id)
@@ -617,7 +630,7 @@ class Translator:
             # 「开启推理」只在这一刻读一次：任务跑起来后改开关不影响本次
             reasoning = self._reasoning()
             self._write_state(paper_id, stage="translate", total=len(blocks), progress=0,
-                              reasoning=reasoning)
+                              reasoning=reasoning, modelName=self._model_label())
             apply_text_budgets(pdf_path, blocks, layout)
             translate_blocks(
                 self.services.llm, blocks,
@@ -703,6 +716,9 @@ class Translator:
             retryable = {block["id"] for block in blocks if not block.get("protected_layout")}
             retryable.difference_update(issue["id"] for page in pages for issue in page["issues"]
                                         if issue["reason"] in LAYOUT_ONLY_ISSUES)
+            # 渲染已完成，接下来是收尾：抽复核帧（逐页取图）、算哈希、原子替换文件。
+            # 这一步在大文档上要几秒，之前状态一直停在「render + 满页数」，看起来像卡死。
+            self._write_state(paper_id, stage="publish")
             frames = review_frames(staged_pdf, pages, retryable)
             revision = sha256_file(staged_pdf)
             if not revision:
