@@ -34,6 +34,7 @@ from paperlib.adapters.pdf_translate import (
     prepare_caption_translations,
     read_mineru_result,
     recover_region_captions,
+    region_note_anchor,
     relink,
     relocate_by_text,
     render_geometry,
@@ -50,9 +51,20 @@ from paperlib.assets import asset_path, sha256_file
 from paperlib.util import read_json, sanitize_file_name, write_json_atomic
 
 LAYOUT_ONLY_ISSUES = {"overlapping_graphic", "missing_native_text_frame", "overlapping_frames", "missing_source"}
+REGION_FIT_MESSAGES = {
+    "overlapping_graphic": "选区与图表或图片重叠，无法安全写回。",
+    "overlapping_frames": "选区与其他文本块重叠，无法安全写回。",
+    "missing_native_text_frame": "无法核对选区的原文坐标，无法安全写回。",
+    "draw_failed": "PDF 无法绘制这段译文，无法安全写回。",
+    "no_safe_fit": "新译文无法安全放入原版式。",
+}
 
 
 class TranslateError(RuntimeError):
+    pass
+
+
+class RegionFitError(TranslateError):
     pass
 
 
@@ -385,6 +397,7 @@ class Translator:
             draft = {
                 "token": uuid4().hex, "sourceHash": source_hash, "sourceFile": paper["pdfFile"],
                 "revision": revision, "blocks": candidates, "canApply": bool(snapshot), "phase": "selected",
+                "rect": rect,
             }
             write_json_atomic(self._region_path(paper_id), draft)
             return self._region_public(draft)
@@ -405,12 +418,14 @@ class Translator:
     def _region_public(self, draft, *, phase=None, message=None):
         phase = phase or draft["phase"]
         translations = draft.get("translations", [])
+        issue = draft.get("writebackIssue", "")
         return {
             "token": draft["token"],
             "source": [block.get("translation_source", block["source"]) for block in draft["blocks"]],
             "translations": translations, "phase": phase,
-            "canApply": phase == "ready" and draft["canApply"] and bool(translations) and all(translations),
-            "message": draft.get("error", "") if message is None else message,
+            "canApply": phase == "ready" and draft["canApply"] and not issue and bool(translations) and all(translations),
+            "canSaveNote": phase == "ready" and any(translations),
+            "message": (draft.get("error") if message is None else message) or issue,
         }
 
     def region_status(self, paper):
@@ -437,12 +452,18 @@ class Translator:
                     or not self.existing_pdf(paper, state)
                     or (revision and revision != draft["revision"] and not owns_writeback)):
                 return self._region_public(draft, phase="stale", message="原文或译文已更新。可复制已有译文，关闭后可重新框选。")
+            if draft["phase"] == "ready" and "writebackIssue" not in draft:
+                # Check a saved preview from earlier versions without requesting another translation.
+                draft["writebackIssue"] = self._check_region_writeback(paper, draft)
+                write_json_atomic(self._region_path(paper_id), draft)
             if owns_writeback:
                 message = {
                     "failed": state.get("error") or "写回失败，可重新应用。",
                     "cancelled": "已取消写回，可重新应用。",
                     "running": "上次写回已中断，可重新应用。",
                 }.get(state["state"], "")
+                if message == "新译文无法安全放入原版式，已保留当前内容" and "writebackIssue" in draft:
+                    message = ""
                 return self._region_public(draft, message=message)
             if draft["phase"] == "previewing" and token not in self._region_previews:
                 return self._region_public(draft, phase="selected", message="上次重译已中断，可重新重译选区。")
@@ -482,7 +503,7 @@ class Translator:
             write_json_atomic(self._region_path(paper_id), draft)
             self._region_previews.add(token)
             try:
-                Thread(target=self._run_region_preview, args=(paper_id, draft), daemon=True).start()
+                Thread(target=self._run_region_preview, args=(paper, draft), daemon=True).start()
             except RuntimeError as exc:
                 self._region_previews.discard(token)
                 draft.update(phase="selected", error="无法启动重译，请重试。")
@@ -490,7 +511,8 @@ class Translator:
                 raise TranslateError(draft["error"]) from exc
             return self._region_public(draft)
 
-    def _run_region_preview(self, paper_id, draft):
+    def _run_region_preview(self, paper, draft):
+        paper_id = str(paper["id"])
         token = draft["token"]
         try:
             candidates = [dict(block, translation="") for block in draft["blocks"]]
@@ -507,6 +529,8 @@ class Translator:
             if not any(translations):
                 raise TranslateError("本次没有获得可用的译文，可重新框选后再试")
             draft.update(phase="ready", translations=translations)
+            if self._preview_active(token):
+                draft["writebackIssue"] = self._check_region_writeback(paper, draft)
         except Exception as exc:  # noqa: BLE001 - return preview errors through the saved draft
             draft.update(phase="selected", error=str(exc)[:400])
         finally:
@@ -527,23 +551,88 @@ class Translator:
                 raise TranslateError("当前预览无法写回，可在预览中阅读或复制译文")
             if revision != draft["revision"] or not pdf_path or sha256_file(pdf_path) != draft["sourceHash"]:
                 raise TranslateError("原文或译文已更新，请重新打开译文后框选")
+            issue = draft.get("writebackIssue")
+            if issue is None:
+                issue = self._check_region_writeback(paper, draft)
+            if issue:
+                raise TranslateError(issue)
             return self._launch(paper, self._run_region_apply, pdf_path, snapshot, draft, (target, revision),
                                 block_id="region", region_token=token)
+
+    def _region_render_inputs(self, pdf_path, snapshot, draft):
+        blocks = {block["id"]: block for block in snapshot["blocks"]}
+        selected = []
+        for block, translation in zip(draft["blocks"], draft["translations"]):
+            replacement = dict(block, translation=translation)
+            replacement.pop("translation_issue", None)
+            blocks[block["id"]] = replacement
+            selected.append(replacement)
+        layout = recover_region_captions(pdf_path, snapshot["layout"], selected)
+        return layout, list(blocks.values()), selected
+
+    def _check_region_writeback(self, paper, draft):
+        if not draft.get("translations") or not all(draft["translations"]):
+            return "部分选区未取得译文，可保存已有译文为旁注。"
+        _, revision, snapshot = self._review_snapshot(paper)
+        if not snapshot:
+            return "当前译文缺少可回填的版面记录，可保存为旁注。"
+        pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
+        if revision != draft["revision"] or not pdf_path or sha256_file(pdf_path) != draft["sourceHash"]:
+            return "原文或译文已更新，请重新框选。"
+        try:
+            layout, blocks, selected = self._region_render_inputs(pdf_path, snapshot, draft)
+            previous = snapshot["report"]["pages"]
+            number = selected[0]["page"]
+            ids = {block["id"] for block in selected}
+            font_dir, font_name = _font_dir()
+            pages = render_translated(pdf_path=pdf_path, layout=layout, translations=blocks, out_pdf=None,
+                                      font_dir=font_dir, font_name=font_name,
+                                      retry={"ids": ids, "page": number, "pages": previous, "region": True})
+            page = pages[number - 1]
+            missing = ids - page["placed"].keys()
+            if missing:
+                reason = next((issue["reason"] for issue in page["issues"] if issue["id"] in missing), "")
+                return REGION_FIT_MESSAGES.get(reason, "新译文无法安全放入原版式。")
+            if previous[number - 1]["placed"].keys() - page["placed"].keys():
+                return "写回会影响其他已翻译段落。"
+            return ""
+        except (OSError, ValueError, RuntimeError) as exc:
+            print("[translate] 无法试排框选译文：%s" % exc)
+            return "暂时无法检查原版式，可保存为旁注。"
+
+    def save_region_note(self, paper, token, append_note):
+        paper_id = str(paper["id"])
+        with self._lock:
+            draft = self._region_draft(paper_id, token)
+            if paper_id in self._running or token in self._region_previews:
+                raise TranslateError("选区正在处理，请稍后再试")
+            target, revision, snapshot = self._review_snapshot(paper)
+            pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
+            if (not target or revision != draft["revision"] or not pdf_path
+                    or sha256_file(pdf_path) != draft["sourceHash"]):
+                raise TranslateError("原文或译文已更新，请重新框选")
+            if draft["phase"] != "ready" or not any(draft.get("translations", ())):
+                raise TranslateError("还没有可保存的选区译文")
+            block = draft["blocks"][0]
+            number = block["page"]
+            rect = draft.get("rect")
+            if not rect:
+                placed = snapshot["report"]["pages"][number - 1]["placed"] if snapshot else {}
+                bbox = placed.get(block["id"], block)["bbox"]
+                rect = region_note_anchor(target, number, bbox)
+            if not rect:
+                raise TranslateError("无法定位这条旁注")
+            result = append_note(number, rect, draft["blocks"], draft["translations"])
+            self.close_region(paper, token)
+            return result
 
     def _run_region_apply(self, paper, pdf_path, snapshot, draft, retry_base):
         paper_id = str(paper["id"])
         started = time.time()
         error = None
         try:
-            blocks = {block["id"]: block for block in snapshot["blocks"]}
-            selected = []
-            for block, translation in zip(draft["blocks"], draft["translations"]):
-                replacement = dict(block, translation=translation)
-                replacement.pop("translation_issue", None)
-                blocks[block["id"]] = replacement
-                selected.append(replacement)
-            layout = recover_region_captions(pdf_path, snapshot["layout"], selected)
-            self._render(paper, pdf_path, draft["sourceHash"], layout, list(blocks.values()),
+            layout, blocks, selected = self._region_render_inputs(pdf_path, snapshot, draft)
+            self._render(paper, pdf_path, draft["sourceHash"], layout, blocks,
                          snapshot["report"], started, 0, retry_blocks=selected, retry_base=retry_base, region=True)
             with self._lock:
                 saved = self._read_region(paper_id)
@@ -555,6 +644,12 @@ class Translator:
                         pass
         except Exception as exc:  # noqa: BLE001 - report back without publishing an unsafe rewrite
             error = exc
+            if isinstance(exc, RegionFitError):
+                with self._lock:
+                    saved = self._read_region(paper_id)
+                    if saved and saved["token"] == draft["token"]:
+                        saved["writebackIssue"] = str(exc)
+                        write_json_atomic(self._region_path(paper_id), saved)
         finally:
             self._finish_job(paper_id, error)
 
@@ -754,9 +849,9 @@ class Translator:
             if retry:
                 page = pages[retry["page"] - 1]
                 if retry["ids"] - page["placed"].keys():
-                    raise TranslateError("新译文无法安全放入原版式，已保留当前内容")
+                    raise RegionFitError("新译文无法安全放入原版式，已保留当前内容")
                 if any(old["placed"].keys() - new["placed"].keys() for old, new in zip(previous["pages"], pages)):
-                    raise TranslateError("新译文会影响其他段落，已保留当前内容")
+                    raise RegionFitError("新译文会影响其他段落，已保留当前内容")
 
             normalization = previous["normalization"]
             for frame in normalization.get("emptySourceFrames", ()):

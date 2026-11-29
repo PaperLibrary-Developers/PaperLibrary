@@ -21,6 +21,7 @@ from paperlib.adapters.pdf_translate import (
     recover_region_captions, report_uncovered_captions, supplement_mineru_frames, translate_blocks,
     uncovered_caption_frames,
 )
+from paperlib.api.annotations import append_translation_notes
 from paperlib.assets import sha256_file
 from paperlib.domain.translate import TranslateError, TranslationSlots, Translator
 
@@ -661,16 +662,32 @@ class TranslationRenderTest(unittest.TestCase):
             oversized = translator.inspect_region(paper, translator.review(paper)["revision"], 1, [.11, .15, .96, .37])
             restored = translator
             preview = preview_with(lambda *_: {"text": "用于验证排版容量的完整译文。" * 180}, oversized["token"])
-            self.assertTrue(preview["canApply"])
+            self.assertFalse(preview["canApply"])
+            self.assertTrue(preview["canSaveNote"])
+            self.assertIn("无法安全放入", preview["message"])
             self.assertGreater(len(preview["translations"][0]), 1000)
-            with patch("paperlib.domain.translate.Thread", side_effect=launch):
-                self.assertTrue(translator.apply_region(paper, oversized["token"])["started"])
-            worker.join(12)
-            self.assertFalse(worker.is_alive())
-            self.assertIn("无法安全放入", translator.state(paper)["error"])
+            with self.assertRaisesRegex(TranslateError, "无法安全放入"):
+                translator.apply_region(paper, oversized["token"])
             self.assertEqual(output.read_bytes(), previous)
             self.assertEqual(Translator(services).region_status(paper)["translations"], preview["translations"])
-            translator.close_region(paper, oversized["token"])
+
+            services.library = SimpleNamespace(get=lambda _: paper)
+            saved = {"items": [{"id": "existing-annotation"}]}
+            def persist_note(_paper, _kind, payload):
+                saved.update(payload)
+            services.db.repo = SimpleNamespace(get_analysis=lambda *_: saved, save_analysis=persist_note)
+            services.db.paper_writes = Lock
+            token = oversized["token"]
+            def save_note(*args):
+                return append_translation_notes(services, paper, token, *args)
+            called = services.llm.chat.call_count
+            result = translator.save_region_note(paper, token, save_note)
+            self.assertEqual(services.llm.chat.call_count, called)
+            self.assertEqual(saved["items"][0]["id"], "existing-annotation")
+            self.assertEqual([item["id"] for item in saved["items"][1:]], result["noteIds"])
+            self.assertEqual("".join(item["note"] for item in saved["items"][1:]), "\n\n".join(preview["translations"]))
+            self.assertEqual(saved["items"][1]["point"], {"x": .11, "y": .15})
+            self.assertEqual(output.read_bytes(), previous)
             self.assertIsNone(Translator(services).region_status(paper))
 
             revision = translator.review(paper)["revision"]

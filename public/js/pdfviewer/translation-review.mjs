@@ -31,10 +31,13 @@ export function showRegionPreview ({ draft, onAction, focus }) {
   const applyButton = h('button.btn.sm.primary', {
     type: 'button', hidden: '', onclick: () => onAction('apply')
   }, '应用到译文')
+  const noteButton = h('button.btn.sm', {
+    type: 'button', hidden: '', onclick: () => onAction('note')
+  }, '保存为旁注')
   const panel = h('dialog.lv-pdf-translation-preview', { 'aria-label': '框选重译预览' },
     h('header', h('h3', '框选重译'), closeButton),
     h('div.lv-pdf-region-preview-text', originals, results),
-    h('footer', status, h('div.lv-pdf-region-preview-actions', translateButton, copyButton, applyButton))
+    h('footer', status, h('div.lv-pdf-region-preview-actions', translateButton, copyButton, noteButton, applyButton))
   )
 
   function update (current) {
@@ -51,10 +54,11 @@ export function showRegionPreview ({ draft, onAction, focus }) {
     translateButton.disabled = current.phase === 'previewing'
     applyButton.hidden = !current.canApply && current.phase !== 'applying'
     applyButton.disabled = current.phase === 'applying'
+    noteButton.hidden = !current.canSaveNote
     status.textContent = current.message || ({
-      previewing: '正在重译选区…',
+      previewing: '正在重译选区并检查原版式…',
       applying: '正在检查原版式并保存…',
-      ready: current.canApply ? '' : '这份预览可阅读和复制。'
+      ready: current.canApply ? '译文可写回原位。' : '这份预览可阅读和复制。'
     }[current.phase] || '')
     status.hidden = !status.textContent
   }

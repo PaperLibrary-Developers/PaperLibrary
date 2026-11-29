@@ -614,6 +614,17 @@ export function buildPdfAndAttachments ({
       if (action === 'apply') {
         await applyRegion(fields.token)
         if (!signal.aborted) paintRegion({ ...regionDraft, phase: 'applying', message: '' })
+      } else if (action === 'note') {
+        await pendingAnnotationSaves.get(buildAnnotKey(paper.id, '', '', 'trans'))
+        const { noteIds } = await api.translationRegion(paper.id, { action, ...fields })
+        if (signal.aborted) return
+        paintRegion(null)
+        toast('译文已保存为旁注')
+        if (activePdfTab === '' && translationMode === 'trans') {
+          switchLang('trans')
+          const viewer = await pdfMount
+          if (!signal.aborted && noteIds?.length) viewer?.goToAnnotation(noteIds[0])
+        }
       } else {
         // The operation is owned by the document, so switching views does not abort it.
         const response = await api.translationRegion(paper.id, { action, ...fields })

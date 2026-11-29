@@ -30,7 +30,9 @@ from __future__ import annotations
 
 import math
 import re
+from html import unescape
 
+from paperlib.adapters.pdf_translate import build_html
 from paperlib.api.paper_scope import require_paper
 from paperlib.util import now_iso
 
@@ -199,6 +201,38 @@ def _document_kind(ctx, paper):
         ctx.fail(400, "只有 PDF 附件支持批注")
         return None
     return attachment_annotation_kind(file, lang)
+
+
+def append_translation_notes(services, paper, token, page, rect, blocks, translations):
+    """Append the existing translation as regular notes in the translated PDF reader."""
+    def plain(text):
+        return unescape(re.sub(r"<[^>]+>", "", build_html(text)))
+
+    text = "\n\n".join(plain(translation) for translation in translations if translation)
+    pieces = [text[i:i + NOTE_MAX] for i in range(0, len(text), NOTE_MAX)]
+    quote = " ".join(plain(block.get("translation_source", block["source"])) for block in blocks)
+    stamp = now_iso()
+    notes = [_norm_item({
+        "id": f"region-{token}-{index}", "type": "note", "page": page,
+        "point": {"x": rect[0], "y": min(rect[1], max(0, 0.985 - 0.025 * (len(pieces) - 1))) + 0.025 * index},
+        "quote": quote, "note": piece, "createdAt": stamp,
+    }) for index, piece in enumerate(pieces)]
+    store = services.db
+    kind = KIND + ":trans"
+    with store.paper_writes():
+        current = services.library.get(paper["id"])
+        if not current or current.get("pdfFile") != paper.get("pdfFile"):
+            raise ValueError("关联原文已变更，请重新框选")
+        payload = store.repo.get_analysis(paper["id"], kind)
+        raw_items = payload.get("items") if isinstance(payload, dict) else None
+        items = list(raw_items) if isinstance(raw_items, list) else []
+        known = {item["id"] for item in items if isinstance(item, dict) and "id" in item}
+        additions = [note for note in notes if note["id"] not in known]
+        if len(items) + len(additions) > MAX_ITEMS:
+            raise ValueError("批注太多了（单篇上限 %d 条）" % MAX_ITEMS)
+        if additions:
+            store.repo.save_analysis(paper["id"], kind, {"items": items + additions, "updatedAt": stamp})
+    return {"noteIds": [note["id"] for note in notes]}
 
 
 def get_annotations(ctx):

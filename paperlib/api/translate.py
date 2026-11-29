@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 
+from paperlib.api.annotations import append_translation_notes
 from paperlib.api.paper_scope import require_paper
 from paperlib.domain.translate import TranslateError
 
@@ -98,7 +99,7 @@ def region(ctx):
             return ctx.json(200, translator.inspect_region(paper, revision, page, rect))
         if action == "status":
             return ctx.json(200, {"draft": translator.region_status(paper)})
-        if action not in ("preview", "apply", "close"):
+        if action not in ("preview", "apply", "note", "close"):
             return ctx.fail(400, "未知的框选操作")
         token = body.get("token")
         if not isinstance(token, str) or not re.fullmatch("[a-f0-9]{32}", token):
@@ -106,6 +107,11 @@ def region(ctx):
         if action == "close":
             translator.close_region(paper, token)
             return ctx.json(200, {"draft": None})
+        if action == "note":
+            def append(page, rect, blocks, translations):
+                return append_translation_notes(ctx.services, paper, token, page, rect, blocks, translations)
+
+            return ctx.json(200, translator.save_region_note(paper, token, append))
         handler = translator.preview_region if action == "preview" else translator.apply_region
         return ctx.json(200, handler(paper, token))
     except ValueError as exc:

@@ -1586,7 +1586,8 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
     for translation in translations:
         by_page.setdefault(translation["page"], []).append(translation)
     base_pdf = retry.get("base_pdf") if retry else None
-    pages_report = deepcopy(retry["pages"]) if base_pdf else []
+    selective = base_pdf is not None or (retry is not None and out_pdf is None)
+    pages_report = deepcopy(retry["pages"]) if selective else []
     # Use the same document font input as full rendering so the selected page keeps its text mapping.
     with _translation_fonts(font_dir, font_name, translations) as font_dir, fitz.open(str(pdf_path)) as doc:
         archive = fitz.Archive(str(font_dir)) if font_dir else None
@@ -1595,11 +1596,11 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
         if font_name == SERIF_FONT:
             css += f"@font-face {{ font-family:han; font-weight:bold; src:url({SERIF_BOLD}); }}"
         css += "body { font-family: han, serif; color:#111; }"
-        if base_pdf and not 1 <= retry["page"] <= len(doc):
+        if selective and not 1 <= retry["page"] <= len(doc):
             raise ValueError("无法找到待写回的译文页面")
-        if base_pdf and len(pages_report) != len(doc):
+        if selective and len(pages_report) != len(doc):
             raise ValueError("译文复核页数与原文不一致，无法安全写回")
-        page_numbers = (retry["page"],) if base_pdf else range(1, len(doc) + 1)
+        page_numbers = (retry["page"],) if selective else range(1, len(doc) + 1)
         for page_no in page_numbers:
             page = doc[page_no - 1]
             page_rect = page.rect * page.derotation_matrix
@@ -1681,7 +1682,7 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
                             print("[translate] 回填失败 %s：%s" % (item["id"], exc))
                     if errors:
                         ready = []
-                    else:
+                    elif out_pdf is not None:
                         covered = _erase_original(page, lines, ready)
                         page.show_pdf_page(page_rect, layer, 0)
             ready_ids = {item["id"] for item, _, _ in ready}
@@ -1705,13 +1706,15 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
                                         "line_height": item["line_height"]} for item, target, _ in ready},
                 "issues": issues,
             }
-            if base_pdf:
+            if selective:
                 pages_report[page_no - 1] = report
             else:
                 pages_report.append(report)
             if on_page:
-                on_page(1 if base_pdf else page_no, len(page_numbers))
+                on_page(1 if selective else page_no, len(page_numbers))
 
+        if out_pdf is None:
+            return pages_report
         if base_pdf:
             _save_retry_page(doc, retry["page"] - 1, base_pdf, out_pdf)
         else:
@@ -1719,6 +1722,21 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
                 doc.subset_fonts()
             doc.save(str(out_pdf), garbage=4, deflate=True, clean=True)
     return pages_report
+
+
+def _visible_rect(page, bbox):
+    bounds = page.rect
+    box = (fitz.Rect(bbox) * page.rotation_matrix) & bounds
+    if not box.is_empty:
+        return [box.x0 / bounds.width, box.y0 / bounds.height, box.x1 / bounds.width, box.y1 / bounds.height]
+    return None
+
+
+def region_note_anchor(pdf_path, page_no, bbox):
+    with fitz.open(str(pdf_path)) as doc:
+        if not 1 <= page_no <= len(doc):
+            return None
+        return _visible_rect(doc[page_no - 1], bbox)
 
 
 def review_frames(pdf_path, pages, retryable):
@@ -1730,20 +1748,18 @@ def review_frames(pdf_path, pages, retryable):
             if not 1 <= number <= len(doc):
                 continue
             page = doc[number - 1]
-            bounds = page.rect
             candidates = [
                 {"id": key, "bbox": placement["bbox"], "reason": ""}
                 for key, placement in page_report.get("placed", {}).items() if key in retryable
             ] + page_report.get("issues", [])
             visible = []
             for item in candidates:
-                box = (fitz.Rect(item["bbox"]) * page.rotation_matrix) & bounds
-                if box.is_empty:
+                rect = _visible_rect(page, item["bbox"])
+                if rect is None:
                     continue
                 visible.append({
                     "id": item["id"], "reason": item["reason"], "retryable": item["id"] in retryable,
-                    "rect": [box.x0 / bounds.width, box.y0 / bounds.height,
-                             box.x1 / bounds.width, box.y1 / bounds.height],
+                    "rect": rect,
                 })
             if visible:
                 frames[number] = visible
