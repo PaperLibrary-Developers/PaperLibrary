@@ -2736,6 +2736,95 @@ html[data-theme="night"] .notice-promo-link:hover {
 .notice-modal a:focus:not(:focus-visible) {
   outline: none;
 }
+
+/* ---------- 未配置大模型 API Key 的右上角提示（启动时，公告关掉之后） ---------- */
+.api-key-hint {
+  position: fixed;
+  top: 72px;
+  right: 18px;
+  width: min(330px, calc(100vw - 36px));
+  z-index: 60;
+  display: grid;
+  gap: 9px;
+  padding: 13px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 14px 34px rgba(24, 22, 16, .16), 0 3px 8px rgba(24, 22, 16, .08);
+  animation: api-hint-in .2s ease-out;
+}
+html[data-theme="night"] .api-key-hint {
+  box-shadow: 0 16px 38px rgba(0, 0, 0, .5), 0 3px 10px rgba(0, 0, 0, .3);
+}
+.api-key-hint-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.api-key-hint-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: rgba(176, 122, 32, .14);
+  color: #8a6114;
+}
+html[data-theme="night"] .api-key-hint-badge {
+  background: rgba(226, 176, 84, .16);
+  color: #e0b060;
+}
+.api-key-hint-close {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.api-key-hint-close:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.api-key-hint-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text);
+}
+.api-key-hint-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.api-key-hint-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.api-key-hint.is-leaving {
+  animation: api-hint-out .18s ease-in forwards;
+  pointer-events: none;
+}
+@keyframes api-hint-in {
+  from { opacity: 0; transform: translateX(34px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes api-hint-out {
+  to { opacity: 0; transform: translateX(30px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .api-key-hint { animation: none; }
+  .api-key-hint.is-leaving { animation: none; }
+}
+
 .notice-modal button:focus-visible,
 .notice-modal a:focus-visible {
   outline: 2px solid var(--accent);

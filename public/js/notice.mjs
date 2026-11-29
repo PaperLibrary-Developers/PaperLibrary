@@ -324,6 +324,10 @@ export function openNoticeModal (notice, options) {
       // 「不再提示」永远记录最初弹出的那一条（最新版），翻看旧版不会改变去重 id
       try { opts.onClose({ id: shownId, dismiss: !!dismissInput.checked }) } catch {}
     }
+    if (typeof opts.onClosed === 'function') {
+      // 关闭后的后续动作（启动流程用它接「未配置 API Key」提示），与去重写入分开、互不影响
+      try { opts.onClosed({ id: shownId }) } catch {}
+    }
     if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
       try { prevFocus.focus({ preventScroll: true }) } catch {}
     }
@@ -503,6 +507,7 @@ export async function maybeShowStartupNotice (options) {
     defaultDismissChecked: true,
     history,
     base,
+    onClosed: opts.onClosed,
     onClose: ({ id, dismiss }) => {
       if (dismiss && typeof opts.savePrefs === 'function') {
         opts.savePrefs({ noticeDismissedId: id }, { silent: true })

@@ -29,6 +29,7 @@ import { copilotHandler } from './views/copilot.mjs'
 import * as foldersUi from './folders.mjs'
 import { autoCheckEnabled, autoDownloadEnabled, createAutoChecker } from './update-auto.mjs'
 import { maybeShowStartupNotice } from './notice.mjs'
+import { maybePromptApiKey } from './api-key-hint.mjs'
 
 const { h, toast, debounce } = util
 
@@ -908,12 +909,36 @@ const { h, toast, debounce } = util
       await render()
     }
 
-    // 开屏公告小弹窗（方案 A：本地 notice.json；仅首页按公告 id 去重弹出，失败静默）
-    prefsReady.then(() => maybeShowStartupNotice({
-      getPrefs: () => getState().prefs,
-      savePrefs,
-      isHomeRoute: () => parseHash().path === '/'
-    })).catch(() => {})
+    /* 启动时的一次性提示，顺序固定：先开屏公告（正文来自 GitHub Release，失败回退本地），
+       公告关掉之后（或本次没有公告）再检查大模型 API Key。两者都只在首页做，失败静默。 */
+    let apiKeyHintShown = false
+    function promptApiKeyHint () {
+      return maybePromptApiKey({
+        isHomeRoute: () => parseHash().path === '/',
+        shown: () => apiKeyHintShown,
+        loadSettings: () => api.aiSettings(),
+        go,
+        onClose: () => { apiKeyHintShown = true },
+        onNavigate: () => { apiKeyHintShown = true }
+      }).then(handle => {
+        if (handle) apiKeyHintShown = true
+        return handle
+      }).catch(() => null)
+    }
+
+    prefsReady.then(async () => {
+      let notice = null
+      try {
+        notice = await maybeShowStartupNotice({
+          getPrefs: () => getState().prefs,
+          savePrefs,
+          isHomeRoute: () => parseHash().path === '/',
+          // 公告还开着时不叠提示；关掉之后才检查
+          onClosed: () => { promptApiKeyHint() }
+        })
+      } catch {}
+      if (!notice) promptApiKeyHint()
+    }).catch(() => {})
   }
 
   export { boot }

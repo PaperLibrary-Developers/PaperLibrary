@@ -1818,6 +1818,14 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
     }
     const apiSec = section('api', 'API服务', '大模型 · MinerU API · 学术检索来源（OpenAlex） · 网络检索（Exa）',
       [aiPanel, mineruPanel, sourcesPanel, webPanel])
+    // 启动提示「去配置大模型」带 ?panel=api-ai 进来：展开该栏与面板并滚到可见处
+    if (params.get('panel') === 'api-ai') {
+      apiSec.open = true
+      aiPanel.open = true
+      requestAnimationFrame(() => {
+        try { aiPanel.scrollIntoView({ block: 'center' }) } catch {}
+      })
+    }
     const aboutSec = section('about', '关于', '关于与更新 · 服务与数据',
       [aboutPanel, infoPanel])
 
