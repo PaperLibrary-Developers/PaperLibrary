@@ -101,6 +101,16 @@ SHA-256、zip 无 `data/`、含 `PaperLibrary.exe` 与匹配的 `version.json`�
 
 ## 5. 当前状态（2026-11-29）
 
+- **v2.1.1 已发布**（2026-11-29，版本 `2.1.1`；tag `v2.1.1`（annotated `e5eea7d8`）→ **`437dd85`**，翻译并发上限放宽到 200、未配密钥的启动提示、跨栏图注与旧译文框选写回修复）：
+  - zip `PaperLibrary.v2.1.1.HELIX.zip` 59,483,909 字节，sha256 `38f2fbcc78c44ebd56193cc0daa432e00410b37e8359f4311402c52f7931855e`；
+  - 资产：zip、`update-manifest.json`（keyId=e777a2f6、minWindows 10.0.17763）、`SHA256SUMS`、`release-v2.1.1.json`；
+  - 发布后校验：9 PASS / 0 FAIL / 0 WARN（latest 清单一致、匿名下载、字节数与 SHA-256、zip 无 `data/`、含 `PaperLibrary.exe`）；
+  - 发布前验证：Python 全量 **872 项 / 1 跳过 / 0 失败**；Node **65**；API 契约 **65 通过 / 0 失败 / 13 跳过（共 78）**；
+    `tools/check_windows.ps1` 完整模式通过（1395 文件 / 115.4 MB → zip 56.7 MB，解包后包内解释器复跑契约 65 / 0 / 13）；
+    打 tag 后 `test_update_publish` **8 项全通过、0 跳过**。
+  - 本版内容（v2.1 之后 3 个功能提交）：`ffe9dc46`（跨栏图注还原翻译、区域重译取回图注、旧译文框选写回兼容）、
+    `585dafa3`（翻译并发上限 64→200，默认仍 64）、`a8ea2280`（启动时未配 API Key 的右上角提示 + `?panel=api-ai` 直达）。
+  - 兼容性：无接口变化（契约仍 78 条）；翻译并发的**合法区间上限** 64→200，出厂默认值不变。
 - **v2.1 已发布**（2026-11-29，版本 `2.1.0`；tag `v2.1`（annotated `597a7b84`）→ **`4b9e0226`**，PDF 原位翻译、框选重译与批注体系、AI/设置页重构、开屏公告改读 GitHub Release）：
   - zip `PaperLibrary.v2.1.HELIX.zip` 59,478,569 字节，sha256 `fa28b72728e8fb00e13f7ec41497e3dcdd30d969b23713abf8562e9202f509db`；
   - 资产：zip、`update-manifest.json`（keyId=e777a2f6、minWindows 10.0.17763）、`SHA256SUMS`、`release-v2.1.json`；
