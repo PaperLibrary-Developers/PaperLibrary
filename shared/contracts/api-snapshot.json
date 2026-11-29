@@ -38,6 +38,10 @@
       "skipped": true
     },
     {
+      "id": "update-notes",
+      "skipped": true
+    },
+    {
       "id": "update-status",
       "method": "GET",
       "path": "/api/update/status",

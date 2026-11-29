@@ -82,7 +82,7 @@ class NoticeNodeTest(unittest.TestCase):
             env=env,
         )
         self.assertEqual(proc.returncode, 0, (proc.stdout or "") + (proc.stderr or ""))
-        self.assertIn("pass 8", proc.stdout)
+        self.assertIn("pass 12", proc.stdout)
 
 
 if __name__ == "__main__":

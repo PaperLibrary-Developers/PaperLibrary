@@ -32,6 +32,15 @@
 - zip 内不得有用户 `data/`、设置、API Key、本机路径；根目录必须有 `PaperLibrary.exe`（新包还要有 `version.json`）。
 - 私钥（`%USERPROFILE%\.paperlibrary\update-signing-key.json` 或 CI secret）**绝不**上传或打进包。
 
+### 2.1 更新公告与 Release 正文
+
+开屏公告的正文（标题、日期、要点）**不需要手写**：客户端经 `GET /api/update/notes` 读取本仓库 `releases.atom`，把每个 Release 正文解析成公告条目。
+
+- 发布时把 `--notes-file` 写清楚，公告内容随之生效；不必再改 `public/notice.json`。
+- 正文结构建议（现有各版即此格式）：一级标题；紧跟一个基本信息无序列表（发布日期 / 版本 / 对比版本 / 系统要求）；`## 本次更新看点` 的有序列表——客户端取该节条目作为公告要点，其余小节只计入「共 N 项更新」。
+- `public/notice.json` 只保留运营位（`promo` / `action` / `image`）、总开关 `enabled` 与断网兜底文案。
+- atom 只返回最近 10 个 Release；客户端按 tag 累积到 `data/notice-cache.json`（TTL 6 小时），历史版本不会因窗口滑动而丢失。不调用 `api.github.com`，不消耗匿名额度。
+
 ## 3. 发布步骤（P0-06 起脚本化）
 
 发布脚本：`tools/update_publish.py`。**默认只产出资产不发布**；真正发版必须显式 `--publish --yes`。

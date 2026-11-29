@@ -22,6 +22,7 @@ from paperlib import version as version_mod
 from paperlib.update import check as check_mod
 from paperlib.update import download as download_mod
 from paperlib.update import manifest as manifest_mod
+from paperlib.update import notes as notes_mod
 from paperlib.update import signing
 from paperlib.update import staging as staging_mod
 from paperlib.update import store as store_mod
@@ -139,6 +140,12 @@ class UpdateService:
 
     def check(self) -> dict:
         return self.checker.check()
+
+    # ---------- 各版更新说明（公告正文） ----------
+
+    def notes(self) -> dict:
+        """读取各版 Release 更新说明（TTL 内走缓存，网络失败降级，不抛错）。"""
+        return notes_mod.load(self.data_dir)
 
     # ---------- 状态 ----------
 

@@ -6,7 +6,7 @@ import { getState } from '../state/store.mjs'
 import { go, refreshMeta, render, savePrefs } from '../shell/app-api.mjs'
 import { autoCheckEnabled, autoDownloadEnabled } from '../update-auto.mjs'
 import { isWebViewHost, requestInstall, fallbackInstallMessage } from '../update-install.mjs'
-import { fetchLocalNotice, openNoticeModal } from '../notice.mjs'
+import { fetchNotice, openNoticeModal } from '../notice.mjs'
 import { createAiModelsSection } from './settings-ai-models.mjs'
 
   const { h, toast, rich, confirmDialog, fileSize, formatDate } = util
@@ -1755,8 +1755,10 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
     const noticeOpenBtn = h('button.btn.sm.ghost', {
       id: 'notice-open-btn',
       type: 'button',
+      title: '正文自动取自 GitHub Releases，可用 ‹ › 翻看历史版本',
       onclick: async () => {
-        const notice = await fetchLocalNotice()
+        const fetched = await fetchNotice()
+        const notice = fetched && fetched.notice
         if (!notice) {
           toast('当前暂无可查看的公告')
           return
@@ -1764,6 +1766,8 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
         const dismissedId = String(getState().prefs.noticeDismissedId || '')
         openNoticeModal(notice, {
           defaultDismissChecked: dismissedId === notice.id,
+          history: (fetched && fetched.history) || [],
+          base: (fetched && fetched.base) || null,
           onClose: ({ id, dismiss }) => {
             if (dismiss) savePrefs({ noticeDismissedId: id }, { silent: true })
             else if (String(getState().prefs.noticeDismissedId || '') === id) {
@@ -1772,7 +1776,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
           }
         })
       }
-    }, '查看当前公告')
+    }, '回看更新公告')
 
     const aboutPanel = panel('关于与更新',
       h('div.update-box',

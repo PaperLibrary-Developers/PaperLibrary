@@ -13,6 +13,9 @@ import {
   normalizeNotice,
   shouldShowNotice,
   fetchLocalNotice,
+  fetchReleaseNotes,
+  fetchNotice,
+  noticeFromRelease,
   maybeShowStartupNotice
 } from '../../public/js/notice.mjs'
 
@@ -126,6 +129,135 @@ test('maybeShowStartupNotice 非首页或已读时跳过且不拉取/不弹窗',
     fetchNotice: async () => normalizeNotice({ id: 'seen-1', title: 't' })
   })
   assert.equal(skippedDismissed, null)
+})
+
+/* ---------------- GitHub Release 正文（/api/update/notes） ---------------- */
+
+const RELEASE_NEW = {
+  id: 'v2.0.1',
+  tag: 'v2.0.1',
+  version: '2.0.1',
+  title: 'PaperLibrary v2.0.1 HELIX',
+  badge: '版本更新 · v2.0.1',
+  date: '2026-11-24',
+  publishedAt: '2026-11-24T06:14:45Z',
+  url: 'https://github.com/PaperLibrary-Developers/PaperLibrary/releases/tag/v2.0.1',
+  body: '从 v2.0（2.0.0）升级到 v2.0.1，本版共 4 项更新。',
+  bullets: ['主页卡片更紧凑', '打开原文目录不再躲在后台']
+}
+const RELEASE_OLD = {
+  id: 'v2.0',
+  tag: 'v2.0',
+  title: 'PaperLibrary v2.0 HELIX',
+  badge: '重大更新 · v2.0',
+  date: '2026-11-23',
+  url: 'https://github.com/PaperLibrary-Developers/PaperLibrary/releases/tag/v2.0',
+  body: '从 v1.9.1升级到 v2.0，本版共 6 项更新。',
+  bullets: ['代号改为 HELIX']
+}
+const LOCAL_NOTICE = {
+  id: '2026-11-v2.0.0',
+  enabled: true,
+  badge: '重大更新 · v2.0',
+  date: '2026-11-24',
+  title: 'PaperLibrary HELIX v2.0 已就绪',
+  body: '本地兜底公告',
+  bullets: ['本地兜底条目'],
+  image: '',
+  action: { label: '更新说明', url: 'https://github.com/PaperLibrary-Developers/PaperLibrary/releases' },
+  promo: { tag: '招租', title: '广告位', desc: '说明', url: 'https://example.com/ad' },
+  expiresAt: ''
+}
+
+function fakeJson (data, ok = true) {
+  return { ok, status: ok ? 200 : 500, json: async () => data }
+}
+
+test('noticeFromRelease 用 Release 正文并保留本地运营位', () => {
+  const n = noticeFromRelease(RELEASE_NEW, LOCAL_NOTICE)
+  assert.equal(n.id, 'v2.0.1')
+  assert.equal(n.title, 'PaperLibrary v2.0.1 HELIX')
+  assert.deepEqual(n.bullets, RELEASE_NEW.bullets)
+  assert.equal(n.body, RELEASE_NEW.body)
+  assert.equal(n.date, '2026-11-24')
+  assert.ok(n.promo && n.promo.title === '广告位', '推广位仍来自本地 notice.json')
+  assert.equal(n.action.url, LOCAL_NOTICE.action.url)
+
+  const noPromo = noticeFromRelease(RELEASE_NEW, LOCAL_NOTICE, { promo: false })
+  assert.equal(noPromo.promo, null)
+
+  // 没有本地运营位时 action 指向该版本 Release 页
+  const bare = noticeFromRelease(RELEASE_NEW, null)
+  assert.equal(bare.action.url, RELEASE_NEW.url)
+  assert.equal(bare.promo, null)
+
+  assert.equal(noticeFromRelease(null, LOCAL_NOTICE), null)
+  assert.equal(noticeFromRelease({}, LOCAL_NOTICE), null)
+})
+
+test('fetchReleaseNotes 解析 current/history，异常与非 2xx 返回 null', async () => {
+  const urls = []
+  const notes = await fetchReleaseNotes({
+    fetchImpl: async url => {
+      urls.push(url)
+      return fakeJson({ ok: true, source: 'github', fetchedAt: '2026-11-29T00:00:00Z', current: RELEASE_NEW, history: [RELEASE_NEW, RELEASE_OLD] })
+    }
+  })
+  assert.deepEqual(urls, ['/api/update/notes'])
+  assert.equal(notes.current.id, 'v2.0.1')
+  assert.equal(notes.history.length, 2)
+  assert.equal(notes.source, 'github')
+
+  const empty = await fetchReleaseNotes({ fetchImpl: async () => fakeJson({ ok: false, current: null, history: [] }) })
+  assert.equal(empty, null)
+
+  const httpErr = await fetchReleaseNotes({ fetchImpl: async () => fakeJson({}, false) })
+  assert.equal(httpErr, null)
+
+  const offline = await fetchReleaseNotes({ fetchImpl: async () => { throw new Error('offline') } })
+  assert.equal(offline, null)
+})
+
+test('fetchNotice 远端成功时合并运营位，远端失败回退内置公告', async () => {
+  const ok = await fetchNotice({
+    fetchImpl: async url => url === '/api/update/notes'
+      ? fakeJson({ ok: true, source: 'github', current: RELEASE_NEW, history: [RELEASE_NEW, RELEASE_OLD] })
+      : fakeJson(LOCAL_NOTICE)
+  })
+  assert.equal(ok.notice.id, 'v2.0.1')
+  assert.equal(ok.history.length, 2)
+  assert.equal(ok.source, 'github')
+  assert.equal(ok.base.id, '2026-11-v2.0.0')
+  assert.ok(ok.notice.promo)
+
+  const fallback = await fetchNotice({
+    fetchImpl: async url => url === '/api/update/notes'
+      ? fakeJson({ ok: false, current: null, history: [] })
+      : fakeJson(LOCAL_NOTICE)
+  })
+  assert.equal(fallback.notice.id, '2026-11-v2.0.0')
+  assert.deepEqual(fallback.history, [])
+  assert.equal(fallback.source, 'builtin')
+
+  const none = await fetchNotice({
+    fetchImpl: async () => { throw new Error('offline') }
+  })
+  assert.equal(none.notice, null)
+  assert.equal(none.source, 'none')
+})
+
+test('maybeShowStartupNotice 接受 {notice, history} 并在已读时跳过', async () => {
+  let calls = 0
+  const skipped = await maybeShowStartupNotice({
+    isHomeRoute: () => true,
+    getPrefs: () => ({ noticeDismissedId: 'v2.0.1' }),
+    fetchNotice: async () => {
+      calls += 1
+      return { notice: noticeFromRelease(RELEASE_NEW, LOCAL_NOTICE), history: [RELEASE_NEW, RELEASE_OLD], base: LOCAL_NOTICE }
+    }
+  })
+  assert.equal(skipped, null)
+  assert.equal(calls, 1)
 })
 
 test('内置 public/notice.json 合法且满足自动弹出条件', () => {

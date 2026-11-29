@@ -10,7 +10,10 @@
  */
 
 export const NOTICE_URL = '/notice.json'
+export const NOTES_URL = '/api/update/notes'
 const FETCH_TIMEOUT_MS = 3000
+// 后端首次拉取 GitHub Releases 需要一次网络往返（失败会立刻降级），给足 12 秒
+const NOTES_TIMEOUT_MS = 12000
 
 /** 轻量 DOM 节点构造（只写 textContent，不碰 innerHTML） */
 function h (tag, props, ...children) {
@@ -185,6 +188,95 @@ export async function fetchLocalNotice (options) {
 }
 
 /**
+ * 把后端的一条 Release 说明合成公告对象。
+ * 正文（标题/日期/要点）来自 GitHub Release，运营位（推广、配图、过期时间）仍取本地 notice.json；
+ * 缺省时 action 指向该版本的 Release 页。opts.promo=false 用于历史版本（不重复展示广告位）。
+ */
+export function noticeFromRelease (entry, base, options) {
+  if (!entry || typeof entry !== 'object') return null
+  const opts = options || {}
+  const local = base && typeof base === 'object' && !Array.isArray(base) ? base : {}
+  const id = String(entry.id || entry.tag || '').trim()
+  if (!id) return null
+  const entryUrl = safeExternalUrl(entry.url)
+  const localAction = local.action && typeof local.action === 'object' ? local.action : null
+  const localActionUrl = localAction ? safeExternalUrl(localAction.url) : ''
+  const action = (localAction && localAction.label && localActionUrl)
+    ? { label: localAction.label, url: localActionUrl }
+    : (entryUrl ? { label: '更新说明', url: entryUrl } : null)
+  return normalizeNotice({
+    id,
+    enabled: local.enabled !== false,
+    badge: entry.badge || '',
+    date: entry.date || '',
+    title: entry.title || '',
+    image: local.image || '',
+    body: entry.body || '',
+    bullets: entry.bullets,
+    action,
+    promo: opts.promo === false ? null : (local.promo || null),
+    expiresAt: local.expiresAt || ''
+  })
+}
+
+/** 拉取各版更新说明（GET /api/update/notes）；失败或超时返回 null，由调用方降级 */
+export async function fetchReleaseNotes (options) {
+  const opts = options || {}
+  const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null)
+  if (!fetchImpl) return null
+  const url = opts.notesUrl || NOTES_URL
+  const timeoutMs = Number(opts.notesTimeoutMs) > 0 ? Number(opts.notesTimeoutMs) : NOTES_TIMEOUT_MS
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
+  try {
+    const res = await fetchImpl(url, {
+      cache: 'no-cache',
+      signal: controller ? controller.signal : undefined
+    })
+    if (!res || !res.ok) return null
+    const data = await res.json()
+    if (!data || typeof data !== 'object' || data.ok === false) return null
+    const history = Array.isArray(data.history)
+      ? data.history.filter(entry => entry && typeof entry === 'object')
+      : []
+    const current = (data.current && typeof data.current === 'object')
+      ? data.current
+      : (history[0] || null)
+    if (!current) return null
+    return {
+      current,
+      history: history.length ? history : [current],
+      source: String(data.source || ''),
+      fetchedAt: String(data.fetchedAt || '')
+    }
+  } catch {
+    return null
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
+ * 统一入口：远端正文 + 本地运营位，任一失败都回退到内置 notice.json。
+ * 返回 { notice, history, base, source }；notice 为 null 表示本次没有可展示的公告。
+ */
+export async function fetchNotice (options) {
+  const opts = options || {}
+  const [local, notes] = await Promise.all([
+    fetchLocalNotice(opts).catch(() => null),
+    fetchReleaseNotes(opts).catch(() => null)
+  ])
+  if (notes) {
+    const notice = noticeFromRelease(notes.current, local, { promo: true })
+    if (notice) {
+      return { notice, history: notes.history, base: local, source: notes.source || 'github' }
+    }
+  }
+  return { notice: local, history: [], base: local, source: local ? 'builtin' : 'none' }
+}
+
+/**
  * 渲染并打开开屏公告小弹窗。
  * 返回控制句柄 { close, element }，方便测试或外部主动关闭。
  */
@@ -199,6 +291,23 @@ export function openNoticeModal (notice, options) {
   const prevFocus = document.activeElement
   const defaultChecked = opts.defaultDismissChecked !== false
 
+  /* 可浏览的版本列表（后端按版本倒序给出）。当前公告命中列表且不止一条时才显示翻页；
+     历史版本的正文同样来自 Release，运营位（推广）只在最新一版展示。 */
+  const base = (opts.base && typeof opts.base === 'object' && !Array.isArray(opts.base)) ? opts.base : null
+  const rawHistory = Array.isArray(opts.history) ? opts.history : []
+  const shownId = item.id
+  let index = rawHistory.findIndex(entry => {
+    if (!entry || typeof entry !== 'object') return false
+    return String(entry.id || entry.tag || '').trim() === shownId
+  })
+  const browse = index >= 0 && rawHistory.length > 1
+  if (!browse) index = -1
+
+  function viewOf (idx) {
+    if (idx < 0) return item
+    return noticeFromRelease(rawHistory[idx], base, { promo: idx === 0 }) || item
+  }
+
   const dismissInput = h('input', {
     type: 'checkbox',
     id: 'notice-dismiss-checkbox'
@@ -212,107 +321,150 @@ export function openNoticeModal (notice, options) {
     window.removeEventListener('keydown', onKeyDown, true)
     back.remove()
     if (typeof opts.onClose === 'function') {
-      try { opts.onClose({ id: item.id, dismiss: !!dismissInput.checked }) } catch {}
+      // 「不再提示」永远记录最初弹出的那一条（最新版），翻看旧版不会改变去重 id
+      try { opts.onClose({ id: shownId, dismiss: !!dismissInput.checked }) } catch {}
     }
     if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
       try { prevFocus.focus({ preventScroll: true }) } catch {}
     }
   }
 
+  const versPrev = browse
+    ? h('button.notice-vers-btn', {
+      type: 'button',
+      title: '上一版（更早）',
+      'aria-label': '查看上一版',
+      onclick: () => paint(index + 1)
+    }, '‹')
+    : null
+  const versNext = browse
+    ? h('button.notice-vers-btn', {
+      type: 'button',
+      title: '下一版（更新）',
+      'aria-label': '查看下一版',
+      onclick: () => paint(index - 1)
+    }, '›')
+    : null
+  const versText = browse ? h('span.notice-vers-text') : null
+  const versEl = browse ? h('div.notice-vers', versPrev, versText, versNext) : null
+
   function onKeyDown (ev) {
     if (ev.key === 'Escape') {
       ev.preventDefault()
       ev.stopImmediatePropagation()
       close()
+      return
+    }
+    if (!browse) return
+    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') {
+      ev.preventDefault()
+      ev.stopImmediatePropagation()
+      paint(index + 1)
+    } else if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') {
+      ev.preventDefault()
+      ev.stopImmediatePropagation()
+      paint(index - 1)
     }
   }
 
-  const headMeta = h('div.notice-meta',
-    item.badge ? h('span.notice-pill', h('span.dot'), item.badge) : null,
-    item.date ? h('span.notice-date', item.date) : null
-  )
-
-  const closeBtn = h('button.notice-close', {
-    type: 'button',
-    title: '关闭（Esc）',
-    'aria-label': '关闭公告',
-    onclick: () => close()
-  }, '✕')
-
-  let bannerEl = null
-  if (item.image) {
-    const img = h('img.notice-banner-img', {
-      src: item.image,
-      alt: item.title || '公告配图',
-      onerror: () => { if (bannerEl) bannerEl.remove() }
-    })
-    bannerEl = h('div.notice-banner', img)
-  }
-
-  const titleBlock = (item.title || item.body)
-    ? h('div.notice-title-block',
-      item.title ? h('h3.notice-title', { id: 'notice-modal-title' }, item.title) : null,
-      item.body ? h('p.notice-lead', item.body) : null
-    )
-    : null
-
-  const listEl = item.bullets.length
-    ? h('ul.notice-list', item.bullets.map(line => h('li', line)))
-    : null
-
-  let promoEl = null
-  if (item.promo) {
-    const p = item.promo
-    const left = h('div.notice-promo-left',
-      (p.tag || p.title)
-        ? h('div.notice-promo-top',
-          p.tag ? h('span.notice-promo-tag', p.tag) : null,
-          p.title ? h('span.notice-promo-title', p.title) : null
-        )
-        : null,
-      p.desc ? h('div.notice-promo-desc', p.desc) : null
-    )
-    const link = p.url
-      ? h('a.notice-promo-link', {
-        href: p.url,
-        target: '_blank',
-        rel: 'noopener noreferrer'
-      }, p.linkLabel)
-      : null
-    promoEl = h('div.notice-promo', left, link)
-  }
-
+  const headMeta = h('div.notice-meta')
+  const bodyHost = h('div.notice-host')
+  const footActions = h('div.notice-actions')
   const primaryBtn = h('button.btn.primary', {
     type: 'button',
     id: 'notice-ok-btn',
     onclick: () => close()
   }, '我知道了')
 
-  const actionLink = item.action
-    ? h('a.btn', {
-      href: item.action.url,
-      target: '_blank',
-      rel: 'noopener noreferrer'
-    }, item.action.label)
-    : null
-
+  const head = h('div.notice-head', headMeta, versEl, h('div.notice-head-right',
+    h('button.notice-close', {
+      type: 'button',
+      title: '关闭（Esc）',
+      'aria-label': '关闭公告',
+      onclick: () => close()
+    }, '✕')))
   const foot = h('div.notice-foot',
     h('label.notice-check', dismissInput, h('span', '不再提示此公告')),
-    h('div.notice-actions', actionLink, primaryBtn)
+    footActions
   )
+
+  /** 把 view 画到弹窗里；idx 指向 history 下标（-1 = 单条公告） */
+  function paint (idx) {
+    if (browse) {
+      index = Math.max(0, Math.min(rawHistory.length - 1, idx))
+      versPrev.disabled = index >= rawHistory.length - 1
+      versNext.disabled = index <= 0
+    }
+    const view = viewOf(browse ? index : -1)
+
+    headMeta.replaceChildren(...[
+      view.badge ? h('span.notice-pill', h('span.dot'), view.badge) : null,
+      view.date ? h('span.notice-date', view.date) : null
+    ].filter(Boolean))
+    if (versText) {
+      const label = String(view.tag || view.id || '')
+      versText.textContent = browse && index === 0 ? (label ? label + ' · 最新' : '最新') : label
+    }
+
+    const parts = []
+    if (view.image) {
+      const banner = h('div.notice-banner', h('img.notice-banner-img', {
+        src: view.image,
+        alt: view.title || '公告配图',
+        onerror: () => banner.remove()
+      }))
+      parts.push(banner)
+    }
+    if (view.title || view.body) {
+      parts.push(h('div.notice-title-block',
+        view.title ? h('h3.notice-title', { id: 'notice-modal-title' }, view.title) : null,
+        view.body ? h('p.notice-lead', view.body) : null
+      ))
+    }
+    if (view.bullets.length) {
+      parts.push(h('ul.notice-list', view.bullets.map(line => h('li', line))))
+    }
+    if (view.promo) {
+      const p = view.promo
+      const left = h('div.notice-promo-left',
+        (p.tag || p.title)
+          ? h('div.notice-promo-top',
+            p.tag ? h('span.notice-promo-tag', p.tag) : null,
+            p.title ? h('span.notice-promo-title', p.title) : null
+          )
+          : null,
+        p.desc ? h('div.notice-promo-desc', p.desc) : null
+      )
+      const link = p.url
+        ? h('a.notice-promo-link', {
+          href: p.url,
+          target: '_blank',
+          rel: 'noopener noreferrer'
+        }, p.linkLabel)
+        : null
+      parts.push(h('div.notice-promo', left, link))
+    }
+    bodyHost.replaceChildren(...parts)
+
+    const actionLink = view.action
+      ? h('a.btn', {
+        href: view.action.url,
+        target: '_blank',
+        rel: 'noopener noreferrer'
+      }, view.action.label)
+      : null
+    footActions.replaceChildren(...[actionLink, primaryBtn].filter(Boolean))
+  }
 
   const card = h('div.modal.notice-modal', {
     role: 'dialog',
     'aria-modal': 'true',
-    'aria-labelledby': item.title ? 'notice-modal-title' : undefined
+    'aria-labelledby': 'notice-modal-title'
   },
     h('div.notice-accent-bar'),
     h('div.notice-inner',
-      h('div.notice-head', headMeta, closeBtn),
-      bannerEl,
-      titleBlock,
-      listEl,
-      promoEl,
+      head,
+      bodyHost,
       foot
     )
   )
@@ -321,25 +473,36 @@ export function openNoticeModal (notice, options) {
     onclick: ev => { if (ev.target === back) close() }
   }, card)
 
+  paint(browse ? index : -1)
   document.body.appendChild(back)
   window.addEventListener('keydown', onKeyDown, true)
   try { primaryBtn.focus({ preventScroll: true }) } catch {}
 
-  return { close, element: back, notice: item }
+  return { close, element: back, notice: item, history: rawHistory }
 }
 
-/** 启动时按规则尝试弹出公告（仅首页触发，失败静默） */
+/**
+ * 启动时按规则尝试弹出公告（仅首页触发，失败静默）。
+ * fetchNotice 可注入：返回 {notice, history, base}（新）或直接返回 notice 对象（旧，兼容测试）。
+ */
 export async function maybeShowStartupNotice (options) {
   const opts = options || {}
   if (typeof opts.isHomeRoute === 'function' && !opts.isHomeRoute()) return null
-  const notice = typeof opts.fetchNotice === 'function'
+  const fetched = typeof opts.fetchNotice === 'function'
     ? await opts.fetchNotice()
-    : await fetchLocalNotice()
+    : await fetchNotice()
+  const notice = (fetched && typeof fetched === 'object' && 'notice' in fetched)
+    ? fetched.notice
+    : fetched
+  const history = (fetched && Array.isArray(fetched.history)) ? fetched.history : []
+  const base = (fetched && fetched.base) || null
   const prefs = typeof opts.getPrefs === 'function' ? opts.getPrefs() : {}
   if (!shouldShowNotice(notice, prefs, { force: !!opts.force, now: opts.now })) return null
 
   return openNoticeModal(notice, {
     defaultDismissChecked: true,
+    history,
+    base,
     onClose: ({ id, dismiss }) => {
       if (dismiss && typeof opts.savePrefs === 'function') {
         opts.savePrefs({ noticeDismissedId: id }, { silent: true })

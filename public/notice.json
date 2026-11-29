@@ -1,4 +1,5 @@
 {
+  "_comment": "本文件只负责运营位（promo/action/image）、总开关 enabled 与断网兜底文案。公告正文（标题/日期/要点）自动取自 GitHub Release 的 releases.atom（GET /api/update/notes），正常情况下改 Release 正文即可，不必改这里。",
   "id": "2026-11-v2.0.0",
   "enabled": true,
   "badge": "重大更新 · v2.0",

@@ -1,7 +1,7 @@
 # Sci-lib HTTP API 契约
 
 > 状态：P5 契约固化。**这份文档是行为事实的规格化**，不是新设计。
-> 机器可校验的版本是 `api-snapshot.json`（76 条响应形状快照）；
+> 机器可校验的版本是 `api-snapshot.json`（78 条响应形状快照）；
 > 本文补上快照里没有的东西：入参、错误码、SSE 帧、上传与 Range 语义。
 > 接口改动需同步修订本文件与快照，可运行 `python tools/contract_check.py` 校验。
 
@@ -118,17 +118,18 @@ data: {"type":"done", ...}
 
 `ai` 与 `chat` 拆开、`files` 与 `papers` 拆开，是为了让每个文件都 ≤450 行且各自只做一类事；**路由表（server/routes.js）才是端点的唯一事实来源**，域文件只是它的实现落点。
 
-## 3. 端点清单（76 条，与 `api-snapshot.json` 逐条对齐）
+## 3. 端点清单（78 条，与 `api-snapshot.json` 逐条对齐）
 
 快照 id 与本文行一一对应；`network=true` 的端点只做状态类别比较（外部网络波动）。
 
-### 3.1 基础 / 运维（11）
+### 3.1 基础 / 运维（12）
 
 | 方法 | 路径 | 入参 | 出参 | 错误 |
 |---|---|---|---|---|
 | GET | `/api/health` | — | `{ok, app, papers, dataDir, pid, port, uptimeSeconds, updatedAt, bootMs, rssMB, version}` | — |
 | GET | `/api/version` | — | `{ok, product, version, tag, ui, builtAt, commit}`（唯一来源：包根 `version.json`；`version` 用于更新比较，`ui` 为 `v<major>.<minor>`） | 500（version.json 缺失/损坏，带中文原因） |
 | GET | `/api/update/check` | — | `{ok, available, reason, current:{version,tag}, latest:{version,tag,publishedAt,size,notesUrl}, checkedAt, message?}`（reason: newer/current/older/unsupported-win/unsupported-arch；只检查，不下载；清单 256 KB 上限、超时 9s、重试 2 次） | 502 `{ok:false, code, error}`（timeout/network/no-manifest/invalid-manifest/signature/manifest-too-large/redirect-host/bad-url）；500（本地 version.json 损坏） |
+| GET | `/api/update/notes` | — | `{ok, source, fetchedAt, current, history}`；`source`: github/cache/stale-cache/none；`current` 与 `history[i]` 为 `{id, tag, version, title, badge, date, publishedAt, url, body, bullets}`（正文取自 GitHub Release 的 atom feed，按 tag 累积缓存、TTL 6 小时，feed 只给最近 10 条但累积不丢历史；拉取失败降级缓存，无缓存时前端回退内置 `public/notice.json`；只读，永不 5xx） | — |
 | POST | `/api/update/download` | 可选 `{cancel:true}`（取消当前下载；方案 B：取消即删） | 200 `{ok, started, phase, running, version, progress:{downloadedBytes,totalBytes,percent}, ready, stagingVersion, stagingPath, error, code, updatedAt, lastCheckAt}`（后台执行 下载→校验→staging；同一时间只允许一个任务，重复调用返回当前状态且 `started=false`；已有 ready staging 时不重复下载） | 400（已是最新/无需下载，code=current/older/unsupported-*）；502（清单 timeout/network/no-manifest/invalid-manifest/signature 等）；500（本地 version.json 损坏） |
 | GET | `/api/update/status` | — | `{ok, phase, running, version, progress:{downloadedBytes,totalBytes,percent}, ready, stagingVersion, stagingPath, error, code, updatedAt, lastCheckAt}`（只读、不启动下载；phase: idle/checking/downloading/verifying/verified/extracting/ready/failed/cancelled） | — |
 | POST | `/api/update/apply` | — | 200 `{ok, applied, idempotent, apply:{schema,version,tag,fromVersion,fromTag,stagingPath,stagingRel,backupPath,backupRel,packageSha256,manifestSha256,files,bytes,createdAt}}`（确认 staging 完整后写 `data/updates/apply.json`，供启动器退出时安装；重复调用幂等） | 409（staging-missing/staging-incomplete/version-mismatch/version-same/downgrade/busy）；500（本地 version.json 损坏） |

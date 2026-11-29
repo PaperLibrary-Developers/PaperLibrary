@@ -44,6 +44,17 @@ def apply(ctx):
     ctx.json(200, result)
 
 
+def notes(ctx):
+    """GET /api/update/notes：各版更新说明（公告正文），只读、失败自动降级。
+
+    契约：200 {ok, source, fetchedAt, current, history}。
+    source: github（刚拉到）/ cache（TTL 内缓存）/ stale-cache（拉取失败，用旧缓存）/
+    none（从未成功且本地无缓存，前端回退内置 public/notice.json）。
+    current 与 history[i] 形状：{id, tag, version, title, badge, date, publishedAt, url, body, bullets}。
+    """
+    ctx.json(200, ctx.services.update.notes())
+
+
 def status(ctx):
     """GET /api/update/status：只读当前下载/校验/staging 状态（不会启动任务）。
 
