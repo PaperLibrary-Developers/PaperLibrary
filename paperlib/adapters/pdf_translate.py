@@ -984,6 +984,7 @@ def selected_source_blocks(pdf_path, page_no, rect, blocks, placed):
             for line in group.get("lines", ()):
                 box = fitz.Rect(line["bbox"])
                 if (line.get("dir", (1, 0))[0] < .99 or not _line_in_frame(box, clip)
+                        or box.x0 < clip.x0 - 2 or box.x1 > clip.x1 + 2
                         or any(_line_in_frame(box, known) for known in boxes)):
                     continue
                 rows.append((box, line["spans"]))
@@ -1344,20 +1345,50 @@ def _fit_retry_page(items, forbidden, page_rect, css, archive, block_ids, previo
     return sorted(fixed, key=lambda placement: order[placement[0]["id"]])
 
 
+_REGION_TEXT_OBSTACLES = {
+    "ref_text", "footnote", "page_footnote", "aside_text",
+    "header", "footer", "page_header", "page_footer", "page_number",
+}
+
+
+def _verified_region_rows(block, frame, lines):
+    rows = [i for i, (box, _) in enumerate(lines) if _line_in_frame(box, frame)]
+    if not rows or any(lines[i][0].x0 < frame.x0 - 1 or lines[i][0].x1 > frame.x1 + 1 for i in rows):
+        return []
+    source = clean_source(unescape(build_html(block["source"])))
+    native = clean_source(_native_frame_text([lines[i] for i in rows]))
+    return rows if source and source == native else []
+
+
 def _protected_boxes(page_info, images, lines, items, blocked):
     forbidden = list(images) + blocked
+    selected = {i for item in items for i in item.get("source_rows", ())}
+
+    def keep_text(rect):
+        if selected and any(_line_in_frame(lines[i][0], rect) for i in selected):
+            # An OCR text box may span both selected and unselected lines.
+            forbidden.extend(box for i, (box, _) in enumerate(lines)
+                             if i not in selected and _line_in_frame(box, rect))
+        else:
+            forbidden.append(rect)
+
     for caption in _caption_rects(page_info):
-        if not any(item["type"] == "caption" and
+        if not any(item["type"] == "caption" and not item.get("source_rows") and
                    (caption & item["rect"]).get_area() >= 0.60 * caption.get_area()
                    for item in items):
-            forbidden.append(caption)
+            keep_text(caption)
     for block in (page_info.get("para_blocks") or []) + (page_info.get("discarded_blocks") or []):
         if block.get("bbox") and block.get("type") not in (*TRANSLATABLE, *CAPTION_TYPES, "image", "chart", "table"):
-            forbidden.append(fitz.Rect(block["bbox"]))
+            box = fitz.Rect(block["bbox"])
+            if block.get("type") in _REGION_TEXT_OBSTACLES:
+                keep_text(box)
+            else:
+                forbidden.append(box)
     # A known frame is more precise than a PDF line box for a decorative glyph
     # with oversized font metrics, such as a square before a section heading.
-    known = [item["rect"] for item in items] + forbidden
-    forbidden.extend(box for box, _ in lines if not any(_line_in_frame(box, frame) for frame in known))
+    known = [item["rect"] for item in items if not item.get("source_rows")] + forbidden
+    forbidden.extend(box for i, (box, _) in enumerate(lines)
+                     if i not in selected and not any(_line_in_frame(box, frame) for frame in known))
     return forbidden
 
 
@@ -1380,7 +1411,8 @@ def _erase_original(page, lines, ready):
                 badges.append(box)
     for item, _, _ in ready:
         frame = item["rect"]
-        for box, spans in lines:
+        rows = (lines[i] for i in item["source_rows"]) if item.get("source_rows") else lines
+        for box, spans in rows:
             if not _line_in_frame(box, frame):
                 continue
             # Use each span's center band: subscripts and superscripts may lie
@@ -1501,6 +1533,9 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
             lines = _page_text_lines(page)
             page_info = geometry.get(page_no - 1, {})
             images = _page_images(page, page_info)
+            previous = retry["pages"][page_no - 1] if retry else None
+            retry_ids = retry["ids"] if retry and retry["page"] == page_no else set()
+            region_ids = retry_ids if retry and retry.get("region") else set()
             items = []
             skipped_notr = protected = 0
             blocked = []
@@ -1509,7 +1544,7 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
                 rect = fitz.Rect(block["bbox"]) & page_rect
                 zh = block.get("translation")
                 if block.get("protected_layout") or _overlaps_image(rect, images):
-                    if block.get("type") == "caption":
+                    if block.get("type") == "caption" or block["id"] in region_ids:
                         issues.append({"id": block["id"], "reason": "overlapping_graphic"})
                     else:
                         protected += 1
@@ -1529,6 +1564,8 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
                     left = min(rect.x0 + 3, max(rect.x0, left))
                     items.append({"id": block["id"], "rect": rect, "type": kind, "left": left,
                                   "fs": size, "leading": leading, "color": color, "html": build_html(zh)})
+                    if block["id"] in region_ids and block["id"] not in previous["placed"]:
+                        items[-1]["source_rows"] = _verified_region_rows(block, rect, lines)
                     continue
                 else:
                     issues.append({"id": block["id"], "reason": "missing_native_text_frame"})
@@ -1537,17 +1574,14 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
             conflicts = set()
             for i, item in enumerate(items):
                 for other in items[:i]:
-                    box, previous = item["rect"], other["rect"]
-                    if (box & previous).get_area() > 0.30 * min(box.get_area(), previous.get_area()):
+                    box, other_rect = item["rect"], other["rect"]
+                    if (box & other_rect).get_area() > 0.30 * min(box.get_area(), other_rect.get_area()):
                         conflicts.update((item["id"], other["id"]))
             blocked.extend(item["rect"] for item in items if item["id"] in conflicts)
             issues.extend({"id": key, "reason": "overlapping_frames"} for key in sorted(conflicts))
             items = [item for item in items if item["id"] not in conflicts]
-            previous = retry["pages"][page_no - 1] if retry else None
-            retry_ids = retry["ids"] if retry and retry["page"] == page_no else set()
-            # A user may explicitly include a complete region that OCR had classified as references.
-            # Retain every other obstacle, including figures and partial selections.
-            if retry_ids:
+            # Preserve the retry behavior for already indexed blocks.
+            if retry_ids and not region_ids:
                 selected = [item["rect"] for item in items if item["id"] in retry_ids]
                 para_blocks = []
                 for block in page_info.get("para_blocks") or []:

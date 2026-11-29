@@ -541,7 +541,7 @@ class Translator:
                 selected.append(replacement)
             layout = recover_region_captions(pdf_path, snapshot["layout"], selected)
             self._render(paper, pdf_path, draft["sourceHash"], layout, list(blocks.values()),
-                         snapshot["report"], started, 0, retry_blocks=selected, retry_base=retry_base)
+                         snapshot["report"], started, 0, retry_blocks=selected, retry_base=retry_base, region=True)
             with self._lock:
                 saved = self._read_region(paper_id)
                 if saved and saved["token"] == draft["token"] and self._read_state(paper_id).get("state") == "done":
@@ -718,7 +718,7 @@ class Translator:
             self._finish_job(paper_id, error)
 
     def _render(self, paper, pdf_path, source_hash, layout, blocks, previous, started, translate_seconds,
-                retry_blocks=(), retry_base=None):
+                retry_blocks=(), retry_base=None, region=False):
         paper_id = str(paper["id"])
         phase_started = time.monotonic()
         self._write_state(paper_id, stage="render")
@@ -743,7 +743,7 @@ class Translator:
                 if sha256_file(staged_base) != base_revision:
                     raise TranslateError("译文已更新，已停止写回")
                 retry = {"ids": {block["id"] for block in retry_blocks}, "page": retry_blocks[0]["page"],
-                         "pages": previous["pages"], "base_pdf": staged_base}
+                         "pages": previous["pages"], "base_pdf": staged_base, "region": region}
             pages = render_translated(pdf_path=pdf_path, layout=layout, translations=blocks,
                                       out_pdf=staged_pdf, font_dir=font_dir, font_name=font_name,
                                       on_page=on_page, retry=retry)

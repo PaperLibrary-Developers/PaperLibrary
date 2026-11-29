@@ -448,6 +448,49 @@ class TranslationFramesTest(unittest.TestCase):
 
 
 class TranslationRenderTest(unittest.TestCase):
+    def test_region_replaces_only_verified_native_lines_inside_a_shared_ocr_box(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            source = directory / "source.pdf"
+            target = "The selected line belongs to a larger OCR block."
+            neighbor = "The next line in that OCR block must stay in English."
+            with fitz.open() as doc:
+                page = doc.new_page(width=360, height=230)
+                page.insert_text((32, 48), "Previously published paragraph.", fontsize=9)
+                page.insert_text((32, 110), target, fontsize=9)
+                page.insert_text((32, 139), neighbor, fontsize=9)
+                first, rest = (page.search_for(text)[0] for text in (target, neighbor))
+                baseline_box = page.search_for("Previously published paragraph.")[0]
+                doc.save(source)
+
+            services = SimpleNamespace(runtime=SimpleNamespace(data_dir=directory),
+                                       db=SimpleNamespace(path_for_paper_file=lambda _: source), llm=Mock())
+            translator = Translator(services)
+            paper = {"id": "paper", "pdfFile": source.name}
+            layout = {"pdf_info": [{"para_blocks": [{"type": "ref_text", "bbox": list(first | rest)}]}]}
+            baseline = [{"id": "published", "page": 1, "type": "text", "bbox": list(baseline_box),
+                         "source": "Previously published paragraph.", "translation": "已发布的段落。"}]
+            source_hash = sha256_file(source)
+            translator._render(paper, source, source_hash, layout, baseline, {
+                "normalization": {}, "warning": "", "stageSeconds": {"parse": 0},
+            }, time.time(), 0)
+            output, revision, snapshot = translator._review_snapshot(paper)
+            block = {"id": "region", "page": 1, "type": "text", "bbox": list(first), "source": target}
+            draft = {"sourceHash": source_hash, "token": "draft", "blocks": [{**block, "source": "A partial line."}],
+                     "translations": ["所选行的译文。"]}
+            translator._run_region_apply(paper, source, snapshot, draft, (output, revision))
+            self.assertEqual(translator._read_state(paper["id"])["state"], "failed")
+            self.assertEqual(sha256_file(output), revision)
+
+            draft["blocks"] = [block]
+            translator._run_region_apply(paper, source, snapshot, draft, (output, revision))
+            self.assertEqual(translator._read_state(paper["id"])["state"], "done")
+            with fitz.open(output) as doc:
+                contents = doc[0].get_text()
+                self.assertIn(neighbor, contents)
+                self.assertIn("所选行的译文", contents)
+                self.assertNotIn(target, contents)
+
     def test_legacy_region_caption_writeback_keeps_graphic_and_other_page(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
