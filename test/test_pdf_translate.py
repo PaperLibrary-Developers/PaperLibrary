@@ -11,6 +11,7 @@ from zipfile import ZipFile
 
 import pymupdf as fitz
 
+from paperlib.adapters import pdf_translate
 from paperlib.adapters.mineru import MinerU, MinerUError
 from paperlib.adapters.llm import LLMError
 from paperlib.adapters.pdf_translate import (
@@ -550,6 +551,13 @@ class TranslationRenderTest(unittest.TestCase):
                 page.insert_text((45, 225), "Beta paragraph is already translated and must not move.", fontsize=10)
                 page = doc.new_page()
                 page.insert_text((45, 100), "Gamma paragraph is on a separate page.", fontsize=10)
+                page.set_rotation(90)
+                page.add_text_annot((200, 175), "Unselected page note")
+                page.insert_link({"kind": fitz.LINK_GOTO, "from": fitz.Rect(100, 300, 150, 320),
+                                  "page": 0, "to": fitz.Point(45, 90)})
+                doc[0].insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(100, 300, 150, 320),
+                                    "uri": "https://example.invalid"})
+                doc.set_toc([[1, "Selected", 1], [1, "Unselected", 2]])
                 doc.save(source)
 
             services = SimpleNamespace(runtime=SimpleNamespace(data_dir=directory),
@@ -578,6 +586,11 @@ class TranslationRenderTest(unittest.TestCase):
                 self.assertIn("Alpha paragraph", doc[0].get_text())
                 other_block = doc[0].search_for("已译旁边的段落。")
                 other_page = doc[1].get_pixmap().samples
+                other_text = doc[1].get_text()
+                toc = doc.get_toc()
+                target_link = doc[0].get_links()[0]
+                other_link = doc[1].get_links()[0]
+                note = doc[1].first_annot.info["content"]
 
             # A new app instance must be able to replay the saved blocks without any OCR.
             translator = Translator(services)
@@ -600,7 +613,9 @@ class TranslationRenderTest(unittest.TestCase):
                                     for call in services.llm.chat.call_args_list))
                 return translator.state(paper)
 
-            self.assertEqual(retry(first, issue["id"], "现在已重译首段。")["state"], "done")
+            with patch.object(pdf_translate, "_erase_original", wraps=pdf_translate._erase_original) as erase:
+                self.assertEqual(retry(first, issue["id"], "现在已重译首段。")["state"], "done")
+                erase.assert_called_once()
             services.llm.chat.assert_called_once()
             repaired = translator.review(paper)
             self.assertNotEqual(repaired["revision"], first["revision"])
@@ -609,6 +624,14 @@ class TranslationRenderTest(unittest.TestCase):
                 self.assertIn("现在已重译首段。", doc[0].get_text())
                 self.assertEqual(doc[0].search_for("已译旁边的段落。"), other_block)
                 self.assertEqual(doc[1].get_pixmap().samples, other_page)
+                self.assertEqual(doc[1].get_text(), other_text)
+                self.assertEqual(doc[1].rotation, 90)
+                self.assertEqual(doc.get_toc(), toc)
+                self.assertEqual(doc[0].get_links()[0]["uri"], target_link["uri"])
+                self.assertEqual(doc[0].get_links()[0]["from"], target_link["from"])
+                for key in ("page", "from", "to"):
+                    self.assertEqual(doc[1].get_links()[0][key], other_link[key])
+                self.assertEqual(doc[1].first_annot.info["content"], note)
             with self.assertRaisesRegex(TranslateError, "译文已更新"):
                 translator.retry(paper, issue["id"], first["revision"])
 
@@ -628,10 +651,51 @@ class TranslationRenderTest(unittest.TestCase):
                 self.assertIn("手动修正首段译文。", doc[0].get_text())
                 self.assertEqual(doc[0].search_for("已译旁边的段落。"), other_block)
                 self.assertEqual(doc[1].get_pixmap().samples, other_page)
+            current = translator.review(paper)
+            external_pdf = output.read_bytes() + b"\n% externally updated\n"
+
+            def change_existing_output(**kwargs):
+                output.write_bytes(external_pdf)
+                return render_translated(**kwargs)
+
+            with patch("paperlib.domain.translate.render_translated", side_effect=change_existing_output):
+                failed = retry(current, issue["id"], "并发期间的译文。")
+            self.assertEqual(failed["state"], "failed")
+            self.assertIn("译文已更新", failed["error"])
+            self.assertEqual(output.read_bytes(), external_pdf)
+            output.write_bytes(external_pdf.removesuffix(b"\n% externally updated\n"))
+
             with source.open("ab") as changed:
                 changed.write(b"\n% source changed\n")
             with self.assertRaisesRegex(TranslateError, "原文已更换"):
                 translator.retry(paper, issue["id"], translator.review(paper)["revision"])
+
+    def test_transplanted_page_retains_rotated_crop_and_existing_pdf_annotations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "output.pdf"
+            baseline = Path(folder) / "baseline.pdf"
+            crop = fitz.Rect(10, 20, 420, 550)
+            with fitz.open() as doc:
+                page = doc.new_page(width=440, height=600)
+                page.set_cropbox(crop)
+                page.insert_text((40, 60), "Old page content")
+                page.set_rotation(90)
+                page.add_text_annot((180, 160), "Keep this note")
+                doc.save(baseline)
+            with fitz.open() as doc:
+                page = doc.new_page(width=440, height=600)
+                page.set_cropbox(crop)
+                page.insert_text((40, 60), "New page content")
+                page.set_rotation(90)
+                expected = page.get_pixmap(annots=False).samples
+                pdf_translate._save_retry_page(doc, 0, baseline, output)
+            with fitz.open(output) as doc:
+                page = doc[0]
+                self.assertEqual(page.cropbox, crop)
+                self.assertEqual(page.rotation, 90)
+                self.assertEqual(page.get_text().strip(), "New page content")
+                self.assertEqual(page.get_pixmap(annots=False).samples, expected)
+                self.assertEqual(page.first_annot.info["content"], "Keep this note")
 
     def test_legacy_review_can_locate_issues_without_enabling_retry(self):
         with tempfile.TemporaryDirectory() as folder:

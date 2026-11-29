@@ -14,6 +14,7 @@ import time
 import zipfile
 from collections import Counter, deque
 from contextlib import contextmanager
+from copy import deepcopy
 from difflib import SequenceMatcher
 from functools import partial
 from hashlib import sha256
@@ -1313,13 +1314,39 @@ def _translation_fonts(font_dir, font_name, translations):
         yield work_dir
 
 
+def _save_retry_page(rendered, index, base_pdf, out_pdf):
+    """Transplant the rendered content while retaining existing page identities and annotations."""
+    with fitz.open(str(base_pdf)) as previous:
+        if len(previous) != len(rendered):
+            raise ValueError("译文页数与原文不一致，无法安全写回")
+        target = previous[index]
+        source = rendered[index]
+        if (source.mediabox, source.cropbox, source.rotation) != (target.mediabox, target.cropbox, target.rotation):
+            raise ValueError("译文页面尺寸与原文不一致，无法安全写回")
+        target_xref = target.xref
+        # Materialize a self-contained resource dictionary on the page being transplanted.
+        source.clean_contents()
+        previous.insert_pdf(rendered, from_page=index, to_page=index, links=False, annots=False, widgets=False)
+        copied_xref = previous[-1].xref
+        for key in ("Contents", "Resources"):
+            _, value = previous.xref_get_key(copied_xref, key)
+            previous.xref_set_key(target_xref, key, value)
+        previous.delete_page(len(previous) - 1)
+        # The new page and the other pages may reference different font subsets.
+        # Trim their embedded fonts to the glyphs each subset actually uses.
+        previous.subset_fonts()
+        previous.save(str(out_pdf), garbage=4, deflate=True)
+
+
 def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font_name, on_page=None, retry=None):
     """Fit complete translated paragraphs before modifying the original page."""
     geometry = _layout_pages(layout)
     by_page = {}
     for translation in translations:
         by_page.setdefault(translation["page"], []).append(translation)
-    pages_report = []
+    base_pdf = retry.get("base_pdf") if retry else None
+    pages_report = deepcopy(retry["pages"]) if base_pdf else []
+    # Use the same document font input as full rendering so the selected page keeps its text mapping.
     with _translation_fonts(font_dir, font_name, translations) as font_dir, fitz.open(str(pdf_path)) as doc:
         archive = fitz.Archive(str(font_dir)) if font_dir else None
         regular = SERIF_REGULAR if font_name == SERIF_FONT else font_name
@@ -1327,7 +1354,13 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
         if font_name == SERIF_FONT:
             css += f"@font-face {{ font-family:han; font-weight:bold; src:url({SERIF_BOLD}); }}"
         css += "body { font-family: han, serif; color:#111; }"
-        for page_no, page in enumerate(doc, 1):
+        if base_pdf and not 1 <= retry["page"] <= len(doc):
+            raise ValueError("无法找到待写回的译文页面")
+        if base_pdf and len(pages_report) != len(doc):
+            raise ValueError("译文复核页数与原文不一致，无法安全写回")
+        page_numbers = (retry["page"],) if base_pdf else range(1, len(doc) + 1)
+        for page_no in page_numbers:
+            page = doc[page_no - 1]
             page_rect = page.rect * page.derotation_matrix
             lines = _page_text_lines(page)
             page_info = geometry.get(page_no - 1, {})
@@ -1419,7 +1452,7 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
                 issue["bbox"] = page_boxes[issue["id"]]
                 if previous and issue["id"] not in retry_ids:
                     issue["reason"] = previous_reasons.get(issue["id"], issue["reason"])
-            pages_report.append({
+            report = {
                 "page": page_no, "replaced": len(ready), "covered_xobject": covered,
                 "no_translation": skipped_notr, "dropped_overlap": len(conflicts),
                 "errors": errors, "crowded": failed_fit, "preserved_original": skipped,
@@ -1428,13 +1461,20 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
                 "placed": {item["id"]: {"bbox": list(target), "size": item["size"],
                                         "line_height": item["line_height"]} for item, target, _ in ready},
                 "issues": issues,
-            })
+            }
+            if base_pdf:
+                pages_report[page_no - 1] = report
+            else:
+                pages_report.append(report)
             if on_page:
-                on_page(page_no, len(doc))
+                on_page(1 if base_pdf else page_no, len(page_numbers))
 
-        if font_name != SERIF_FONT:
-            doc.subset_fonts()
-        doc.save(str(out_pdf), garbage=4, deflate=True, clean=True)
+        if base_pdf:
+            _save_retry_page(doc, retry["page"] - 1, base_pdf, out_pdf)
+        else:
+            if font_name != SERIF_FONT:
+                doc.subset_fonts()
+            doc.save(str(out_pdf), garbage=4, deflate=True, clean=True)
     return pages_report
 
 

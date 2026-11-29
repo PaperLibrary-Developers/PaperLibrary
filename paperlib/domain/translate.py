@@ -17,6 +17,7 @@ import re
 import time
 from collections import Counter
 from pathlib import Path
+from shutil import copyfile
 from tempfile import TemporaryDirectory
 from threading import Condition, RLock, Thread
 from uuid import uuid4
@@ -338,7 +339,7 @@ class Translator:
         with self._lock:
             if paper_id in self._running:
                 raise TranslateError("这篇文献正在翻译，请稍后再试")
-            _, current, snapshot = self._review_snapshot(paper)
+            target, current, snapshot = self._review_snapshot(paper)
             if current != revision:
                 raise TranslateError("译文已更新，请重新打开译文后再试")
             if not snapshot:
@@ -350,7 +351,8 @@ class Translator:
             pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
             if not pdf_path or sha256_file(pdf_path) != snapshot["sourceHash"]:
                 raise TranslateError("原文已更换，请重新生成译文")
-            return self._launch(paper, self._run_retry, pdf_path, snapshot, block_id, block_id=block_id)
+            return self._launch(paper, self._run_retry, pdf_path, snapshot, block_id, (target, current),
+                                block_id=block_id)
 
     def inspect_region(self, paper, revision, page, rect):
         paper_id = str(paper["id"])
@@ -513,16 +515,16 @@ class Translator:
             draft = self._region_draft(paper_id, token)
             if paper_id in self._running or token in self._region_previews:
                 raise TranslateError("这篇文献正在翻译，请稍后再试")
-            _, revision, snapshot = self._review_snapshot(paper)
+            target, revision, snapshot = self._review_snapshot(paper)
             pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
             if not snapshot or not draft.get("translations") or not all(draft["translations"]):
                 raise TranslateError("当前预览无法写回，可在预览中阅读或复制译文")
             if revision != draft["revision"] or not pdf_path or sha256_file(pdf_path) != draft["sourceHash"]:
                 raise TranslateError("原文或译文已更新，请重新打开译文后框选")
-            return self._launch(paper, self._run_region_apply, pdf_path, snapshot, draft,
+            return self._launch(paper, self._run_region_apply, pdf_path, snapshot, draft, (target, revision),
                                 block_id="region", region_token=token)
 
-    def _run_region_apply(self, paper, pdf_path, snapshot, draft):
+    def _run_region_apply(self, paper, pdf_path, snapshot, draft, retry_base):
         paper_id = str(paper["id"])
         started = time.time()
         error = None
@@ -535,7 +537,7 @@ class Translator:
                 blocks[block["id"]] = replacement
                 selected.append(replacement)
             self._render(paper, pdf_path, draft["sourceHash"], snapshot["layout"], list(blocks.values()),
-                         snapshot["report"], started, 0, retry_blocks=selected)
+                         snapshot["report"], started, 0, retry_blocks=selected, retry_base=retry_base)
             with self._lock:
                 saved = self._read_region(paper_id)
                 if saved and saved["token"] == draft["token"] and self._read_state(paper_id).get("state") == "done":
@@ -560,7 +562,7 @@ class Translator:
                 self._cancel.discard(paper_id)
                 self._running.discard(paper_id)
 
-    def _run_retry(self, paper, pdf_path, snapshot, block_id):
+    def _run_retry(self, paper, pdf_path, snapshot, block_id, retry_base):
         paper_id = str(paper["id"])
         started = time.time()
         error = None
@@ -587,7 +589,8 @@ class Translator:
             block.pop("translation_issue", None)
             self._write_state(paper_id, progress=1)
             self._render(paper, pdf_path, snapshot["sourceHash"], snapshot["layout"], blocks,
-                         previous, started, round(time.time() - started, 2), retry_blocks=[block])
+                         previous, started, round(time.time() - started, 2),
+                         retry_blocks=[block], retry_base=retry_base)
         except Exception as exc:  # noqa: BLE001 - surface retry failure through the existing job state
             error = exc
         finally:
@@ -711,7 +714,7 @@ class Translator:
             self._finish_job(paper_id, error)
 
     def _render(self, paper, pdf_path, source_hash, layout, blocks, previous, started, translate_seconds,
-                retry_blocks=()):
+                retry_blocks=(), retry_base=None):
         paper_id = str(paper["id"])
         phase_started = time.monotonic()
         self._write_state(paper_id, stage="render")
@@ -728,8 +731,15 @@ class Translator:
 
         with TemporaryDirectory(prefix=".translate-", dir=out_pdf.parent) as work_dir:
             staged_pdf = Path(work_dir) / "translated.pdf"
-            retry = ({"ids": {block["id"] for block in retry_blocks}, "page": retry_blocks[0]["page"],
-                      "pages": previous["pages"]} if retry_blocks else None)
+            retry = None
+            if retry_blocks:
+                base_path, base_revision = retry_base
+                staged_base = Path(work_dir) / "base.pdf"
+                copyfile(base_path, staged_base)
+                if sha256_file(staged_base) != base_revision:
+                    raise TranslateError("译文已更新，已停止写回")
+                retry = {"ids": {block["id"] for block in retry_blocks}, "page": retry_blocks[0]["page"],
+                         "pages": previous["pages"], "base_pdf": staged_base}
             pages = render_translated(pdf_path=pdf_path, layout=layout, translations=blocks,
                                       out_pdf=staged_pdf, font_dir=font_dir, font_name=font_name,
                                       on_page=on_page, retry=retry)
@@ -742,7 +752,7 @@ class Translator:
 
             normalization = previous["normalization"]
             for frame in normalization.get("emptySourceFrames", ()):
-                if 1 <= frame["page"] <= len(pages):
+                if 1 <= frame["page"] <= len(pages) and (not retry or retry["page"] == frame["page"]):
                     pages[frame["page"] - 1]["issues"].append({**frame, "reason": "missing_source"})
             preserved = (sum(page["preserved_original"] for page in pages)
                          + len(normalization.get("emptySourceIds", ())))
@@ -780,6 +790,8 @@ class Translator:
                 if (not current or current.get("pdfFile") != paper["pdfFile"]
                         or sha256_file(pdf_path) != source_hash):
                     raise TranslateError("关联原文已变更，已停止保存")
+                if retry and sha256_file(base_path) != base_revision:
+                    raise TranslateError("译文已更新，已停止写回")
                 # Publish the review data before replacing the file. Only a matching PDF can activate it.
                 write_json_atomic(review_path, {"schema": 1, "sourceHash": source_hash, "blocks": blocks,
                                                 "layout": render_geometry(layout), "frames": frames, "report": report})
