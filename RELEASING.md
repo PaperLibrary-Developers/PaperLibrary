@@ -99,8 +99,20 @@ SHA-256、zip 无 `data/`、含 `PaperLibrary.exe` 与匹配的 `version.json`�
 
 任一 FAIL 即判定发布失败；WARN 需人工确认（例如历史资产没有 version.json）。
 
-## 5. 当前状态（2026-11-24）
+## 5. 当前状态（2026-11-29）
 
+- **v2.1 已发布**（2026-11-29，版本 `2.1.0`；tag `v2.1`（annotated `597a7b84`）→ **`4b9e0226`**，PDF 原位翻译、框选重译与批注体系、AI/设置页重构、开屏公告改读 GitHub Release）：
+  - zip `PaperLibrary.v2.1.HELIX.zip` 59,478,569 字节，sha256 `fa28b72728e8fb00e13f7ec41497e3dcdd30d969b23713abf8562e9202f509db`；
+  - 资产：zip、`update-manifest.json`（keyId=e777a2f6、minWindows 10.0.17763）、`SHA256SUMS`、`release-v2.1.json`；
+  - 发布后校验：9 PASS / 0 FAIL / 0 WARN（latest 清单一致、匿名下载、字节数与 SHA-256、zip 无 `data/`、含 `PaperLibrary.exe`）；
+  - 发布前验证：Python 全量 **870 项 / 1 跳过 / 0 失败**（跳过的 `test_migrate.RealSourcesTest` 需真实旧库环境变量）；
+    Node **61**；API 契约 **65 通过 / 0 失败 / 13 跳过（共 78）**；`tools/check_windows.ps1` 完整模式通过（1394 文件 / 115.4 MB → zip 56.7 MB，
+    解包后包内解释器复跑契约 65 / 0 / 13）；打 tag 后 `test_update_publish` **8 项全通过、0 跳过**。
+  - 发布期事故（已修）：仓库 `runtime/portable` 仍是 v2.0.1 的旧运行时、缺 `fonttools`，`make_portable.py` 自检失败后重建（88.6 MB）才打包。
+    `check_windows.ps1` 用的是自己重建的临时运行时，**不会暴露仓库 runtime 缺件**——打包后必须抽查 zip 内 `runtime/portable/site-packages/<新依赖>`。
+  - 兼容性：新增 `GET /api/update/notes`（契约快照 78 行）；移除阅读器「反色」按钮及其偏好、H/E/N 快捷键；
+    `data/` 向后兼容（译文新增 `article/TranslatedPDF/` 子目录）。
+  - 本版包含 v2.0.1 之后 **54 个提交**，清单见 Release 正文与 `HANDOFF.md` §0。
 - **v2.0.1 已发布**（2026-11-24，版本 `2.0.1`；tag `v2.0.1`（annotated `c96b6544`）→ **`a0608993`**，主页卡片紧凑化、桌面版打开原文目录的前台焦点修复、启动器消息通道统一）：
   - zip `PaperLibrary.v2.0.1.HELIX.zip` 46,562,512 字节，sha256 `0153569f610a3461d19d7eaa0c223e4e3d96dea6bb1397ff385bf0ec10cf1656`；
   - 资产：zip、`update-manifest.json`（keyId=e777a2f6、minWindows 10.0.17763）、`SHA256SUMS`、`release-v2.0.1.json`；
