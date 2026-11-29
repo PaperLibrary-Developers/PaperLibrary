@@ -14,9 +14,12 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from paperlib.adapters.llm import LLM, PRESETS, Readiness, strip_echoed_material
 from paperlib.api import ai as ai_api
@@ -1062,6 +1065,55 @@ class ModelCatalogTests(AiTestBase):
         self.assertEqual(result["model"], "acme-1")
         # 测完不影响当前选择
         self.assertEqual(llm.settings["activeModel"], {"provider": "deepseek", "model": "deepseek-chat"})
+
+    def test_concurrent_connection_tests_keep_request_destinations_and_protocols_separate(self):
+        llm = LLM(self.tmp)
+        providers = [
+            {"id": name, "protocol": protocol, "baseURL": "https://" + name + ".example",
+             "apiKey": "sk-" + name, "models": [{"id": name + "-model"}]}
+            for name, protocol in (("active", "openai-chat"), ("probe", "anthropic-messages"),
+                                   ("other", "openai-responses"))
+        ]
+        llm.update({"providers": providers, "activeModel": {"provider": "active", "model": "active-model"}})
+        messages = [{"role": "user", "content": "sample"}]
+        entered = {name: threading.Event() for name in ("probe", "other")}
+        release = threading.Event()
+
+        def open_response(request, **kwargs):
+            host = request.host.split(".")[0]
+            body = json.loads(request.data)
+            self.assertEqual(body["model"], host + "-model")
+            if host == "active":
+                self.assertEqual(request.full_url, "https://active.example/chat/completions")
+                self.assertEqual(request.get_header("Authorization"), "Bearer sk-active")
+                self.assertEqual(body["messages"], messages)
+                llm.update({"activeModel": {"provider": "other", "model": "other-model"}})
+                return BytesIO(b'{"choices":[{"message":{"content":"active reply"}}]}')
+            if host == "probe":
+                self.assertEqual(request.full_url, "https://probe.example/messages")
+                self.assertEqual(request.get_header("X-api-key"), "sk-probe")
+                data = {"type": "content_block_delta", "delta": {"text": "probe reply"}}
+            else:
+                self.assertEqual(request.full_url, "https://other.example/responses")
+                self.assertEqual(request.get_header("Authorization"), "Bearer sk-other")
+                data = {"type": "response.output_text.delta", "delta": "other reply"}
+            self.assertTrue(body["stream"])
+            entered[host].set()
+            self.assertTrue(release.wait(5))
+            return BytesIO(("data: " + json.dumps(data) + "\n\n").encode())
+
+        with patch("paperlib.adapters.llm.urllib.request.urlopen", side_effect=open_response):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                probe = pool.submit(llm.test, "probe", "probe-model")
+                other = pool.submit(llm.test, "other", "other-model")
+                try:
+                    self.assertTrue(all(event.wait(5) for event in entered.values()))
+                    self.assertEqual(llm.chat(messages)["text"], "active reply")
+                finally:
+                    release.set()
+                self.assertIn("probe reply", probe.result()["message"])
+                self.assertIn("other reply", other.result()["message"])
+        self.assertEqual(llm.settings["activeModel"], {"provider": "other", "model": "other-model"})
 
     def test_model_normalization_drops_junk(self):
         llm = LLM(self.tmp)

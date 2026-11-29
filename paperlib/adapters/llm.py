@@ -19,7 +19,9 @@ import socket
 import time
 import urllib.error
 import urllib.request
+from copy import deepcopy
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlsplit
 
 from paperlib.adapters import model_config as models_cfg
@@ -248,8 +250,7 @@ class LLM:
     def __init__(self, data_dir):
         self.file = Path(data_dir) / "settings.json"
         self.settings = dict(DEFAULT_SETTINGS)
-        # 测试连接时临时指向另一个服务商/模型，不落盘、不影响当前选择
-        self._override = None
+        self._settings_lock = Lock()
         self.load()
 
     # ---------- 配置 ----------
@@ -315,8 +316,11 @@ class LLM:
         return self.settings
 
     def save(self):
+        self._save_settings(self.settings)
+
+    def _save_settings(self, settings):
         # providers[].apiKey 也要加密：浅拷贝不够，先整体复制再逐个替换
-        out = json.loads(json.dumps(self.settings, ensure_ascii=False, default=str))
+        out = json.loads(json.dumps(settings, ensure_ascii=False, default=str))
         for provider in out.get("providers") or []:
             if isinstance(provider, dict) and provider.get("apiKey"):
                 provider["apiKey"] = protect_secret(str(provider["apiKey"]))
@@ -324,31 +328,32 @@ class LLM:
 
     def public_settings(self):
         """给前端用的配置：密钥打码，只回传是否已配置。"""
-        endpoint = models_cfg.resolve_endpoint(self.settings)
-        key = str(self.settings.get("apiKey") or "")
-        base_url = str(self.settings.get("baseURL") or "")
-        pid, mid = models_cfg.active_ids(self.settings)
+        settings = self.settings
+        endpoint = models_cfg.resolve_endpoint(settings)
+        key = str(settings.get("apiKey") or "")
+        base_url = str(settings.get("baseURL") or "")
+        pid, mid = models_cfg.active_ids(settings)
         return {
-            "provider": self.settings.get("provider"),
+            "provider": settings.get("provider"),
             "baseURL": base_url,
-            "model": self.settings.get("model"),
+            "model": settings.get("model"),
             "protocol": endpoint["protocol"],
-            "temperature": self.settings.get("temperature"),
-            "maxTokens": self.settings.get("maxTokens"),
-            "translationConcurrency": self.settings["translationConcurrency"],
-            "translationReasoning": bool(self.settings.get("translationReasoning")),
+            "temperature": settings.get("temperature"),
+            "maxTokens": settings.get("maxTokens"),
+            "translationConcurrency": settings["translationConcurrency"],
+            "translationReasoning": bool(settings.get("translationReasoning")),
             # 当前模型自己记住的推理档位（每个模型各一份，切换模型不会串）
-            "reasoningLevel": models_cfg.current_reasoning_level(self.settings),
+            "reasoningLevel": models_cfg.current_reasoning_level(settings),
             # 当前模型能不能真的推理（推理开关 + 档位不是 off）
             "reasoningAvailable": self.reasoning_available(),
-            "promptTemplate": self.settings.get("promptTemplate"),
-            "autoSummaryZh": self.settings.get("autoSummaryZh") is not False,
+            "promptTemplate": settings.get("promptTemplate"),
+            "autoSummaryZh": settings.get("autoSummaryZh") is not False,
             "hasKey": bool(key),
             "keyHint": (key[:4] + "…" + key[-4:]) if key else "",
             "presets": PRESETS,
             "isLocal": bool(LOCAL_URL_RE.match(base_url)),
             # 多服务商目录（密钥已打码）+ 协议枚举 + 预设，模型页直接用
-            "providers": [models_cfg.public_provider(p) for p in self.settings.get("providers") or []],
+            "providers": [models_cfg.public_provider(p) for p in settings.get("providers") or []],
             "activeModel": {"provider": pid, "model": mid},
             "protocols": models_cfg.PROTOCOLS,
             "providerPresets": models_cfg.PROVIDER_PRESETS,
@@ -363,9 +368,12 @@ class LLM:
         providers / activeModel 是新增的多模型目录：providers 是整体替换（前端编辑完一次提交），
         activeModel 只切换指针。两者都会回写扁平字段，历史调用点不受影响。
         """
-        patch = patch or {}
+        with self._settings_lock:
+            return self._update(patch or {})
+
+    def _update(self, patch):
         old_origin = _url_origin(self.settings.get("baseURL"))
-        nxt = dict(self.settings)
+        nxt = deepcopy(self.settings)
         for key in ("provider", "baseURL", "model", "promptTemplate"):
             if key not in patch:
                 continue
@@ -461,19 +469,19 @@ class LLM:
             provider = models_cfg.find_provider(nxt, models_cfg.active_ids(nxt)[0])
             if provider is not None:
                 provider["apiKey"] = ""
-        self.settings = nxt
         # 目录被整体替换后，当前指针可能指向已删除的服务商/模型：回退到第一个可用模型
-        pid, mid = models_cfg.active_ids(self.settings)
-        if not models_cfg.find_model(models_cfg.find_provider(self.settings, pid), mid):
-            fallback = next((p for p in self.settings.get("providers") or [] if p.get("models")), None)
+        pid, mid = models_cfg.active_ids(nxt)
+        if not models_cfg.find_model(models_cfg.find_provider(nxt, pid), mid):
+            fallback = next((p for p in nxt.get("providers") or [] if p.get("models")), None)
             if fallback:
                 pid, mid = fallback["id"], fallback["models"][0]["id"]
-                self.settings["activeModel"] = {"provider": pid, "model": mid}
-        if models_cfg.find_model(models_cfg.find_provider(self.settings, pid), mid):
-            models_cfg.apply_active(self.settings, pid, mid)
+                nxt["activeModel"] = {"provider": pid, "model": mid}
+        if models_cfg.find_model(models_cfg.find_provider(nxt, pid), mid):
+            models_cfg.apply_active(nxt, pid, mid)
         else:
-            models_cfg.sync_flat(self.settings)
-        self.save()
+            models_cfg.sync_flat(nxt)
+        self._save_settings(nxt)
+        self.settings = nxt
         return self.public_settings()
 
     def _merge_providers(self, incoming):
@@ -492,7 +500,7 @@ class LLM:
 
     def readiness(self):
         """配置是否齐全（本地模型不需要密钥）。"""
-        endpoint = self._endpoint()
+        endpoint = self.request_config()
         base_url = endpoint["baseURL"]
         model = endpoint["model"]
         if not base_url or not model:
@@ -514,7 +522,7 @@ class LLM:
         只读本地配置、不发网络请求：字段缺失、接口地址不可解析或不是 http(s)、缺密钥。
         「密钥填了但被服务端拒绝」这类问题只能在真正调用后才知道，由翻译任务的失败状态带回。
         """
-        endpoint = self._endpoint()
+        endpoint = self.request_config()
         base_url = endpoint["baseURL"].strip()
         model = endpoint["model"].strip()
         if not base_url and not model:
@@ -550,34 +558,30 @@ class LLM:
         return models_cfg.find_provider(self.settings, pid), mid
 
     # ---------- 协议分支：OpenAI Chat / OpenAI Responses / Anthropic / Gemini ----------
-    def _endpoint(self, provider_id=None, model_id=None):
-        """当前生效（或指定）的一次调用参数。"""
-        if not provider_id and not model_id and self._override:
-            return self._override
+    def request_config(self, provider_id=None, model_id=None):
+        """Capture the endpoint and model parameters used throughout one request."""
+        settings = self.settings
         if provider_id or model_id:
-            pid = provider_id or models_cfg.active_ids(self.settings)[0]
-            provider = models_cfg.find_provider(self.settings, pid)
+            pid = provider_id or models_cfg.active_ids(settings)[0]
+            provider = models_cfg.find_provider(settings, pid)
             if provider is None:
                 raise LLMError("找不到这个模型服务商：" + str(provider_id or ""))
             model = models_cfg.find_model(provider, model_id) if model_id else None
             model = model or (provider.get("models") or [{}])[0]
-            return {
+            endpoint = {
                 "providerId": provider.get("id"), "providerName": provider.get("name"),
                 "protocol": provider.get("protocol") or "openai-chat",
                 "baseURL": provider.get("baseURL") or "", "apiKey": provider.get("apiKey") or "",
                 "model": model.get("id") or "", "modelName": model.get("name") or model.get("id") or "",
                 "maxOutput": int(model.get("maxOutput") or 0),
                 "inputTypes": model.get("inputTypes") or ["text"],
-                "reasoning": model.get("reasoning") or {"enabled": False, "levels": []},
+                "reasoning": model.get("reasoning") or {},
             }
-        return models_cfg.resolve_endpoint(self.settings)
-
-    def _protocol(self):
-        return self._endpoint()["protocol"]
-
-    def _is_anthropic(self):
-        """兼容旧调用点：现在按当前模型的协议判定，而不是只看 provider 名字。"""
-        return self._protocol() == "anthropic-messages"
+        else:
+            endpoint = models_cfg.resolve_endpoint(settings)
+        endpoint["temperature"] = settings.get("temperature")
+        endpoint["maxTokens"] = settings.get("maxTokens")
+        return endpoint
 
     def _anthropic_parts(self, messages):
         """Anthropic 的 system 是顶层字段，且 messages 必须 user 开头、角色交替。"""
@@ -636,13 +640,13 @@ class LLM:
             body = "\n\n（没有 PDF 正文，仅依据上面的题录与摘要总结）"
         return paper_metadata(paper) + body
 
-    def _payload(self, opts, messages, stream):
-        endpoint = self._endpoint()
+    def _payload(self, opts, messages, stream, endpoint=None):
+        endpoint = endpoint if endpoint is not None else self.request_config()
         protocol = endpoint["protocol"]
-        temperature = _num(self.settings.get("temperature"), 0.3)
+        temperature = _num(endpoint.get("temperature"), 0.3)
         max_tokens = (_num(opts.get("maxTokens"), 0) or _num(endpoint.get("maxOutput"), 0)
-                      or _num(self.settings.get("maxTokens"), 0) or DEFAULT_MAX_TOKENS)
-        model = endpoint.get("model") or self.settings.get("model")
+                      or _num(endpoint.get("maxTokens"), 0) or DEFAULT_MAX_TOKENS)
+        model = endpoint.get("model")
         if protocol == "anthropic-messages":
             system, chat = self._anthropic_parts(messages)
             payload = {
@@ -693,12 +697,8 @@ class LLM:
         #     档位仍用当前模型记住的那一档；模型自己没开推理时不发（前端已提前拒绝）。
         #   · opts["reasoning"]=False：显式要求这次不带（内部/测试用）。
         mode = opts.get("reasoning")
-        enabled = False
-        value = ""
-        if mode is None:
-            enabled, value = models_cfg.reasoning_param(self.settings)
-        elif mode:
-            enabled, value = models_cfg.reasoning_param(self.settings)
+        enabled, value = (models_cfg.reasoning_param(endpoint.get("reasoning") or {})
+                          if mode is None or mode else (False, ""))
         if enabled and value:
             if protocol == "gemini":
                 payload.setdefault("generationConfig", {})["thinkingConfig"] = {
@@ -712,13 +712,12 @@ class LLM:
                 payload.update(self._reasoning_fields(protocol, value))
         return payload
 
-    def _reasoning_fields(self, protocol=None, value=""):
+    def _reasoning_fields(self, protocol, value):
         """把一个推理档位翻译成该协议的请求字段。
 
         档位值来自模型配置（「档位 → API 参数值」）：OpenAI 系列是 effort 字符串，
         Anthropic / Gemini 是思考预算（token 数）。off / none / 0 一律不下发字段。
         """
-        protocol = protocol or self._protocol()
         text = str(value or "").strip()
         if not text or text.lower() in ("off", "none", "0"):
             return {}
@@ -730,9 +729,8 @@ class LLM:
             return {"thinking": {"type": "enabled", "budget_tokens": int(_num(text, 4096))}}
         return {}
 
-    def _open(self, payload, timeout_ms, stream=False):
+    def _open(self, payload, timeout_ms, *, endpoint, stream=False):
         """POST 到对应协议的对话端点，返回可读的响应对象；错误统一折成 LLMError。"""
-        endpoint = self._endpoint()
         protocol = endpoint["protocol"]
         base = str(endpoint.get("baseURL") or "").rstrip("/")
         key = str(endpoint.get("apiKey") or "")
@@ -788,11 +786,10 @@ class LLM:
             raise LLMError(TIMEOUT_MESSAGE, retryable=True) from None
 
     # ---------- 调用 ----------
-    def _delta_of(self, chunk):
+    def _delta_of(self, chunk, protocol):
         """一条 SSE JSON 里的增量文本（四种协议）。"""
         if not isinstance(chunk, dict):
             return ""
-        protocol = self._protocol()
         if protocol == "anthropic-messages":
             if chunk.get("type") != "content_block_delta":
                 return ""
@@ -812,7 +809,7 @@ class LLM:
             return ""
         return _delta_text(chunk)
 
-    def stream(self, on_delta=None, options=None):
+    def stream(self, on_delta=None, options=None, *, endpoint=None):
         """流式对话：on_delta(text_chunk) 反复调用；返回 {"text", "usage"}。
 
         兼容旧的 stream(messages) 调用形式（第一个参数是消息列表时自动识别）。
@@ -821,13 +818,14 @@ class LLM:
         if isinstance(on_delta, (list, tuple)):
             opts.setdefault("messages", list(on_delta))
             on_delta = None
-        payload = self._payload(opts, opts.get("messages"), True)
-        response = self._open(payload, opts.get("timeoutMs") or DEFAULT_TIMEOUT_MS, stream=True)
+        endpoint = endpoint if endpoint is not None else self.request_config()
+        payload = self._payload(opts, opts.get("messages"), True, endpoint)
+        response = self._open(payload, opts.get("timeoutMs") or DEFAULT_TIMEOUT_MS, endpoint=endpoint, stream=True)
         pieces = []
         usage = None
         finish_reason = None
         reasoning_chars = 0
-        protocol = self._protocol()
+        protocol = endpoint["protocol"]
         try:
             for raw in response:
                 line = raw.decode("utf-8", "replace").strip() if isinstance(raw, (bytes, bytearray)) else str(raw).strip()
@@ -842,7 +840,7 @@ class LLM:
                     chunk = json.loads(chunk_text)
                 except ValueError:
                     continue
-                delta = self._delta_of(chunk)
+                delta = self._delta_of(chunk, protocol)
                 if delta:
                     pieces.append(delta)
                     if on_delta:
@@ -893,9 +891,8 @@ class LLM:
             raise LLMError(_empty_llm_message(finish_reason, "reasoning" if reasoning_chars else ""))
         return {"text": text, "usage": usage, "finish_reason": finish_reason}
 
-    def _parse_text(self, data):
-        """非流式响应 → (正文, 思考, finish_reason)，按当前协议解析。"""
-        protocol = self._protocol()
+    def _parse_text(self, data, protocol):
+        """非流式响应 → (正文, 思考, finish_reason)。"""
         if not isinstance(data, dict):
             return "", "", None
         if protocol == "gemini":
@@ -937,12 +934,13 @@ class LLM:
         reasoning = str(message.get("reasoning_content") or message.get("reasoning") or "")
         return text, reasoning, str(choice.get("finish_reason") or "") or None
 
-    def chat(self, messages=None, options=None):
+    def chat(self, messages=None, options=None, *, endpoint=None):
         """非流式对话（脚本/测试用）：返回 {"text", "usage"}。"""
         opts = dict(options or {})
         msgs = messages if messages is not None else (opts.get("messages") or [])
-        payload = self._payload(opts, msgs, False)
-        response = self._open(payload, opts.get("timeoutMs") or DEFAULT_TIMEOUT_MS, stream=False)
+        endpoint = endpoint if endpoint is not None else self.request_config()
+        payload = self._payload(opts, msgs, False, endpoint)
+        response = self._open(payload, opts.get("timeoutMs") or DEFAULT_TIMEOUT_MS, endpoint=endpoint)
         try:
             raw = response.read()
         except (socket.timeout, TimeoutError):
@@ -957,7 +955,7 @@ class LLM:
             data = json.loads(text)
         except ValueError:
             raise LLMError("模型接口返回的内容不是 JSON：" + text[:200]) from None
-        content, reasoning, finish_reason = self._parse_text(data)
+        content, reasoning, finish_reason = self._parse_text(data, endpoint["protocol"])
         body = str(content)
         # 思考型模型把「思考」放在 reasoning_content：正文可能为空，但思考不是回答，
         # 不能拿来顶替；这里只用于给出可诊断的错误。
@@ -979,40 +977,32 @@ class LLM:
 
         可以指定 provider_id / model_id，用来在模型页里单独测某个还没设为当前的服务商。
         """
-        previous = getattr(self, "_override", None)
-        if provider_id or model_id:
-            try:
-                self._override = self._endpoint(provider_id, model_id)
-            except LLMError as exc:
-                return {"ok": False, "message": str(exc)}
         try:
-            endpoint = self._endpoint()
-            base_url = endpoint["baseURL"]
-            if not base_url or not endpoint["model"]:
-                return {"ok": False, "message": "还没有填写接口地址或模型名称"}
-            if not LOCAL_URL_RE.match(base_url) and not endpoint["apiKey"]:
-                return {"ok": False, "message": "还没有填写 API 密钥"}
-            started = time.time()
-            try:
-                result = self.stream(None, {
-                    "messages": [
-                        {"role": "system", "content": "你是一个测试用的助手，只回复四个字。"},
-                        {"role": "user", "content": "请回复：连接正常"},
-                    ],
-                    "timeoutMs": 30000,
-                })
-                return {
-                    "ok": True,
-                    "message": "连接正常，模型回复：" + str(result.get("text") or "").strip()[:60],
-                    "ms": int((time.time() - started) * 1000),
-                    "model": endpoint["model"],
-                }
-            except LLMError as exc:
-                return {"ok": False, "message": str(exc), "ms": int((time.time() - started) * 1000)}
-            except Exception as exc:  # noqa: BLE001
-                return {"ok": False, "message": str(exc), "ms": int((time.time() - started) * 1000)}
-        finally:
-            self._override = previous
+            endpoint = self.request_config(provider_id, model_id)
+        except LLMError as exc:
+            return {"ok": False, "message": str(exc)}
+        base_url = endpoint["baseURL"]
+        if not base_url or not endpoint["model"]:
+            return {"ok": False, "message": "还没有填写接口地址或模型名称"}
+        if not LOCAL_URL_RE.match(base_url) and not endpoint["apiKey"]:
+            return {"ok": False, "message": "还没有填写 API 密钥"}
+        started = time.time()
+        try:
+            result = self.stream(None, {
+                "messages": [
+                    {"role": "system", "content": "你是一个测试用的助手，只回复四个字。"},
+                    {"role": "user", "content": "请回复：连接正常"},
+                ],
+                "timeoutMs": 30000,
+            }, endpoint=endpoint)
+        except Exception as exc:  # noqa: BLE001 - reflect remote and transport errors in the probe result
+            return {"ok": False, "message": str(exc), "ms": int((time.time() - started) * 1000)}
+        return {
+            "ok": True,
+            "message": "连接正常，模型回复：" + str(result.get("text") or "").strip()[:60],
+            "ms": int((time.time() - started) * 1000),
+            "model": endpoint["model"],
+        }
 
 
 # 分节头：总结/翻译时喂给模型的「资料」段（不是它该输出的内容）

@@ -364,15 +364,13 @@ def current_reasoning_level(settings):
     return str(reasoning.get("level") or "off")
 
 
-def reasoning_param(settings, level=None):
+def reasoning_param(reasoning, level=None):
     """当前模型的推理档位 → (enabled, value)。
 
     enabled=False 表示这次不带推理参数（模型没开推理、或档位就是 off）。
     level 缺省时用「这个模型自己记住的档位」（reasoning.level）——每个模型各记各的，
     切换模型不会把别人的档位带过来。显式传 level 时按传入的走（翻译的独立开关用它）。
     """
-    endpoint = resolve_endpoint(settings)
-    reasoning = endpoint.get("reasoning") or {}
     if not reasoning.get("enabled"):
         return False, ""
     levels = [item for item in reasoning.get("levels") or [] if item.get("value") != ""]
