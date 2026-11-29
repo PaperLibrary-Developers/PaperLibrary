@@ -264,6 +264,13 @@ export function buildPdfAndAttachments ({
     return total ? '翻译中 ' + progress + '/' + total : '翻译中'
   }
 
+  function uncoveredCaptionMessage (state) {
+    if (!state.uncoveredCaptions) return ''
+    const pages = state.uncoveredCaptionPages || []
+    const locations = pages.length ? '（第 ' + pages.join('、') + ' 页）' : ''
+    return state.uncoveredCaptions + ' 个图注块未进入翻译' + locations
+  }
+
   function paintLangSwitch () {
     const hasTrans = !!translationInfo.exists
     const translating = translationInfo.state === 'running'
@@ -296,7 +303,7 @@ export function buildPdfAndAttachments ({
       ? '正在翻译：点一下取消（已经花掉的模型调用不会退回）'
       : (translationInfo.state === 'failed' && translationInfo.error
           ? '上次失败：' + translationInfo.error
-          : '把原文就地翻译成中文并保留原版式，可随时切回原文')
+          : uncoveredCaptionMessage(translationInfo) || '把原文就地翻译成中文并保留原版式，可随时切回原文')
   }
 
   /* 配置没配好时不再在按钮旁边挂红字：只在真正点下去的时候拦一次，用右下角 toast 说明原因。
@@ -440,7 +447,8 @@ export function buildPdfAndAttachments ({
     if (state.state === 'done') {
       const captions = state.renderedCaptions ? `，已翻译 ${state.renderedCaptions} 条图表题注` : ''
       const retained = state.preservedOriginal ? `，${state.preservedOriginal} 个文本块仍显示原文` : ''
-      toast('译文已生成' + captions + retained, retained ? 'warn' : undefined)
+      const uncovered = uncoveredCaptionMessage(state)
+      toast('译文已生成' + captions + retained + (uncovered ? '，其中 ' + uncovered : ''), retained ? 'warn' : undefined)
       switchLang('trans')
     } else if (state.state === 'failed') {
       toast('翻译失败：' + (state.error || '未知原因'), 'error')

@@ -18,13 +18,43 @@ from paperlib.adapters.pdf_translate import (
     _block_max_tokens, _font_dir, _protected_boxes, apply_text_budgets,
     blocks_from_content_list_v2, blocks_from_layout, build_html,
     normalize_mineru_layout, prepare_caption_translations, read_mineru_result, render_translated, repair_sources,
-    recover_region_captions, supplement_mineru_frames, translate_blocks,
+    recover_region_captions, report_uncovered_captions, supplement_mineru_frames, translate_blocks,
+    uncovered_caption_frames,
 )
 from paperlib.assets import sha256_file
 from paperlib.domain.translate import TranslateError, TranslationSlots, Translator
 
 
 class MinerUTranslationTest(unittest.TestCase):
+    def test_shared_caption_on_independent_chart_panels_and_coverage_report(self):
+        def caption(bbox, text):
+            return {"type": "chart_caption", "bbox": bbox,
+                    "lines": [{"bbox": bbox, "spans": [{"type": "text", "content": text, "bbox": bbox}]}]}
+
+        head = caption([36, 666, 296, 747], "Fig. 3 | Gas adsorption profiles. a, An equimolar mixture")
+        tail = caption([302, 666, 561, 747], "of propylene and propane was studied at 303 K.")
+        stray = caption([302, 325, 561, 352], "Caption fragment without a verified adjacent chart.")
+        label = caption([303, 447, 325, 457], "b")
+        charts = []
+        for bounds, labels in (([43, 528, 217, 660], [head, stray, label]),
+                               ([218, 530, 390, 660], []),
+                               ([388, 530, 560, 661], [tail])):
+            charts.append({"type": "chart", "bbox": bounds,
+                           "blocks": [{"type": "chart_body", "bbox": bounds}, *labels]})
+        layout, _ = normalize_mineru_layout({"pdf_info": [{"page_idx": 0, "para_blocks": charts}]})
+        blocks = blocks_from_layout(layout, physical_pages=True)
+        self.assertEqual([b["id"] for b in blocks], ["p1b0-1", "p1b2-1"])
+        self.assertEqual(blocks[1]["caption_anchor"], blocks[0]["id"])
+        missing = uncovered_caption_frames(layout, blocks)
+        self.assertEqual([f["id"] for f in missing], ["p1b0-2"])
+        pages = [{"placed": {}, "issues": []}]
+        report_uncovered_captions(pages, missing, blocks, None)
+        self.assertEqual(pages[0]["issues"][0]["reason"], "caption_not_queued")
+        replacement = {"id": "manual", "page": 1, "bbox": stray["bbox"]}
+        pages = [{"placed": {"manual": {}}, "issues": []}]
+        report_uncovered_captions(pages, missing, [*blocks, replacement], 1)
+        self.assertEqual(pages[0]["issues"], [])
+
     def test_split_figure_caption_recovers_only_the_continuation(self):
         def graphic(kind, body, label, label_box, text):
             return {"type": kind, "bbox": body, "blocks": [

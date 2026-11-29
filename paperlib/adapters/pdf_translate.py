@@ -340,6 +340,7 @@ def _recover_page_captions(page, source_for, include=None):
     parents = page.get("para_blocks") or []
     captions = []
     footnotes = []
+    panels = []
     for parent_index, parent in enumerate(parents):
         if parent.get("type") not in GRAPHIC_TYPES:
             continue
@@ -351,6 +352,8 @@ def _recover_page_captions(page, source_for, include=None):
         body = fitz.Rect(bodies[0])
         for panel in bodies[1:]:
             body |= panel
+        if parent["type"] in ("image", "chart"):
+            panels.extend(bodies)
         for child_index, child in enumerate(children):
             kind = child.get("type")
             if kind not in (*CAPTION_TYPES, *CAPTION_FOOTNOTES):
@@ -371,18 +374,19 @@ def _recover_page_captions(page, source_for, include=None):
                 captions.append((parent_index, child_index, box, body, source))
             elif (x_overlap >= 0.60 * box.width
                   and (CAPTION_CONTINUATION.match(source) or CAPTION_PANEL.match(source))):
-                footnotes.append((parent_index, child_index, box, source))
+                footnotes.append((parent_index, child_index, box, body, source))
 
     promoted = {(i, j): None for i, j, *_ in captions if parents[i]["blocks"][j]["type"] in CAPTION_FOOTNOTES}
-    for i, j, right, continuation in footnotes:
+    for i, j, right, panel, continuation in footnotes:
         for li, lj, left, figure, source in captions:
             overlap = min(left.y1, right.y1) - max(left.y0, right.y0)
             if (0 <= right.x0 - left.x1 <= 0.16 * left.width
                     and abs(left.y0 - right.y0) <= 5
                     and overlap >= 0.75 * min(left.height, right.height)
                     and 0.75 <= right.width / left.width <= 1.30
-                    and figure.x1 >= right.x0 + 0.60 * right.width
-                    and _continues_caption(source, continuation)):
+                    and _continues_caption(source, continuation)
+                    and (figure.x1 >= right.x0 + 0.60 * right.width
+                         or _shared_panel_row(figure, panel, panels))):
                 promoted[i, j] = f"{li}-{lj}"
                 break
     updated = None
@@ -397,6 +401,30 @@ def _recover_page_captions(page, source_for, include=None):
                        "_retainpdf_caption_anchor": anchor}
         updated[i] = {**updated[i], "blocks": children}
     return {**page, "para_blocks": updated} if updated is not None else page
+
+
+def _shared_panel_row(left, right, panels):
+    """Follow adjoining bottom-aligned panels across the caption's two columns."""
+    if left.x1 >= right.x1:
+        return False
+
+    def aligned(panel):
+        height = min(left.height, panel.height)
+        return (height > 0 and abs(left.y1 - panel.y1) <= max(5, 0.1 * height)
+                and (min(left.y1, panel.y1) - max(left.y0, panel.y0)) >= 0.8 * height)
+
+    if not aligned(right):
+        return False
+    end = left.x1
+    for panel in sorted([*panels, right], key=lambda box: box.x0):
+        if panel.x1 <= end or not aligned(panel):
+            continue
+        if panel.x0 - end > max(4, min(8, 0.04 * min(left.width, panel.width))):
+            return False
+        end = panel.x1
+        if end >= right.x1:
+            return True
+    return False
 
 
 def _continues_caption(source, continuation):
@@ -578,6 +606,51 @@ def prepare_caption_translations(blocks):
             left["translation_source"] = left["source"] + " " + source[:end.start() + 1]
             block["translation_source"] = source[end.end():]
     return relink(blocks)
+
+
+def uncovered_caption_frames(layout, blocks):
+    """Report explicit caption text that did not make it into the translation queue."""
+    by_page = {}
+    queued = {block["id"] for block in blocks}
+    for block in blocks:
+        by_page.setdefault(block["page"], []).append(fitz.Rect(block["bbox"]))
+    missing = []
+    for page_index, page in _layout_pages(layout).items():
+        number = page_index + 1
+        for index, block in _layout_text_blocks(page.get("para_blocks") or []):
+            if block.get("type") not in CAPTION_TYPES:
+                continue
+            ident = f"p{number}b{index}"
+            if ident in queued:
+                continue
+            source = clean_source(merge_lines(iter_direct_lines(block)))
+            bounds = valid_bbox(block.get("bbox"))
+            if not bounds or len(source) < 20:
+                continue
+            box = fitz.Rect(bounds)
+            if not box.is_empty and not _caption_covered(box, by_page.get(number, ())):
+                missing.append({"id": ident, "page": number, "bbox": list(box)})
+    return missing
+
+
+def _caption_covered(box, frames):
+    return any((box & frame).get_area() >= 0.60 * box.get_area() for frame in frames)
+
+
+def report_uncovered_captions(pages, missing, blocks, retry_page):
+    if not missing:
+        return
+    by_page = {}
+    for block in blocks:
+        if block["id"] in pages[block["page"] - 1]["placed"]:
+            by_page.setdefault(block["page"], []).append(fitz.Rect(block["bbox"]))
+    for frame in missing:
+        number = frame["page"]
+        if retry_page and number != retry_page:
+            continue
+        page = pages[number - 1]
+        if not _caption_covered(fitz.Rect(frame["bbox"]), by_page.get(number, ())):
+            page["issues"].append({**frame, "reason": "caption_not_queued"})
 
 
 def repair_sources(blocks, pdf_path):

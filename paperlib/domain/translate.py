@@ -39,10 +39,12 @@ from paperlib.adapters.pdf_translate import (
     render_geometry,
     render_translated,
     repair_sources,
+    report_uncovered_captions,
     review_frames,
     selected_source_blocks,
     supplement_mineru_frames,
     translate_blocks,
+    uncovered_caption_frames,
 )
 from paperlib.assets import asset_path, sha256_file
 from paperlib.util import read_json, sanitize_file_name, write_json_atomic
@@ -272,6 +274,7 @@ class Translator:
                 target.unlink(missing_ok=True)
             self._write_state(paper_id, state="idle", stage="", progress=0, total=0,
                               pages=0, pagesDone=0, error="", translated=0, preservedOriginal=0, renderedCaptions=0,
+                              uncoveredCaptions=0, uncoveredCaptionPages=[],
                               warning="", seconds=0, outputSource=None, outputRevision="", retryBlock=None,
                               reasoning=False)
             self._clear_review(paper_id)
@@ -674,6 +677,7 @@ class Translator:
                 normalization["format"] = "native_pdf"
             if not blocks:
                 raise TranslateError("没有可翻译的文本块（可能是扫描件或图片版 PDF）")
+            normalization["uncoveredCaptionFrames"] = uncovered_caption_frames(layout, blocks)
 
             parse_seconds = round(time.monotonic() - phase_started, 2)
             # 2) 并发翻译文本块，所有文献共享 LLM 请求上限
@@ -758,8 +762,12 @@ class Translator:
             for frame in normalization.get("emptySourceFrames", ()):
                 if 1 <= frame["page"] <= len(pages) and (not retry or retry["page"] == frame["page"]):
                     pages[frame["page"] - 1]["issues"].append({**frame, "reason": "missing_source"})
+            report_uncovered_captions(pages, normalization.get("uncoveredCaptionFrames"), blocks,
+                                      retry["page"] if retry else None)
+            uncovered = [page["page"] for page in pages for issue in page["issues"]
+                         if issue["reason"] == "caption_not_queued"]
             preserved = (sum(page["preserved_original"] for page in pages)
-                         + len(normalization.get("emptySourceIds", ())))
+                         + len(normalization.get("emptySourceIds", ())) + len(uncovered))
             report = {
                 "blocks": len(blocks),
                 "translated": sum(1 for block in blocks if block.get("translation")),
@@ -771,6 +779,8 @@ class Translator:
                                  "translate": translate_seconds, "render": round(time.monotonic() - phase_started, 2)},
                 "captions": sum(block["type"] == "caption" for block in blocks),
                 "renderedCaptions": sum(page["caption_replaced"] for page in pages),
+                "uncoveredCaptions": len(uncovered),
+                "uncoveredCaptionPages": sorted(set(uncovered)),
                 "warning": previous["warning"],
                 "reasoning": bool(previous.get("reasoning")),
                 "seconds": round(time.time() - started, 1),
@@ -805,6 +815,7 @@ class Translator:
                     paper_id, state="done", stage="done", error="", progress=total, total=total,
                     pages=len(pages), pagesDone=len(pages), translated=report["translated"], preservedOriginal=preserved,
                     renderedCaptions=report["renderedCaptions"], warning=report["warning"],
+                    uncoveredCaptions=report["uncoveredCaptions"], uncoveredCaptionPages=report["uncoveredCaptionPages"],
                     reasoning=report["reasoning"],
                     seconds=report["seconds"], outputSource=paper["pdfFile"], outputRevision=revision,
                 )
