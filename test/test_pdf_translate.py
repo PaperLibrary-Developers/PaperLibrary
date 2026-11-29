@@ -14,13 +14,13 @@ import pymupdf as fitz
 from paperlib.adapters.mineru import MinerU, MinerUError
 from paperlib.adapters.llm import LLMError
 from paperlib.adapters.pdf_translate import (
-    RateLimited, _block_max_tokens, _font_dir, _protected_boxes, apply_text_budgets,
+    _block_max_tokens, _font_dir, _protected_boxes, apply_text_budgets,
     blocks_from_content_list_v2, blocks_from_layout, build_html,
     normalize_mineru_layout, read_mineru_result, render_translated, repair_sources,
     supplement_mineru_frames, translate_blocks,
 )
 from paperlib.assets import sha256_file
-from paperlib.domain.translate import TranslateError, Translator
+from paperlib.domain.translate import TranslateError, TranslationSlots, Translator
 
 
 class MinerUTranslationTest(unittest.TestCase):
@@ -270,58 +270,69 @@ class TranslationFramesTest(unittest.TestCase):
         self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
         self.assertEqual(llm.chat.call_count, 2)
 
-    def test_rate_limit_lowers_concurrency_and_retries_until_success(self):
-        """429 → 并发压到服务商报的上限、退避后重试同一块，直到成功。"""
-        notes = []
-        sleeps = []
-        calls = {"n": 0}
-        blocks = [{"id": "a", "source": "First paragraph."},
-                  {"id": "b", "source": "Second paragraph."}]
-
-        def chat(messages, _opts):
-            calls["n"] += 1
-            if calls["n"] <= 2:
-                raise LLMError("too many requests", status=429, retryable=True, concurrency_limit=5)
-            return {"text": "第%s段。" % ("一" if "First" in messages[1]["content"] else "二")}
-
+    def test_rate_limit_releases_slot_and_honors_retry_after(self):
+        slots = TranslationSlots(lambda: 20)
+        notes, waits = [], []
+        blocks = [{"id": "a", "source": "First paragraph."}]
         llm = Mock()
-        llm.chat.side_effect = chat
-        limits = []
+        llm.chat.side_effect = [
+            LLMError("too many requests", status=429, concurrency_limit=5, retry_after=3),
+            LLMError("too many requests", status=429, concurrency_limit=5),
+            LLMError("too many requests", status=429, concurrency_limit=5),
+            {"text": "第一段。"},
+        ]
 
-        class Slots:
-            def __init__(self):
-                self.cap = None
+        def backoff(delay):
+            self.assertEqual(slots.active, 0)
+            waits.append(delay)
 
-            def effective_limit(self):
-                return min(20, self.cap) if self.cap else 20
+        with patch("paperlib.adapters.pdf_translate.uniform", return_value=0.0):
+            translate_blocks(llm, blocks, slots=slots, on_throttle=notes.append, sleep=backoff)
+        self.assertEqual(blocks[0]["translation"], "第一段。")
+        self.assertEqual(notes, [5])
+        self.assertEqual(waits, [3, 2, 4])
+        self.assertEqual(slots.active, 0)
 
-            def lower_cap(self, value):
-                self.cap = value if self.cap is None else min(self.cap, value)
-                return self.cap
+    def test_rate_limit_cap_expires_without_affecting_other_providers(self):
+        slots = TranslationSlots(lambda: 20)
+        with patch("paperlib.domain.translate.time.monotonic", return_value=10) as clock:
+            self.assertEqual(slots.lower_cap("provider-a", 1, 30), 1)
+            self.assertTrue(slots.acquire("provider-a", timeout=0))
+            self.assertFalse(slots.acquire("provider-a", timeout=0))
+            self.assertTrue(slots.acquire("provider-b", timeout=0))
+            slots.release("provider-b")
+            clock.return_value = 40
+            self.assertTrue(slots.acquire("provider-a", timeout=0))
+            slots.release("provider-a")
+            slots.release("provider-a")
+        self.assertEqual(slots.active, 0)
 
-            def acquire(self, timeout=None):
-                return True
-
-            def release(self):
-                pass
-
-        slots = Slots()
-        translate_blocks(llm, blocks, workers=4, slots=slots,
-                         on_throttle=notes.append, sleep=sleeps.append)
-        self.assertEqual([b.get("translation") for b in blocks], ["第一段。", "第二段。"])
-        self.assertEqual(slots.cap, 5)          # 压到服务商上限
-        self.assertEqual(notes, [5])            # 只提示一次
-        self.assertGreaterEqual(len(sleeps), 2)  # 有退避
-
-    def test_quota_error_fails_block_without_infinite_retry(self):
-        """额度不足不属于限流：宁可失败，也不要一直重试。"""
-        blocks = [{"id": "a", "source": "Only paragraph."}]
+    def test_persistent_rate_limit_stops_and_releases_slots(self):
         llm = Mock()
-        llm.chat.side_effect = LLMError("额度不足", status=429, retryable=True, quota=True)
-        translate_blocks(llm, blocks, workers=1)
-        self.assertEqual(blocks[0]["translation"], "")
-        self.assertEqual(blocks[0]["translation_issue"], "missing_translation")
-        self.assertEqual(llm.chat.call_count, 1)
+        llm.chat.side_effect = LLMError("too many requests", status=429)
+        slots = TranslationSlots(lambda: 64)
+        blocks = [{"id": "a", "source": "First paragraph."}]
+        waits = []
+        with self.assertRaisesRegex(LLMError, "持续限流"):
+            translate_blocks(llm, blocks, slots=slots, sleep=waits.append)
+        self.assertEqual(llm.chat.call_count, 4)
+        self.assertEqual(len(waits), 3)
+        self.assertEqual(slots.active, 0)
+        self.assertNotIn("translation", blocks[0])
+
+        llm.chat.reset_mock()
+        llm.chat.side_effect = LLMError("try later", status=429, retry_after=120)
+        with self.assertRaisesRegex(LLMError, "120 秒"):
+            translate_blocks(llm, blocks, slots=slots, sleep=lambda delay: self.fail("unexpected retry wait"))
+        llm.chat.assert_called_once()
+
+    def test_quota_error_ends_job_without_retrying_other_blocks(self):
+        blocks = [{"id": key, "source": "Only paragraph."} for key in ("a", "b")]
+        llm = Mock()
+        llm.chat.side_effect = LLMError("额度不足", status=429, quota=True)
+        with self.assertRaisesRegex(LLMError, "额度不足"):
+            translate_blocks(llm, blocks)
+        llm.chat.assert_called_once()
 
     def test_failed_blocks_do_not_count_as_progress(self):
         """失败的块不进进度：否则界面显示「全部完成」，实际留原文。"""
@@ -330,7 +341,7 @@ class TranslationFramesTest(unittest.TestCase):
 
         def chat(messages, _):
             if "Broken." in messages[1]["content"]:
-                raise LLMError("bad key", status=401)
+                raise LLMError("the block exceeds the context", status=400)
             return {"text": "好的。"}
 
         llm = Mock()
@@ -757,6 +768,43 @@ class TranslationRenderTest(unittest.TestCase):
             self.assertFalse(translator.remove(first)["exists"])
             self.assertEqual(translator.existing_pdf(second).read_bytes(), b"second")
             self.assertEqual(legacy.read_bytes(), b"legacy")
+
+    def test_failed_full_retranslation_preserves_current_translation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            source = directory / "source.pdf"
+            with fitz.open() as doc:
+                for word in ("First", "Second", "Third"):
+                    doc.new_page().insert_text((48, 80), word + " source paragraph with enough text to translate.")
+                doc.save(source)
+            llm = Mock()
+            llm.settings = {"translationConcurrency": 1}
+            services = SimpleNamespace(runtime=SimpleNamespace(data_dir=directory),
+                                       db=SimpleNamespace(path_for_paper_file=lambda _: source), llm=llm)
+            translator = Translator(services)
+            paper = {"id": "paper", "pdfFile": source.name}
+            llm.chat.return_value = {"text": "这是一段译文。"}
+            with patch("paperlib.domain.translate._font_dir", return_value=(None, None)):
+                translator._run(paper)
+                output = translator.pdf_path(paper)
+                revision = sha256_file(output)
+                self.assertTrue(revision)
+
+                for error, message, expected_calls in (
+                    (LLMError("API 密钥无效", status=401), "API 密钥无效", 1),
+                    (None, "没有获得可用的译文", 9),
+                ):
+                    llm.chat.reset_mock()
+                    llm.chat.return_value = {"text": ""}
+                    llm.chat.side_effect = error
+                    translator._write_state(paper["id"], state="running")
+                    translator._run(paper)
+                    state = translator.state(paper)
+                    self.assertEqual(state["state"], "failed")
+                    self.assertIn(message, state["error"])
+                    self.assertEqual(llm.chat.call_count, expected_calls)
+                    self.assertEqual(sha256_file(output), revision)
+                    self.assertEqual(state["outputRevision"], revision)
 
     def test_application_publishes_a_complete_pdf(self):
         with tempfile.TemporaryDirectory() as folder:

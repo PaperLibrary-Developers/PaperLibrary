@@ -419,9 +419,9 @@ export function buildPdfAndAttachments ({
     // 服务商限流自动降档：同一次降档只提示一次（后端把降到的并发数写在 throttledLimit 里）
     const throttled = Number(state.throttledLimit || 0)
     if (throttled && throttled !== lastThrottled) {
-      lastThrottled = throttled
-      if (!signal.aborted) toast(state.throttledNote || ('服务商最大并发数为 ' + throttled + '，已自动降档为 ' + throttled), 'warn')
+      if (!signal.aborted) toast(state.throttledNote || ('服务商限流，已暂时将并发降为 ' + throttled), 'warn')
     }
+    lastThrottled = throttled
     if (!wasRunning) return
     if (state.state !== 'running' && regionDraft) void refreshRegion()
     if (state.retryBlock) {

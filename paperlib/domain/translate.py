@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Condition, RLock, Thread
@@ -59,44 +60,54 @@ def translated_pdf_name(paper):
 
 
 class TranslationSlots:
-    """Limit model requests across translation jobs, including when settings change.
-
-    `cap` 是本次任务运行中被服务商限流后降下来的上限（None=没降），
-    只影响当前任务，不动用户设置的 translationConcurrency。
-    """
+    """Share the user limit across jobs and expire each provider's temporary cap."""
 
     def __init__(self, limit):
         self.limit = limit
-        self.cap = None
         self.active = 0
+        self._active_by_scope = Counter()
+        self._caps = {}
         self.condition = Condition()
 
-    def effective_limit(self):
-        value = self.limit() if callable(self.limit) else self.limit
-        if self.cap is not None:
-            value = min(value, self.cap)
-        return max(1, int(value or 1))
+    def _configured_limit(self):
+        return max(1, int(self.limit() or 1))
 
-    def lower_cap(self, value):
-        """把上限压到 value（只降不升）：已在跑的请求不打断，后来的排队变慢。"""
+    def _cap(self, scope, now):
+        cap, expires = self._caps.get(scope, (None, 0))
+        if expires <= now:
+            self._caps.pop(scope, None)
+            return None
+        return cap
+
+    def lower_cap(self, scope, reported_limit, duration):
         with self.condition:
-            target = max(1, int(value))
-            if self.cap is None or target < self.cap:
-                self.cap = target
+            now = time.monotonic()
+            configured = self._configured_limit()
+            current = self._cap(scope, now) or configured
+            target = reported_limit or max(1, min(configured, current) // 2)
+            self._caps[scope] = (min(current, target), now + duration)
             self.condition.notify_all()
-            return self.cap
+            return min(configured, current, target)
 
-    def acquire(self, *, timeout):
+    def acquire(self, scope, *, timeout):
         with self.condition:
-            if not self.condition.wait_for(lambda: self.active < self.effective_limit(), timeout):
+            def available():
+                cap = self._cap(scope, time.monotonic())
+                return self.active < self._configured_limit() and (cap is None or self._active_by_scope[scope] < cap)
+
+            if not self.condition.wait_for(available, timeout):
                 return False
             self.active += 1
+            self._active_by_scope[scope] += 1
             return True
 
-    def release(self):
+    def release(self, scope):
         with self.condition:
             self.active -= 1
-            self.condition.notify()
+            self._active_by_scope[scope] -= 1
+            if not self._active_by_scope[scope]:
+                del self._active_by_scope[scope]
+            self.condition.notify_all()
 
 
 class Translator:
@@ -119,9 +130,7 @@ class Translator:
         """服务商限流后并发被压到了 limit：只写状态给前端提示，不改用户设置。"""
         print("[translate] 服务商限流，本次并发降为 %d" % limit)
         self._write_state(
-            paper_id, throttledLimit=int(limit),
-            throttledNote="服务商最大并发数为 %d，已自动降档为 %d"
-                          % (limit, self._translation_slots.effective_limit()))
+            paper_id, throttledLimit=limit, throttledNote="服务商限流，已暂时将并发降为 %d" % limit)
 
     def _model_label(self):
         """当前翻译要用的模型名（给按钮上的「deepseek-flash 翻译中 3/12」用）。
@@ -284,7 +293,8 @@ class Translator:
     def _launch(self, paper, run, *args, block_id=None, region_token=None):
         paper_id = str(paper["id"])
         self._write_state(paper_id, state="running", stage="queued", progress=0, total=int(block_id is not None),
-                          pages=0, pagesDone=0, error="", retryBlock=block_id, regionToken=region_token)
+                          pages=0, pagesDone=0, error="", retryBlock=block_id, regionToken=region_token,
+                          throttledLimit=0, throttledNote="")
         self._running.add(paper_id)
         try:
             Thread(target=run, args=(paper, *args), daemon=True).start()
@@ -566,7 +576,8 @@ class Translator:
             if reason == "no_safe_fit" and candidate.get("text_budget"):
                 candidate["text_budget"] = max(6, round(candidate["text_budget"] * 0.80))
             translate_blocks(self.services.llm, [candidate], slots=self._translation_slots,
-                             should_cancel=lambda: self._should_cancel(paper_id))
+                             should_cancel=lambda: self._should_cancel(paper_id),
+                             on_throttle=lambda limit: self._note_throttle(paper_id, limit))
             if self._should_cancel(paper_id):
                 return
             translated = candidate.get("translation")
@@ -665,8 +676,7 @@ class Translator:
             self._write_state(paper_id, stage="translate", total=len(blocks), progress=0,
                               reasoning=reasoning, modelName=self._model_label())
             apply_text_budgets(pdf_path, blocks, layout)
-            # 服务商限流时自动降档：只压本次任务的并发，**不动用户设置里的最大并发数**。
-            # 降到几路写进状态（throttledLimit），前端据此弹一次提示。
+            # 服务商限流时使用有期限的并发上限，由状态向前端提示。
             translate_blocks(
                 self.services.llm, blocks,
                 should_cancel=lambda: self._should_cancel(paper_id),
@@ -677,6 +687,9 @@ class Translator:
             )
             if self._should_cancel(paper_id):
                 return
+
+            if not any(block.get("translation") and block["translation"] != block["source"] for block in blocks):
+                raise TranslateError("本次没有获得可用的译文，请检查模型配置或稍后重试")
 
             translate_seconds = round(time.monotonic() - phase_started, 2)
             self._render(paper, pdf_path, source_hash, layout, blocks, {

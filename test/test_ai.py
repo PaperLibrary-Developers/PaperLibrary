@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from urllib.error import HTTPError
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -21,7 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from paperlib.adapters.llm import LLM, PRESETS, Readiness, strip_echoed_material
+from paperlib.adapters.llm import LLM, LLMError, PRESETS, Readiness, strip_echoed_material
 from paperlib.api import ai as ai_api
 from paperlib.data.store import Store
 from paperlib.domain import ai as ai_domain
@@ -423,6 +424,18 @@ class LLMCallTests(AiTestBase):
             with self.assertRaises(Exception) as ctx:
                 llm.stream(None, {"messages": []})
             self.assertEqual(str(ctx.exception), expected)
+
+    def test_rate_limit_reads_retry_after_header(self):
+        llm = LLM(self.tmp)
+        for header, expected in (("12", 12), ("Thu, 01 Jan 1970 00:00:28 GMT", 20), ("invalid", None)):
+            error = HTTPError("https://example.invalid", 429, "Too many requests",
+                              {"Retry-After": header}, BytesIO(b"rate limited"))
+            with patch("paperlib.adapters.llm.urllib.request.urlopen", side_effect=error):
+                with patch("paperlib.adapters.llm.time.time", return_value=8):
+                    with self.assertRaises(LLMError) as failure:
+                        llm.chat([{"role": "user", "content": "sample"}])
+            self.assertTrue(failure.exception.rate_limited)
+            self.assertEqual(failure.exception.retry_after, expected)
 
     def test_timeout_and_connection_errors(self):
         self.fake.set({"sleep": 2, "json": {}})

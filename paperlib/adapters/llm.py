@@ -20,6 +20,8 @@ import time
 import urllib.error
 import urllib.request
 from copy import deepcopy
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from threading import Lock
 from urllib.parse import urlsplit
@@ -97,12 +99,34 @@ class LLMError(RuntimeError):
       · quota      是否「额度/余额不足」这类不可恢复的错误
     """
 
-    def __init__(self, message, status=None, retryable=False, concurrency_limit=None, quota=False):
+    def __init__(self, message, status=None, retryable=False, concurrency_limit=None, quota=False,
+                 retry_after=None):
         super().__init__(message)
         self.status = status
         self.retryable = bool(retryable)
         self.concurrency_limit = concurrency_limit
         self.quota = bool(quota)
+        self.retry_after = retry_after
+
+    @property
+    def rate_limited(self):
+        return self.status == 429 and not self.quota
+
+
+def _retry_after(value):
+    """Read either form of Retry-After without extending the request timeout."""
+    if not value:
+        return None
+    text = str(value).strip()
+    if re.fullmatch(r"[0-9]{1,10}", text):
+        return int(text)
+    try:
+        when = parsedate_to_datetime(text)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(0, when.timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 # 429 响应里形如「your concurrency limit of 5」：把服务商的并发上限抠出来用于自动降档
@@ -775,6 +799,8 @@ class LLM:
                 retryable=exc.code == 429 or exc.code >= 500,
                 concurrency_limit=_concurrency_limit_of(body) if exc.code == 429 else None,
                 quota=exc.code == 402 or (exc.code == 429 and _is_quota_error(body)),
+                retry_after=_retry_after(exc.headers.get("Retry-After"))
+                if exc.code == 429 and exc.headers is not None else None,
             ) from None
         except urllib.error.URLError as exc:
             reason = getattr(exc, "reason", exc)
