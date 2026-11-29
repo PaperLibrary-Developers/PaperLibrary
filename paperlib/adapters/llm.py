@@ -53,7 +53,10 @@ PRESETS = [
 ]
 
 DEFAULT_MAX_TOKENS = 128000
-MAX_TRANSLATION_CONCURRENCY = 64
+# 出厂默认并发与允许设置的上限分开维护：放宽上限时不动默认值，
+# 老版本 settings.json 里没有该字段时仍然落到默认 64。
+DEFAULT_TRANSLATION_CONCURRENCY = 64
+MAX_TRANSLATION_CONCURRENCY = 200
 
 DEFAULT_SETTINGS = {
     "provider": "deepseek",
@@ -62,7 +65,7 @@ DEFAULT_SETTINGS = {
     "model": models_cfg.DEFAULT_MODEL_ID,
     "temperature": 0.3,
     "maxTokens": DEFAULT_MAX_TOKENS,
-    "translationConcurrency": MAX_TRANSLATION_CONCURRENCY,
+    "translationConcurrency": DEFAULT_TRANSLATION_CONCURRENCY,
     # 翻译的「开启推理」（阅读器里「全文重译 ⋮」菜单）。默认关闭：
     # 它是**独立开关**，只决定「这次翻译要不要带推理」；具体用哪个档位、带什么参数，
     # 由当前模型自己的推理配置决定（每个模型记住自己上次选的档位）。
@@ -284,7 +287,7 @@ class LLM:
         if isinstance(raw, dict):
             self.settings.update(raw)
         if not valid_translation_concurrency(self.settings["translationConcurrency"]):
-            self.settings["translationConcurrency"] = MAX_TRANSLATION_CONCURRENCY
+            self.settings["translationConcurrency"] = DEFAULT_TRANSLATION_CONCURRENCY
         self.settings["translationReasoning"] = bool(self.settings.get("translationReasoning"))
         # 兼容旧数据：以前推理档位是全局的 translationReasoningLevel，现在每个模型各记一份，
         # 升级时把它写进当前模型的 reasoning.level，用户不用重新选。

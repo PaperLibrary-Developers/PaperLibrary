@@ -98,9 +98,14 @@ class SmokeTest(unittest.TestCase):
             status, data = self.fx.json("PUT", path, {"translationConcurrency": 11})
             self.assertEqual(status, 200)
             self.assertEqual(data["settings"]["translationConcurrency"], 11)
-            for invalid in (0, 65, 1.5, True, "7", None):
+            # 上限放宽到 200、默认仍是 64：200 合法，201 及以上非法
+            status, data = self.fx.json("PUT", path, {"translationConcurrency": 200})
+            self.assertEqual(status, 200)
+            self.assertEqual(data["settings"]["translationConcurrency"], 200)
+            for invalid in (0, 201, 1.5, True, "7", None):
                 with self.subTest(invalid=invalid):
                     self.assertEqual(self.fx.json("PUT", path, {"translationConcurrency": invalid})[0], 400)
+            self.fx.json("PUT", path, {"translationConcurrency": 11})
             self.assertEqual(LLM(self.fx.data_dir).public_settings()["translationConcurrency"], 11)
         finally:
             self.fx.json("PUT", path, {"translationConcurrency": 64})

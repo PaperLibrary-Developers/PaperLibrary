@@ -22,7 +22,7 @@ from tempfile import TemporaryDirectory
 from threading import Condition, RLock, Thread
 from uuid import uuid4
 
-from paperlib.adapters.llm import MAX_TRANSLATION_CONCURRENCY, valid_translation_concurrency
+from paperlib.adapters.llm import DEFAULT_TRANSLATION_CONCURRENCY, valid_translation_concurrency
 from paperlib.adapters.pdf_translate import (
     _font_dir,
     apply_text_budgets,
@@ -127,7 +127,7 @@ class Translator:
     def _translation_limit(self):
         settings = getattr(self.services.llm, "settings", None)
         value = settings.get("translationConcurrency") if isinstance(settings, dict) else None
-        return value if valid_translation_concurrency(value) else MAX_TRANSLATION_CONCURRENCY
+        return value if valid_translation_concurrency(value) else DEFAULT_TRANSLATION_CONCURRENCY
 
     def _note_throttle(self, paper_id, limit):
         """服务商限流后并发被压到了 limit：只写状态给前端提示，不改用户设置。"""

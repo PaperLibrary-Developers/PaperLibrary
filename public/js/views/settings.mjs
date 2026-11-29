@@ -10,7 +10,9 @@ import { fetchNotice, openNoticeModal } from '../notice.mjs'
 import { createAiModelsSection } from './settings-ai-models.mjs'
 
   const { h, toast, rich, confirmDialog, fileSize, formatDate } = util
-  const MAX_TRANSLATION_CONCURRENCY = 64
+  // 默认值（出厂 64）与可设置上限（200）分开：放开上限不影响默认，老配置原样保留
+  const DEFAULT_TRANSLATION_CONCURRENCY = 64
+  const MAX_TRANSLATION_CONCURRENCY = 200
   
   function download (url) {
     const a = h('a', { href: url, download: '' })
@@ -1276,7 +1278,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
     const fTemp = h('input.input', { type: 'text', inputmode: 'decimal', value: String(ai.temperature != null ? ai.temperature : 0.3) })
     const fTranslationConcurrency = h('input.input', {
       type: 'number', id: 'ai-translation-concurrency', min: 1, max: MAX_TRANSLATION_CONCURRENCY, step: 1,
-      required: true, value: ai.translationConcurrency ?? MAX_TRANSLATION_CONCURRENCY,
+      required: true, value: ai.translationConcurrency ?? DEFAULT_TRANSLATION_CONCURRENCY,
       'aria-describedby': 'ai-translation-concurrency-hint'
     })
     /* 提示词框按内容自动长高（上限 300px）：固定 rows 会在长提示词上把最后一行切成半截，
