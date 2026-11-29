@@ -17,14 +17,60 @@ from paperlib.adapters.llm import LLMError
 from paperlib.adapters.pdf_translate import (
     _block_max_tokens, _font_dir, _protected_boxes, apply_text_budgets,
     blocks_from_content_list_v2, blocks_from_layout, build_html,
-    normalize_mineru_layout, read_mineru_result, render_translated, repair_sources,
-    supplement_mineru_frames, translate_blocks,
+    normalize_mineru_layout, prepare_caption_translations, read_mineru_result, render_translated, repair_sources,
+    recover_region_captions, supplement_mineru_frames, translate_blocks,
 )
 from paperlib.assets import sha256_file
 from paperlib.domain.translate import TranslateError, TranslationSlots, Translator
 
 
 class MinerUTranslationTest(unittest.TestCase):
+    def test_split_figure_caption_recovers_only_the_continuation(self):
+        def graphic(kind, body, label, label_box, text):
+            return {"type": kind, "bbox": body, "blocks": [
+                {"type": kind + "_body", "bbox": body},
+                {"type": label, "bbox": label_box, "lines": [
+                    {"bbox": label_box, "spans": [{"type": "text", "content": text, "bbox": label_box}]}
+                ]},
+            ]}
+
+        for prefix, continuation, figure_right, recovered in (
+            ("Fig. 1 | a, The reaction is", "underdeveloped. b, Reaction development and supporting measurements.",
+             555, True),
+            ("Fig. 1 | a, The reaction limitations.", "b, Reaction development.", 555, True),
+            ("Fig. 1 | a, The reaction is", "Fig. 2 | Reaction development.", 280, True),
+            ("Fig. 1 | a, The reaction is", "source: Measurements from the archive.", 555, False),
+            ("Fig. 1 | a, The reaction is", "d, A separately lettered note.", 555, False),
+            ("Fig. 1 | a, The reaction is", "measurements were normalized.", 280, False),
+        ):
+            with self.subTest(continuation=continuation):
+                image = graphic("image", [35, 40, figure_right, 165], "image_caption", [36, 173, 280, 208], prefix)
+                chart_body = [416, 85, 540, 165] if continuation.startswith("Fig.") else [290, 85, 550, 165]
+                chart = graphic("chart", chart_body, "chart_footnote", [300, 173, 550, 208], continuation)
+                table = graphic("table", [35, 220, 275, 315], "table_footnote", [35, 319, 275, 350],
+                                "a, All values are means of three replicates.")
+                page = {"page_idx": 0, "para_blocks": [image, chart, table]}
+                normalized, _ = normalize_mineru_layout({"pdf_info": [page]})
+                blocks = blocks_from_layout(normalized, physical_pages=True)
+                self.assertEqual([block["source"] for block in blocks],
+                                 [prefix, continuation] if recovered else [prefix])
+                self.assertEqual([block["type"] for block in blocks], ["caption"] * len(blocks))
+                if recovered:
+                    self.assertEqual(blocks[1]["prev"], prefix)
+                    self.assertEqual(blocks[0]["next"], continuation)
+                if continuation.startswith("underdeveloped."):
+                    prepare_caption_translations(blocks)
+                    self.assertEqual([block["source"] for block in blocks], [prefix, continuation])
+                    logical_sources = [prefix + " underdeveloped.", continuation.removeprefix("underdeveloped. ")]
+                    self.assertEqual([block["translation_source"] for block in blocks], logical_sources)
+                    llm = Mock()
+                    llm.chat.side_effect = [{"text": "图一，反应尚不成熟。"}, {"text": "反应开发与验证测量。"}]
+                    translate_blocks(llm, blocks)
+                    prompts = [call.args[0][-1]["content"] for call in llm.chat.call_args_list]
+                    self.assertEqual([prompt.split("【本块（请翻译）】\n")[1].split("\n\n")[0]
+                                      for prompt in prompts], logical_sources)
+                self.assertEqual(chart["blocks"][1]["type"], "chart_footnote")
+
     def test_methods_prose_mislabelled_as_references_is_recovered(self):
         def block(kind, text, y):
             box = [40, y, 220, y + 22]
@@ -402,6 +448,61 @@ class TranslationFramesTest(unittest.TestCase):
 
 
 class TranslationRenderTest(unittest.TestCase):
+    def test_legacy_region_caption_writeback_keeps_graphic_and_other_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            source = directory / "source.pdf"
+            left = "Fig. 1 | a, The catalytic reaction is"
+            right = "underdeveloped. b, Copper catalysis."
+            with fitz.open() as doc:
+                page = doc.new_page(width=520, height=250)
+                graphic = fitz.Rect(32, 30, 485, 99)
+                page.draw_rect(graphic, color=(0, 0, 1), fill=(.75, .85, .95))
+                page.insert_text((40, 117), left, fontsize=10)
+                page.insert_text((54 + fitz.get_text_length(left, fontsize=10), 117), right, fontsize=10)
+                left_box, right_box = (list(page.search_for(text)[0]) for text in (left, right))
+                next_page = doc.new_page()
+                next_page.insert_text((40, 70), "Unrelated page.")
+                doc.save(source)
+
+            services = SimpleNamespace(runtime=SimpleNamespace(data_dir=directory),
+                                       db=SimpleNamespace(path_for_paper_file=lambda _: source), llm=Mock())
+            translator = Translator(services)
+            paper = {"id": "paper", "pdfFile": source.name}
+            layout = {"pdf_info": [{"para_blocks": [
+                {"type": "image", "bbox": list(graphic), "blocks": [
+                    {"type": "image_body", "bbox": list(graphic)},
+                    {"type": "image_caption", "bbox": list(fitz.Rect(left_box) + (-1, -1, 1, 1))},
+                ]},
+                {"type": "chart", "bbox": [195, 61, 480, 99], "blocks": [
+                    {"type": "chart_body", "bbox": [195, 61, 480, 99]},
+                    {"type": "chart_footnote", "bbox": list(fitz.Rect(right_box) + (-1, -1, 1, 1))},
+                ]},
+            ]}]}
+            baseline = [{"id": "left", "page": 1, "type": "caption", "bbox": left_box,
+                         "source": left, "translation": "图一，反应"}]
+            source_hash = sha256_file(source)
+            translator._render(paper, source, source_hash, layout, baseline, {
+                "normalization": {}, "warning": "", "stageSeconds": {"parse": 0},
+            }, time.time(), 0)
+            target, revision, snapshot = translator._review_snapshot(paper)
+            block = {"id": "right", "page": 1, "type": "text", "bbox": right_box, "source": right}
+            partial = {**block, "source": "Copper catalysis."}
+            self.assertIs(recover_region_captions(source, snapshot["layout"], [partial]), snapshot["layout"])
+            self.assertEqual(partial["type"], "text")
+            draft = {"sourceHash": source_hash, "token": "draft", "blocks": [block],
+                     "translations": ["尚未成熟。铜催化反应。"]}
+            with fitz.open(stream=target.read_bytes(), filetype="pdf") as previous:
+                translator._run_region_apply(paper, source, snapshot, draft, (target, revision))
+                self.assertEqual(translator._read_state(paper["id"])["state"], "done")
+                self.assertEqual(translator._read_state(paper["id"])["renderedCaptions"], 2)
+                with fitz.open(target) as translated:
+                    self.assertIn("铜催化反应", translated[0].get_text())
+                    self.assertNotIn("underdeveloped", translated[0].get_text())
+                    self.assertEqual(translated[0].get_pixmap(clip=graphic).samples,
+                                     previous[0].get_pixmap(clip=graphic).samples)
+                    self.assertEqual(translated[1].get_pixmap().samples, previous[1].get_pixmap().samples)
+
     def test_region_previews_and_applies_native_prose_missing_from_the_block_snapshot(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)

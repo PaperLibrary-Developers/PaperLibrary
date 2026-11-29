@@ -49,6 +49,11 @@ CAPTION_TYPES = ("caption", "image_caption", "chart_caption", "table_caption")
 CAPTION_START = re.compile(
     r"^(?:fig(?:ure)?\.?|scheme|table|chart|图|表)\s*[A-ZＡ-Ｚ]?[0-9０-９]+", re.I
 )
+CAPTION_CONTINUATION = re.compile(r"^(?!(?:notes?|sources?|credits?|copyright)\b)[a-z]{2,}\b")
+CAPTION_PANEL = re.compile(r"(?<![\w(])([a-z]),\s+")
+CAPTION_CLAUSE_END = re.compile(r"[.!?]\s+(?=[a-z],\s|<sup>[a-z]</sup>)")
+GRAPHIC_TYPES = ("image", "table", "chart")
+CAPTION_FOOTNOTES = ("image_footnote", "chart_footnote")
 METHODS_HEADING = re.compile(
     r"^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:methods|online methods|materials and methods|"
     r"experimental (?:section|methods|procedures))[.:]?$", re.I,
@@ -330,6 +335,78 @@ def _join_frame_clauses(blocks):
     return relink(blocks)
 
 
+def _recover_page_captions(page, source_for, include=None):
+    """Recognize numbered captions and aligned continuations mislabelled as graphic notes."""
+    parents = page.get("para_blocks") or []
+    captions = []
+    footnotes = []
+    for parent_index, parent in enumerate(parents):
+        if parent.get("type") not in GRAPHIC_TYPES:
+            continue
+        children = parent.get("blocks") or []
+        bodies = [fitz.Rect(body) for item in children if (item.get("type") or "").endswith("_body")
+                  and (body := valid_bbox(item.get("bbox")))]
+        if not bodies:
+            continue
+        body = fitz.Rect(bodies[0])
+        for panel in bodies[1:]:
+            body |= panel
+        for child_index, child in enumerate(children):
+            kind = child.get("type")
+            if kind not in (*CAPTION_TYPES, *CAPTION_FOOTNOTES):
+                continue
+            bounds = valid_bbox(child.get("bbox"))
+            if not bounds:
+                continue
+            box = fitz.Rect(bounds)
+            if box.is_empty:
+                continue
+            # A caption must be under its graphic, outside its panel labels.
+            x_overlap = min(body.x1, box.x1) - max(body.x0, box.x0)
+            if not 0 <= box.y0 - body.y1 <= 18 or x_overlap <= 0:
+                continue
+            source = clean_source(source_for(child, box))
+            if (CAPTION_START.match(source)
+                    and x_overlap >= 0.60 * min(body.width, box.width)):
+                captions.append((parent_index, child_index, box, body, source))
+            elif (x_overlap >= 0.60 * box.width
+                  and (CAPTION_CONTINUATION.match(source) or CAPTION_PANEL.match(source))):
+                footnotes.append((parent_index, child_index, box, source))
+
+    promoted = {(i, j): None for i, j, *_ in captions if parents[i]["blocks"][j]["type"] in CAPTION_FOOTNOTES}
+    for i, j, right, continuation in footnotes:
+        for li, lj, left, figure, source in captions:
+            overlap = min(left.y1, right.y1) - max(left.y0, right.y0)
+            if (0 <= right.x0 - left.x1 <= 0.16 * left.width
+                    and abs(left.y0 - right.y0) <= 5
+                    and overlap >= 0.75 * min(left.height, right.height)
+                    and 0.75 <= right.width / left.width <= 1.30
+                    and figure.x1 >= right.x0 + 0.60 * right.width
+                    and _continues_caption(source, continuation)):
+                promoted[i, j] = f"{li}-{lj}"
+                break
+    updated = None
+    for (i, j), anchor in sorted(promoted.items()):
+        child = parents[i]["blocks"][j]
+        if include and not include(fitz.Rect(child["bbox"])):
+            continue
+        if updated is None:
+            updated = list(parents)
+        children = list(updated[i]["blocks"])
+        children[j] = {**child, "type": "caption", "_retainpdf_recovered_caption": True,
+                       "_retainpdf_caption_anchor": anchor}
+        updated[i] = {**updated[i], "blocks": children}
+    return {**page, "para_blocks": updated} if updated is not None else page
+
+
+def _continues_caption(source, continuation):
+    panel = CAPTION_PANEL.match(continuation)
+    if panel:
+        earlier = CAPTION_PANEL.findall(source)
+        return bool(earlier and ord(panel[1]) == ord(earlier[-1]) + 1)
+    return bool(CAPTION_CONTINUATION.match(continuation) and not source.endswith((".", "!", "?", "。", "！", "？")))
+
+
 def normalize_mineru_layout(layout):
     """Assign moved spans to their physical PDF pages before choosing frames."""
     pages, report = restore_cross_page_spans(layout.get("pdf_info") or [])
@@ -361,6 +438,8 @@ def normalize_mineru_layout(layout):
                 replacements.get(index, block) for index, block in enumerate(page["para_blocks"])
             ]}
             recovered += len(replacements)
+        pages[page_index] = _recover_page_captions(
+            pages[page_index], lambda child, _: merge_lines(iter_direct_lines(child)))
     if recovered:
         report["methods_prose_recovered"] = recovered
     return {**layout, "pdf_info": pages}, report
@@ -402,7 +481,7 @@ def blocks_from_layout(layout, *, physical_pages=False):
                 lines = physical.get("lines") or lines
                 continuation = _first_continuation_line(block, box)
             text = merge_lines(lines)
-            if is_caption and not CAPTION_START.match(clean_source(text)):
+            if is_caption and not (block.get("_retainpdf_recovered_caption") or CAPTION_START.match(clean_source(text))):
                 continue
             rects = [fitz.Rect(line_box) for line in lines
                      if (line_box := valid_bbox(line.get("bbox"))) is not None]
@@ -422,6 +501,8 @@ def blocks_from_layout(layout, *, physical_pages=False):
                 "source": text,
                 "_continuation": continuation,
             })
+            if anchor := block.get("_retainpdf_caption_anchor"):
+                page_blocks[-1]["caption_anchor"] = "p%db%s" % (page_no, anchor)
         blocks.extend(page_blocks)
     return _join_frame_clauses(blocks)
 
@@ -474,10 +555,29 @@ def supplement_mineru_frames(blocks, physical_frames):
 def relink(blocks):
     """Use the parser's reading order, including continuations into the next column or page."""
     for index, block in enumerate(blocks):
-        block["prev"] = blocks[index - 1]["source"][-160:] if index else ""
-        block["next"] = blocks[index + 1]["source"][:160] if index + 1 < len(blocks) else ""
+        block["prev"] = _prompt_source(blocks[index - 1])[-160:] if index else ""
+        block["next"] = _prompt_source(blocks[index + 1])[:160] if index + 1 < len(blocks) else ""
     return blocks
 
+
+
+def _prompt_source(block):
+    return block.get("translation_source", block["source"])
+
+
+def prepare_caption_translations(blocks):
+    """Place the prompt boundary between panels while retaining the physical source frames."""
+    by_id = {block["id"]: block for block in blocks}
+    for block in blocks:
+        left = by_id.get(block.get("caption_anchor"))
+        if not left or "translation_source" in left:
+            continue
+        source = block["source"]
+        end = CAPTION_CLAUSE_END.search(source) if CAPTION_CONTINUATION.match(source) else None
+        if end and end.end() <= min(100, len(source) // 3):
+            left["translation_source"] = left["source"] + " " + source[:end.start() + 1]
+            block["translation_source"] = source[end.end():]
+    return relink(blocks)
 
 
 def repair_sources(blocks, pdf_path):
@@ -817,7 +917,8 @@ def _caption_rects(page_info):
         for block in page_info.get("para_blocks") or []
         if block.get("type") in ("image", "table", "chart")
         for child in block.get("blocks") or []
-        if child.get("bbox") and (child.get("type") or "").endswith(("_caption", "_footnote"))
+        if child.get("bbox") and (child.get("type") == "caption"
+                                  or (child.get("type") or "").endswith(("_caption", "_footnote")))
     ]
 
 
@@ -897,6 +998,41 @@ def selected_source_blocks(pdf_path, page_no, rect, blocks, placed):
             key = sha256(repr((list(box), source)).encode()).hexdigest()[:12]
             out.append({"id": f"p{page_no}r{key}", "page": page_no, "type": "text", "source": source, "bbox": list(box)})
     return sorted(out, key=lambda block: (block["bbox"][1], block["bbox"][0]))
+
+
+def recover_region_captions(pdf_path, layout, blocks):
+    """Upgrade a legacy caption frame only when the selection includes all of its native text."""
+    if not layout or not any(block["type"] == "text" for block in blocks):
+        return layout
+    page_index = blocks[0]["page"] - 1
+    page = _layout_pages(layout).get(page_index, {})
+    if not _caption_rects(page):
+        return layout
+    with fitz.open(str(pdf_path)) as doc:
+        lines = _page_text_lines(doc[page_index])
+
+    def source_for(_, box):
+        return _native_frame_text([(line, spans) for line, spans in lines if _line_in_frame(line, box)])
+
+    def selected(box):
+        source = clean_source(source_for(None, box))
+        for block in blocks:
+            if block["type"] != "text":
+                continue
+            rect = fitz.Rect(block["bbox"])
+            overlap = (rect & box).get_area()
+            if (overlap >= 0.80 * max(rect.get_area(), box.get_area())
+                    and clean_source(unescape(build_html(block["source"]))) == source):
+                block["type"] = "caption"
+                return True
+        return False
+
+    recovered = _recover_page_captions(page, source_for, include=selected)
+    if recovered is page:
+        return layout
+    return {**layout, "pdf_info": [
+        recovered if item is page else item for item in layout["pdf_info"]
+    ]}
 
 
 def _line_in_frame(line, rect):
@@ -1539,7 +1675,7 @@ def _block_max_tokens(llm, block, endpoint=None):
 
 def _translate_block(chat, block, timeout_ms, cancelled, reasoning, max_tokens):
     # OCR may mark the accent of an accented Latin letter as superscript.
-    source = _normalize_pdf_symbols(block["source"])
+    source = _normalize_pdf_symbols(_prompt_source(block))
     source = normalize("NFC", re.sub(r"<sup>([\u0300-\u036f]+)</sup>", r"\1", source))
     tokens = {"⟦T%d⟧" % number: match.group(0)
               for number, match in enumerate(PROTECTED_TOKEN.finditer(source), 1)}

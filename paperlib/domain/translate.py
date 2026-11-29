@@ -31,7 +31,9 @@ from paperlib.adapters.pdf_translate import (
     blocks_from_pdf,
     dedupe_hierarchy,
     normalize_mineru_layout,
+    prepare_caption_translations,
     read_mineru_result,
+    recover_region_captions,
     relink,
     relocate_by_text,
     render_geometry,
@@ -401,7 +403,8 @@ class Translator:
         phase = phase or draft["phase"]
         translations = draft.get("translations", [])
         return {
-            "token": draft["token"], "source": [block["source"] for block in draft["blocks"]],
+            "token": draft["token"],
+            "source": [block.get("translation_source", block["source"]) for block in draft["blocks"]],
             "translations": translations, "phase": phase,
             "canApply": phase == "ready" and draft["canApply"] and bool(translations) and all(translations),
             "message": draft.get("error", "") if message is None else message,
@@ -536,7 +539,8 @@ class Translator:
                 replacement.pop("translation_issue", None)
                 blocks[block["id"]] = replacement
                 selected.append(replacement)
-            self._render(paper, pdf_path, draft["sourceHash"], snapshot["layout"], list(blocks.values()),
+            layout = recover_region_captions(pdf_path, snapshot["layout"], selected)
+            self._render(paper, pdf_path, draft["sourceHash"], layout, list(blocks.values()),
                          snapshot["report"], started, 0, retry_blocks=selected, retry_base=retry_base)
             with self._lock:
                 saved = self._read_region(paper_id)
@@ -664,7 +668,7 @@ class Translator:
                 normalization["emptySourceFrames"] = [source_frames[key] for key in missing]
                 if normalization["format"] == "middle" and not content_v2 and not recovery.get("cross_page_recovered_block_count"):
                     blocks = relocate_by_text(blocks, pdf_path)
-                blocks = relink(dedupe_hierarchy(blocks, pdf_path))
+                blocks = prepare_caption_translations(dedupe_hierarchy(blocks, pdf_path))
             if not blocks:
                 blocks = blocks_from_pdf(pdf_path)
                 normalization["format"] = "native_pdf"
