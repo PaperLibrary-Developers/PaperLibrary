@@ -28,6 +28,14 @@ html[data-skin="glass"] {
   --glass-sheen: #ffffffbf;
   --glass-on-accent: #fff;
   --glass-shadow: 0 8px 24px #31537c20, 0 2px 6px #31537c0c, inset 0 1px 0 var(--glass-rim);
+  --glass-sidebar-tint: #f1faff99;
+  --glass-sidebar-edge: #789bbc70;
+  --glass-sidebar-reflection: #fffffff0;
+  --glass-sidebar-shadow: #2b51752b;
+  --glass-sidebar-text: #354d66;
+  --glass-sidebar-ambient:
+    radial-gradient(ellipse at 7% 9%, #76d1dfa8, transparent 59%),
+    radial-gradient(ellipse at 13% 78%, #9ab4efa6, transparent 58%);
   --glass-ambient:
     radial-gradient(ellipse at 5% 0, #c8e5ef 0, transparent 54%),
     radial-gradient(ellipse at 94% 0, #dce1fa 0, transparent 57%);
@@ -59,6 +67,14 @@ html[data-skin="glass"][data-theme="night"] {
   --glass-sheen: #aacff622;
   --glass-on-accent: #102c2b;
   --glass-shadow: 0 8px 24px #040a1555, 0 2px 6px #040a153d, inset 0 1px 0 var(--glass-rim);
+  --glass-sidebar-tint: #192b44b8;
+  --glass-sidebar-edge: #a8cef36b;
+  --glass-sidebar-reflection: #aadbff55;
+  --glass-sidebar-shadow: #02081579;
+  --glass-sidebar-text: #d0ddec;
+  --glass-sidebar-ambient:
+    radial-gradient(ellipse at 7% 9%, #35819ab8, transparent 59%),
+    radial-gradient(ellipse at 13% 78%, #6364a7bd, transparent 58%);
   --glass-ambient:
     radial-gradient(ellipse at 5% 0, #203f53 0, transparent 54%),
     radial-gradient(ellipse at 94% 0, #2d3255 0, transparent 57%);
@@ -80,30 +96,60 @@ html[data-skin="glass"] body::before {
   pointer-events: none;
 }
 
-html[data-skin="glass"] :is(.sidebar, .topbar, .tag-suggest, .more-menu, .lv-pdf-viewer .lv-pdf-toolbar) {
+html[data-skin="glass"] :is(.topbar, .tag-suggest, .more-menu, .lv-pdf-viewer .lv-pdf-toolbar) {
   background: linear-gradient(160deg, var(--glass-sheen), transparent 48%), var(--glass-solid);
   border: 1px solid var(--glass-line);
   box-shadow: var(--glass-shadow);
 }
 
 @supports (backdrop-filter: blur(1px)) {
-  html[data-skin="glass"] :is(.sidebar, .topbar, .tag-suggest, .more-menu, .lv-pdf-viewer .lv-pdf-toolbar) {
+  html[data-skin="glass"] :is(.topbar, .tag-suggest, .more-menu, .lv-pdf-viewer .lv-pdf-toolbar) {
     background-color: var(--glass-layer, var(--glass-dense));
     backdrop-filter: blur(16px) saturate(145%);
   }
 }
 
 html[data-skin="glass"] .sidebar {
-  /* Keep the existing drawer breakpoint and leave a gutter around the glass. */
+  --muted: var(--glass-sidebar-text);
   inset: var(--glass-gap) auto var(--glass-gap) var(--glass-gap);
   width: calc(var(--sidebar-w) - var(--glass-gap));
   height: auto;
-  border-radius: 23px;
+  border-radius: 25px;
   padding-top: 16px;
+  background-color: var(--glass-solid);
+  background-image:
+    radial-gradient(ellipse 105% 135px at 14% 0, var(--glass-sidebar-reflection), transparent 78%),
+    linear-gradient(96deg, var(--glass-sheen), transparent 12%, transparent 88%, var(--glass-sheen));
+  border: 1px solid var(--glass-sidebar-edge);
+  box-shadow:
+    0 14px 30px var(--glass-sidebar-shadow),
+    inset 0 1px 0 var(--glass-rim), inset 1px 0 0 var(--glass-rim),
+    inset -1px -1px 0 var(--glass-sheen);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  html[data-skin="glass"] .sidebar {
+    background-color: var(--glass-sidebar-tint);
+    backdrop-filter: blur(22px) saturate(150%);
+  }
+
+  /* The docked drawer sits beside the document, so it needs its own backdrop to pick up color. */
+  @media (min-width: 1025px) {
+    html[data-skin="glass"] body:not(.side-collapsed)::after {
+      content: "";
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: calc(var(--sidebar-w) + 110px);
+      z-index: -1;
+      pointer-events: none;
+      background: var(--glass-sidebar-ambient);
+    }
+  }
 }
 
 html[data-skin="glass"] body.side-collapsed .sidebar {
   transform: translateX(calc(-100% - var(--glass-gap)));
+  box-shadow: none;
 }
 
 html[data-skin="glass"] .brand-mark {
@@ -111,8 +157,12 @@ html[data-skin="glass"] .brand-mark {
   box-shadow: inset 0 1px 0 var(--glass-rim), var(--shadow-1);
 }
 
-html[data-skin="glass"] :is(.nav-item.active, .side-folders .fld-row.active:not(.drop-before, .drop-after)) {
-  box-shadow: inset 0 1px 0 var(--glass-rim), var(--shadow-1);
+html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.side-copilot), .fld-row.active:not(.drop-before, .drop-after)) {
+  background: linear-gradient(170deg, var(--glass-sheen), transparent 72%),
+    color-mix(in srgb, var(--accent-soft) 86%, transparent);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 var(--glass-rim),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-1);
 }
 
 html[data-skin="glass"] .topbar {
@@ -228,6 +278,7 @@ html[data-skin="glass"] :is(.topbar, .sidebar, .more-menu) :is(button, a, select
   }
 
   html[data-skin="glass"] body.nav-open .sidebar { transform: none; }
+  html[data-skin="glass"] body:not(.nav-open) .sidebar { box-shadow: none; }
 }
 
 @media (max-width: 560px) {
@@ -255,7 +306,17 @@ html[data-skin="glass"] :is(.topbar, .sidebar, .more-menu) :is(button, a, select
     backdrop-filter: none;
   }
 
-  html[data-skin="glass"] body::before { display: none; }
+  html[data-skin="glass"] .sidebar {
+    border-color: var(--glass-line);
+    box-shadow: var(--shadow-2);
+  }
+
+  html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.side-copilot), .fld-row.active:not(.drop-before, .drop-after)) {
+    background: var(--accent-soft);
+  }
+
+  html[data-skin="glass"] body::before,
+  html[data-skin="glass"] body:not(.side-collapsed)::after { display: none; }
   html[data-skin="glass"] .lv-pdf-viewer { background-image: none; }
 }
 

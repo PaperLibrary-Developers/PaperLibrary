@@ -326,8 +326,8 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 
 .nav { display: flex; flex-direction: column; gap: 2px; margin-top: 16px; }
 .nav-item {
-  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm);
-  color: var(--muted); font-size: 14px; border: 0; background: transparent; width: 100%; text-align: left;
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-sm);
+  color: var(--muted); font-size: 15px; font-weight: 500; border: 0; background: transparent; width: 100%; text-align: left;
 }
 .nav-item:hover { background: var(--surface-3); color: var(--text); }
 .nav-item.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
@@ -386,13 +386,13 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 /* ---------- 分类文件夹（侧栏树 / 选择器 / 管理器共用） ---------- */
 .side-folders { display: grid; gap: 2px; min-height: 0; }   /* 与 .nav 的 2px 一致 */
 .side-folders-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
-/* 表头 = 开关，但排版与导航项完全相同：
-   同样的 14px / 38px 行高 / 10px 内边距，▾ 占 20px 图标列（gap 8px），
+/* 表头 = 开关，沿用导航项的字号与内边距：
+   ▾ 占 20px 图标列（gap 8px），
    于是「分类文件夹」四个字和「全部文献」这些文字落在同一条竖线（x=52）上。 */
 .side-folders-toggle {
   flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0;
-  padding: 8px 10px; border: 0; border-radius: var(--radius-sm);
-  background: none; color: var(--muted); font-size: 14px; letter-spacing: normal;
+  padding: 7px 10px; border: 0; border-radius: var(--radius-sm);
+  background: none; color: var(--muted); font-size: 15px; font-weight: 500; letter-spacing: normal;
 }
 .side-folders-toggle:hover { background: var(--surface-3); color: var(--text); }
 .side-folders-caret {
@@ -403,7 +403,7 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 .is-collapsed .side-folders-caret { transform: rotate(-90deg); }
 .side-folders-title {
   flex: 1 1 auto; min-width: 0; text-align: left;
-  text-transform: none; letter-spacing: normal; font-size: 14px;
+  text-transform: none; letter-spacing: normal;
 }
 .side-folders-body { display: grid; min-height: 0; }
 /* 收起时整块树消失，不留空白；展开后把 gap 补回来 */
@@ -422,13 +422,13 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 .fld-kids { display: grid; gap: 1px; }
 
 /* ---------- 侧栏里的树：跟上方导航项同一套排版 ----------
-   同样的行高/字号/圆角/计数位置，图标落在 18px 那一列，
+   同样的行高、字号、圆角和计数位置，图标落在 18px 那一列，
    这样「全部文献 / 我的收藏 …」和「未分类 / 电催化」看起来是一栏东西。 */
 /* 注意不要加 border：导航项没有边框，多 1px 就会让行高 38→40、图标右移 1px */
 .side-folders .fld-row {
   position: relative; display: flex; align-items: center; gap: 10px;
-  padding: 8px 10px; border: 0; border-radius: var(--radius-sm);
-  color: var(--muted); font-size: 14px;
+  padding: 7px 10px; border: 0; border-radius: var(--radius-sm);
+  color: var(--muted); font-size: 15px; font-weight: 500;
 }
 .side-folders .fld-row:hover { background: var(--surface-3); color: var(--text); }
 .side-folders .fld-row.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
@@ -440,7 +440,7 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 .side-folders .fld-kids { gap: 2px; }
 .side-folders .fld-ico { width: 18px; display: grid; place-items: center; opacity: .9; }
 .side-folders .fld-row.active .fld-ico { opacity: 1; }
-.side-folders .fld-name { font-size: 14px; }
+.side-folders .fld-name { font-size: inherit; }
 .side-folders .fld-count { margin-left: auto; font-size: 12px; }
 .side-folders .fld-row--root .fld-caret { display: none; }
 
@@ -567,7 +567,7 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
   gap: 12px; flex-wrap: wrap; margin-bottom: 18px;
 }
 .fld-home-title { font-size: 20px; font-weight: 680; letter-spacing: -.01em; color: var(--text); }
-.fld-home-sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.fld-home-sub { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
 .fld-home-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .fld-home-grid {
@@ -633,18 +633,18 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 }
 .fld-home-name-row .fld-home-name { min-width: 0; }
 .fld-home-name {
-  font-size: 15.5px; font-weight: 650; color: var(--text);
+  font-size: 17px; font-weight: 650; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .fld-home-meta {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  margin-top: 6px; font-size: 12.5px; color: var(--muted);
+  margin-top: 6px; font-size: 14px; color: var(--muted);
 }
 .fld-home-enter {
-  flex: none; font-size: 12.5px; opacity: .58; transition: opacity .15s ease, transform .15s ease;
+  flex: none; font-size: 14px; transition: transform .15s ease;
   color: var(--accent-text); font-weight: 500;
 }
-.fld-home-card:hover .fld-home-enter { opacity: 1; transform: translateX(2px); }
+.fld-home-card:hover .fld-home-enter { transform: translateX(2px); }
 .fld-home-kids {
   display: flex; flex-wrap: wrap; gap: 6px;
   margin-top: 12px; padding-top: 10px;
@@ -653,9 +653,9 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 .fld-home-kid {
   max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 2px 8px; border-radius: 6px;
-  background: var(--surface-2); color: var(--muted); font-size: 11.5px;
+  background: var(--surface-2); color: var(--muted); font-size: 13px;
 }
-.fld-home-kid.is-more { background: var(--surface-3); color: var(--faint); }
+.fld-home-kid.is-more { background: var(--surface-3); }
 
 @media (max-width: 720px) {
   .fld-body { grid-template-columns: minmax(0, 1fr); }
@@ -668,8 +668,8 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 /* 使用文档入口：位置在底部、样式沿用导航项（含激活态），但不占功能导航那条主线 */
 .side-doc {
   display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
-  padding: 8px 10px; border: 0; border-radius: var(--radius-sm);
-  background: none; color: var(--muted); font-size: 13.5px;
+  padding: 7px 10px; border: 0; border-radius: var(--radius-sm);
+  background: none; color: var(--muted); font-size: 15px; font-weight: 500;
 }
 .side-doc:hover { background: var(--surface-3); color: var(--text); }
 .side-doc.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
@@ -683,7 +683,7 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
    --accent-soft 会变成上下两块一样的色块，分不清哪个是当前页。改成只点亮文字与徽标。 */
 .side-copilot.active { background: none; color: var(--accent-text); font-weight: 600; }
 .side-copilot.active .side-doc-badge { background: var(--accent-text); color: var(--bg); }
-.side-foot { padding: 0 10px; font-size: 11.5px; color: var(--faint); display: grid; gap: 3px; }
+.side-foot { padding: 0 10px; font-size: 13px; color: var(--muted); display: grid; gap: 3px; }
 .side-foot span { font-variant-numeric: tabular-nums; }
 
 /* ---------- 智能问答助手：左下角对话框（入口在侧栏「使用文档」上方） ----------
@@ -936,7 +936,7 @@ body.side-collapsed .main { margin-left: 0; }
 .list-bar {
   display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap;
 }
-.list-summary { color: var(--muted); font-size: 13.5px; }
+.list-summary { color: var(--muted); font-size: 14px; }
 .list-controls {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-left: auto;               /* 控件组整体推到右侧 */
@@ -1806,13 +1806,13 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 .card:hover { box-shadow: var(--shadow-2); transform: translateY(-1px); border-color: var(--border-strong); }
 .card:hover::before { opacity: 1; }
 .card-title {
-  font-family: var(--font-serif); font-size: 16.5px; line-height: 1.4; font-weight: 650;
+  font-family: var(--font-serif); font-size: 17px; line-height: 1.4; font-weight: 650;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .card:hover .card-title { color: var(--accent-text); }
-.card-meta { font-size: 12.8px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.card-meta { font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .card-summary {
-  font-size: 13.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3;
+  font-size: 14px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3;
   -webkit-box-orient: vertical; overflow: hidden;
 }
 .card-tags { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -1902,8 +1902,8 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 .meta-folder:hover .meta-folder-edit { color: var(--accent-text); border-left-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 .row-item:last-child { border-bottom: 0; }
 .row-item:hover { background: var(--surface-2); }
-.row-title { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row-sub { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-sub { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-tags { display: flex; gap: 5px; flex-wrap: wrap; }
 
 /* ---------- 详情页 ---------- */
