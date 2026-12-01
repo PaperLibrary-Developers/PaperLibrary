@@ -226,6 +226,7 @@ class Launcher
             if (closing) return;
 
             CoreWebView2 core = webView.CoreWebView2;
+            webView.ZoomFactor = 1.1;
             core.Settings.AreDevToolsEnabled = !string.IsNullOrEmpty(debugPort);
             core.Settings.AreDefaultContextMenusEnabled = true;
             core.Settings.IsStatusBarEnabled = false;

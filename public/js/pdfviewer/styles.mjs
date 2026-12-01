@@ -180,10 +180,8 @@ export const STYLE_TEXT = `
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--surface-2, #f8f7f3);
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong, #cfcabb) transparent;
   /* 与全站一致：固定预留滚动条位置。翻到短页 / 关掉批注面板时滚动条会消失，
-     不留位的话居中的页面会横跳 5px。 */
+     不留位的话居中的页面会横跳。 */
   scrollbar-gutter: stable;
   /* 把页面内容装进自己的层叠上下文：pdf.js 的 .linkAnnotation 带 z-index:12，
      不隔离时会盖过侧边的批注面板（z-index:3），点批注项会被文档超链接吃掉。
@@ -192,11 +190,6 @@ export const STYLE_TEXT = `
 }
 .lv-pdf-viewer .lv-pdf-scroll:focus { outline: none; }
 .lv-pdf-viewer.lv-night .lv-pdf-scroll { background: var(--bg, #14161a); }
-.lv-pdf-viewer .lv-pdf-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
-.lv-pdf-viewer .lv-pdf-scroll::-webkit-scrollbar-thumb {
-  background: var(--border-strong, #cfcabb); border-radius: 99px;
-  border: 3px solid transparent; background-clip: content-box;
-}
 
 .lv-pdf-viewer .pdfViewer {
   padding: 14px 10px 18px;
@@ -351,7 +344,6 @@ export const STYLE_TEXT = `
 .lv-pdf-viewer .lv-pdf-search-list {
   flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px;
   display: flex; flex-direction: column; gap: 4px;
-  scrollbar-width: thin;
   scrollbar-gutter: stable;
 }
 .lv-pdf-viewer .lv-pdf-hit {
@@ -628,7 +620,6 @@ export const STYLE_TEXT = `
 .lv-pdf-viewer .lv-annot-list {
   flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px;
   display: flex; flex-direction: column; gap: 4px;
-  scrollbar-width: thin;
 }
 .lv-pdf-viewer .lv-annot-item {
   display: flex; gap: 6px; padding: 6px 6px 6px 8px;
