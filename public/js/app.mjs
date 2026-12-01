@@ -417,7 +417,17 @@ const { h, toast, debounce } = util
     sidebarCountEls.foot = footStats
     const footMissing = h('span', state.stats && state.stats.pdfMissing ? `⚠ ${state.stats.pdfMissing} 个 PDF 丢失` : '')
     sidebarCountEls.missing = footMissing
-    return h('aside.sidebar', { id: 'sidebar', 'aria-label': '侧栏' },
+    const trackHighlight = window.matchMedia?.('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)')
+    return h('aside.sidebar', {
+      id: 'sidebar', 'aria-label': '侧栏',
+      onpointermove: ev => {
+        if (ev.pointerType !== 'mouse' || !trackHighlight?.matches || document.documentElement.dataset.skin !== 'glass') return
+        const control = ev.target.closest('.nav-item, .side-doc, .side-folders-toggle, .side-folders-btn, .fld-row')
+        if (!control) return
+        const { left, top } = control.getBoundingClientRect()
+        control.style.setProperty('--glass-pointer-position', `${ev.clientX - left}px ${ev.clientY - top}px`)
+      }
+    },
       // 浮层抽屉里给一个显式关闭按钮（宽屏隐藏）：触屏用户不必去够顶栏那个开关
       h('button.side-close', {
         type: 'button', 'aria-label': '关闭导航栏', title: '关闭导航栏（Esc）',

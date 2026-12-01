@@ -33,6 +33,9 @@ html[data-skin="glass"] {
   --glass-sidebar-reflection: #fffffff0;
   --glass-sidebar-shadow: #2b51752b;
   --glass-sidebar-text: #354d66;
+  --glass-hover-light: #ffffffe0;
+  --glass-hover-fill: #f4fbff55;
+  --glass-hover-edge: #ffffffa3;
   --glass-sidebar-ambient:
     radial-gradient(ellipse at 7% 9%, #76d1dfa8, transparent 59%),
     radial-gradient(ellipse at 13% 78%, #9ab4efa6, transparent 58%);
@@ -72,6 +75,9 @@ html[data-skin="glass"][data-theme="night"] {
   --glass-sidebar-reflection: #aadbff55;
   --glass-sidebar-shadow: #02081579;
   --glass-sidebar-text: #d0ddec;
+  --glass-hover-light: #c7e6ff66;
+  --glass-hover-fill: #92c0fc24;
+  --glass-hover-edge: #d2ecff57;
   --glass-sidebar-ambient:
     radial-gradient(ellipse at 7% 9%, #35819ab8, transparent 59%),
     radial-gradient(ellipse at 13% 78%, #6364a7bd, transparent 58%);
@@ -163,6 +169,47 @@ html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.sid
   border-radius: 14px;
   box-shadow: inset 0 1px 0 var(--glass-rim),
     inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html[data-skin="glass"] .sidebar :is(.nav-item, .side-doc, .side-folders-toggle, .side-folders-btn, .fld-row) {
+    position: relative;
+    isolation: isolate;
+  }
+
+  html[data-skin="glass"] .sidebar :is(.nav-item, .side-doc, .side-folders-toggle, .fld-row) {
+    border-radius: 14px;
+  }
+
+  html[data-skin="glass"] .sidebar :is(.nav-item, .side-doc, .side-folders-toggle, .side-folders-btn, .fld-row)::before {
+    --glass-hover-origin: var(--glass-pointer-position, 50% 50%);
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background: radial-gradient(ellipse 108px 40px at var(--glass-hover-origin), var(--glass-hover-light), transparent),
+      var(--glass-hover-fill);
+    box-shadow: inset 0 0 0 1px var(--glass-hover-edge), var(--shadow-1);
+    opacity: 0;
+    transform: scale(.98);
+    transition: opacity .2s ease, transform .2s cubic-bezier(.2, .8, .2, 1);
+  }
+
+  html[data-skin="glass"] .sidebar :is(.nav-item, .side-doc, .side-folders-toggle, .side-folders-btn, .fld-row):hover:not(:disabled, .drop-before, .drop-after)::before {
+    opacity: var(--glass-hover-opacity, 1);
+    transform: none;
+  }
+
+  html[data-skin="glass"] .sidebar :is(.nav-item, .side-doc, .fld-row).active:not(.side-copilot) {
+    --glass-hover-opacity: .52;
+  }
+
+  html[data-skin="glass"] .sidebar :is(.nav-item, .side-doc, .side-folders-toggle, .side-folders-btn, .fld-row):hover:not(.active),
+  html[data-skin="glass"] .sidebar .fld-caret:hover {
+    background-color: transparent;
+  }
 }
 
 html[data-skin="glass"] .topbar {
@@ -307,6 +354,9 @@ html[data-skin="glass"] :is(.topbar, .sidebar, .more-menu) :is(button, a, select
   }
 
   html[data-skin="glass"] .sidebar {
+    --glass-hover-light: transparent;
+    --glass-hover-fill: var(--surface-3);
+    --glass-hover-edge: transparent;
     border-color: var(--glass-line);
     box-shadow: var(--shadow-2);
   }
@@ -321,6 +371,12 @@ html[data-skin="glass"] :is(.topbar, .sidebar, .more-menu) :is(button, a, select
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html[data-skin="glass"] .sidebar :is(.nav-item, .side-doc, .side-folders-toggle, .side-folders-btn, .fld-row)::before {
+    --glass-hover-origin: 50% 50%;
+    transform: none;
+    transition: none;
+  }
+
   html[data-skin="glass"] :is(.topbar .btn, .fld-home-card, .fld-home-enter, .card) { transition: none; }
   html[data-skin="glass"] :is(.topbar .btn, .fld-home-card, .fld-home-enter, .card):is(:hover, :active) { transform: none; }
 }
