@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 
 from paperlib.adapters.llm import DEFAULT_MAX_TOKENS, paper_metadata, strip_echoed_material
+from paperlib.assets import paper_pdf_reference
 from paperlib.domain import fullread
 from paperlib.util import now_iso
 
@@ -243,7 +244,7 @@ def summarize_stream(services, paper, body, stream):
 
     # 有 PDF 但还没提取过正文时先自动抽一次，否则会退化成「仅依据摘要」
     auto_extract = None
-    if options.get("useFulltext") is not False and not services.fulltext.has(paper_id) and paper.get("pdfFile"):
+    if options.get("useFulltext") is not False and not services.fulltext.has(paper_id) and paper_pdf_reference(paper):
         auto_extract = safe_extract(services, paper)
 
     send = stream.open()
@@ -282,7 +283,7 @@ def summarize_sync(services, paper, body):
                 "error": "还没有配置大模型：" + str(readiness.get("reason") or "")}
 
     auto_extract = None
-    if options.get("useFulltext") is not False and not services.fulltext.has(paper_id) and paper.get("pdfFile"):
+    if options.get("useFulltext") is not False and not services.fulltext.has(paper_id) and paper_pdf_reference(paper):
         auto_extract = safe_extract(services, paper)
     try:
         result = _run_summary(services, paper, options, emit=None,

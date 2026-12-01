@@ -8,6 +8,7 @@ import { autoCheckEnabled, autoDownloadEnabled } from '../update-auto.mjs'
 import { isWebViewHost, requestInstall, fallbackInstallMessage } from '../update-install.mjs'
 import { fetchNotice, openNoticeModal } from '../notice.mjs'
 import { createAiModelsSection } from './settings-ai-models.mjs'
+import { endNoteSettings } from '../endnote.mjs'
 
   const { h, toast, rich, confirmDialog, fileSize, formatDate } = util
   // 默认值（出厂 64）与可设置上限（200）分开：放开上限不影响默认，老配置原样保留
@@ -1814,8 +1815,14 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
        折叠状态见文件顶部的 section() / foldPanel()；栏上那行小字列出里面有什么，收起时也能定位。 */
     const prefsSec = section('prefs', '外观与偏好', '默认视图 · 每页条数 · 主题 · 快捷键',
       prefPanel, true)
-    const assetsSec = section('assets', '资产与备份', '原文与补充材料 · 导出与备份',
-      [pdfPanel, exportPanel])
+    const endnotePanel = foldPanel('endnote', 'EndNote 文献库', endNoteSettings(ctx.signal))
+    const assetsSec = section('assets', '资产与备份', '原文与补充材料 · EndNote · 导出与备份',
+      [pdfPanel, endnotePanel, exportPanel])
+    if (params.get('panel') === 'endnote') {
+      assetsSec.open = true
+      endnotePanel.open = true
+      requestAnimationFrame(() => { if (!isStale()) endnotePanel.scrollIntoView({ block: 'start' }) })
+    }
     if (params.get('panel') === 'assets-pdf') {
       assetsSec.open = true
       pdfPanel.open = true

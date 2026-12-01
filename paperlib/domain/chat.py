@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 
+from paperlib.assets import paper_pdf_reference
 from paperlib.domain import fullread
 from paperlib.domain.ai import build_excerpt, read_attachment_text, safe_extract
 from paperlib.util import CJK_RE, now_iso, tokenize
@@ -346,7 +347,7 @@ def _readiness_error(services, suffix="（到「设置 → API服务 → 大模�
 
 
 def _auto_extract(services, paper):
-    if services.fulltext.has(paper.get("id")) or not paper.get("pdfFile"):
+    if services.fulltext.has(paper.get("id")) or not paper_pdf_reference(paper):
         return None
     return safe_extract(services, paper)
 

@@ -142,7 +142,7 @@ class Repository:
         self.write_papers((paper,))
 
     def write_papers(self, papers=(), removed=(), updated_at=None, *, previous=None, previous_by_id=None,
-                     folder_relocation=None):
+                     folder_relocation=None, metadata=None):
         """Commit card records, related rows and library metadata together."""
         removed = tuple(removed)
         with self._lock:
@@ -155,6 +155,8 @@ class Repository:
                     self._relocate_folder_order(*folder_relocation)
                 if updated_at is not None:
                     self._set_meta("updatedAt", updated_at)
+                for key, value in (metadata or {}).items():
+                    self._set_meta(key, value)
             for paper_id in removed:
                 self._record_body_change(paper_id)
 

@@ -3635,3 +3635,31 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
+.endnote-sidebar { display: grid; gap: 3px; margin: 7px 10px; }
+.endnote-side-heading, .endnote-source-title, .endnote-form, .endnote-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.endnote-side-heading { justify-content: space-between; padding: 6px 4px 1px; }
+.endnote-side-heading strong { font-size: 13px; }
+.endnote-fold { min-width: 0; }
+.endnote-fold summary { cursor: pointer; padding: 4px 5px; overflow-wrap: anywhere; }
+.endnote-branch { display: grid; margin-inline-start: 8px; border-inline-start: 1px solid var(--border); padding-inline-start: 4px; }
+.endnote-link { display: flex; align-items: center; gap: 5px; padding: 5px 6px; border-radius: 5px; color: var(--text); text-decoration: none; min-width: 0; }
+.endnote-link .fld-name { flex: 1; }
+.endnote-link:hover, .endnote-link[aria-current="page"] { background: var(--surface-3); color: var(--accent-text); }
+.endnote-dialog { width: min(680px, calc(100vw - 24px)); max-height: 85vh; overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--surface); }
+.endnote-dialog::backdrop { background: rgb(0 0 0 / 46%); }
+.endnote-form .input { flex: 1 1 210px; min-width: 0; }
+.endnote-source { display: grid; gap: 7px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.endnote-path { overflow-wrap: anywhere; }
+.endnote-copy-set { margin: 8px 0 0; }
+.endnote-copy-choice { display: flex; align-items: center; gap: 8px; padding: 5px 2px; cursor: pointer; }
+.endnote-research-notes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 2px; }
+.endnote-view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0; }
+.endnote-view-head h1 { font-size: 20px; margin: 0; }
+.project-map { display: grid; gap: 8px; }
+.project-map-root { justify-self: start; border-radius: 6px; background: var(--surface-3); padding: 7px 12px; }
+.project-map-branch { border-inline-start: 2px solid var(--border); padding-inline-start: 12px; margin-inline-start: 13px; }
+.project-map-branch h3 { margin: 4px 0; font-size: 14px; }
+.project-map-papers { display: grid; gap: 4px; }
+.project-map-item { display: flex; flex-wrap: wrap; gap: 8px; padding: 5px 8px; border-radius: 5px; background: var(--surface-2); }

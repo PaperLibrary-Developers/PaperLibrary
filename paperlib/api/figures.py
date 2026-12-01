@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 
 from paperlib.api.paper_scope import require_paper
+from paperlib.assets import paper_pdf_reference
 from paperlib.legacy import figures as legacy_figures
 from paperlib.legacy import lexicon
 from paperlib.util import clamp_int
@@ -197,10 +198,10 @@ def extract_figures(ctx):
         items = [figure_item(row, data_dir) for row in existing]
         return ctx.json(200, {"ok": True, "extracted": len(items), "figures": items})
 
-    pdf_file = str(paper.get("pdfFile") or "").strip()
+    pdf_file = paper_pdf_reference(paper)
     if not pdf_file:
         return ctx.fail(400, "这条文献没有关联 PDF")
-    abs_pdf = store.path_for_paper_file(pdf_file)
+    abs_pdf = store.original_pdf_path(paper)
     if not abs_pdf or not os.path.isfile(abs_pdf):
         return ctx.fail(400, "PDF 文件不存在：" + pdf_file)
 

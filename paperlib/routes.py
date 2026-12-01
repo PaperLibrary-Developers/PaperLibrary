@@ -18,6 +18,7 @@ from paperlib.api import (
     folders,
     compare,
     deep,
+    endnote,
     export_extra,
     figures,
     files,
@@ -52,6 +53,12 @@ ROUTES = [
     {"name": "folders-delete", "methods": ("DELETE",), "pattern": "/api/folders", "handler": folders.delete_folder},
     {"name": "folders-move", "methods": ("POST",), "pattern": "/api/folders/move", "handler": folders.move_papers},
     {"name": "folders-order", "methods": ("PUT",), "pattern": "/api/folders/order", "handler": folders.reorder_folders},
+    {"name": "endnote-sources", "methods": ("GET",), "pattern": "/api/endnote", "handler": endnote.sources},
+    {"name": "endnote-connect", "methods": ("POST",), "pattern": "/api/endnote", "handler": endnote.connect},
+    {"name": "endnote-pick", "methods": ("POST",), "pattern": "/api/endnote/pick", "handler": endnote.pick},
+    {"name": "endnote-update", "methods": ("POST",), "pattern": "/api/endnote/:id", "handler": endnote.update},
+    {"name": "projects-create", "methods": ("POST",), "pattern": "/api/projects", "handler": endnote.project},
+    {"name": "projects-update", "methods": ("POST",), "pattern": "/api/projects/:id", "handler": endnote.project},
 
     # 全库智能问答助手：概览（非流式）+ 提问（SSE）
     {"name": "copilot-overview", "methods": ("GET",), "pattern": "/api/copilot/overview", "handler": copilot.overview},

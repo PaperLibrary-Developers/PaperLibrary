@@ -28,6 +28,7 @@ from urllib.parse import unquote
 
 from paperlib.api.annotations import attachment_annotation_kind
 from paperlib.api.paper_scope import require_paper
+from paperlib.assets import paper_pdf_reference
 from paperlib.domain import naming
 from paperlib.util import ensure_dir, now_iso, safe_path_join, sanitize_file_name
 from shared.pure import citation
@@ -99,7 +100,7 @@ def fulltext_batch(ctx):
     if not fulltext.available():
         return ctx.fail(501, fulltext.install_hint())
     pending = [p for p in services.db.list_papers()
-               if p.get("pdfFile") and not fulltext.has(p.get("id"))]
+               if services.db.original_pdf_path(p) and not fulltext.has(p.get("id"))]
     results = []
     for paper in pending:
         result = services.extract_paper_fulltext(paper) or {}
@@ -126,7 +127,7 @@ def fulltext_extract(ctx):
         return None
     if not services.fulltext.available():
         return ctx.fail(501, services.fulltext.install_hint())
-    if not paper.get("pdfFile"):
+    if not paper_pdf_reference(paper):
         return ctx.fail(400, "这条文献还没有关联 PDF，无法提取全文")
     result = services.extract_paper_fulltext(paper) or {}
     if not result.get("ok"):
@@ -310,13 +311,13 @@ def pdf(ctx):
     paper = require_paper(ctx)
     if not paper:
         return None
-    if not paper.get("pdfFile"):
-        return ctx.fail(404, "这条文献还没有关联 PDF")
-    abs_path = ctx.services.db.path_for_paper_file(paper.get("pdfFile"))
+    abs_path = ctx.services.db.original_pdf_path(paper)
     if not abs_path:
-        return ctx.fail(400, "文件路径不合法")
+        if paper.get("pdfFile") and not paper.get("endnote"):
+            return ctx.fail(400, "文件路径不合法")
+        return ctx.fail(404, "这条文献没有可访问的 PDF")
     ctx.send_file(abs_path, content_type="application/pdf",
-                  inline=os.path.basename(str(paper.get("pdfFile"))), cache="no-cache")
+                  inline=os.path.basename(abs_path), cache="no-cache")
 
 
 def cite(ctx):

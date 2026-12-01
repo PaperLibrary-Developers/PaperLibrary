@@ -307,6 +307,12 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     getFulltext: id => request('GET', '/api/papers/' + encodeURIComponent(id) + '/fulltext'),
 
     listPapers: params => request('GET', '/api/papers' + qs(params)),
+    listEndNote: () => request('GET', '/api/endnote'),
+    pickEndNote: () => request('POST', '/api/endnote/pick', { body: {} }),
+    connectEndNote: path => request('POST', '/api/endnote', { body: { path } }),
+    updateEndNote: (id, payload) => request('POST', '/api/endnote/' + encodeURIComponent(id), { body: payload }),
+    createProject: name => request('POST', '/api/projects', { body: { name } }),
+    updateProject: (id, payload) => request('POST', '/api/projects/' + encodeURIComponent(id), { body: payload }),
     getPaper: (id, signal, figure) => request('GET', '/api/papers/' + encodeURIComponent(id) + qs({ figure }), { signal }),
     createPaper: paper => request('POST', '/api/papers', { body: paper }),
     updatePaper: (id, patch) => request('PUT', '/api/papers/' + encodeURIComponent(id), { body: patch }),

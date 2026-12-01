@@ -7,6 +7,11 @@ import stat
 from pathlib import Path
 
 
+def paper_pdf_reference(paper):
+    """The current original's label, independent of where the bytes are stored."""
+    return (paper.get("endnote") or {}).get("pdfName") or paper.get("pdfFile") or ""
+
+
 def is_link(info):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 

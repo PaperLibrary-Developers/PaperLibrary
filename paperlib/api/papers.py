@@ -27,6 +27,7 @@ from pathlib import Path
 
 from paperlib.api.annotations import attachment_annotation_kind
 from paperlib.api.paper_scope import require_paper
+from paperlib.adapters.endnote import EndNoteReadError
 from paperlib.assets import parent_path, unique_path
 from paperlib.domain.folders import FolderError
 from paperlib.domain.query import parse_query
@@ -136,6 +137,12 @@ def _send_text(ctx, body, content_type, filename=None):
 def list_papers(ctx):
     services = ctx.services
     params = _query_params(ctx)
+    params.pop("_paper_ids", None)
+    if params.get("collection"):
+        try:
+            params["_paper_ids"] = services.endnote.collection_ids(params["collection"])
+        except EndNoteReadError as exc:
+            return ctx.fail(404, str(exc))
     scope = str(params.get("scope") or "metadata")
     query = params.get("q") or ""
     result = services.library.query(params)
@@ -324,7 +331,7 @@ def get_one(ctx):
     result = {
         "ok": True,
         "paper": paper,
-        "pdfExists": services.library.pdf_exists(paper.get("pdfFile")),
+        "pdfExists": services.library.query_engine.paper_pdf_exists(paper),
         "fulltext": {
             "has": bool(getattr(fulltext, "has", lambda _id: False)(paper.get("id"))),
             "available": _fulltext_available(fulltext) is not False,
@@ -338,7 +345,7 @@ def get_one(ctx):
             if figure:
                 try:
                     location = json.loads(figure["pdf_location"] or "{}")
-                    path = services.db.path_for_paper_file(paper["pdfFile"])
+                    path = services.db.original_pdf_path(paper)
                     result["figureLocation"] = location or locate_legacy_caption(path, figure["caption"])
                 except (OSError, RuntimeError, ValueError):
                     pass
@@ -379,6 +386,8 @@ def remove(ctx):
     if not paper:
         return None
     services = ctx.services
+    if getattr(services, "endnote", None):
+        services.endnote.hide(paper)
     services.library.remove(ctx.params.get("id"))
     fn = getattr(services.fulltext, "remove", None)
     if callable(fn):

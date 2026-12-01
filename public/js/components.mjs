@@ -207,6 +207,7 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
       starButton(paper, { inert: s.selectable }),
       h('span.badge.type', { text: typeLabel(paper.type) }),
       paper.hasPdf ? h('span.badge.pdf', { text: 'PDF' }) : null,
+      paper.endnote ? h('span.badge', { title: '来源：' + paper.endnote }, 'EndNote') : null,
       // 分类：常显「当前在哪个文件夹」，点一下就换（不然只能在编辑页里翻）
       opts.onFolder ? folderButton(paper, opts.onFolder, 'card') : null,
       h('span.right',
@@ -254,7 +255,8 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
           }),
           paper.hasPdf
             ? h('span.badge.pdf', { title: '已关联 PDF 原文', style: { flex: '0 0 auto' } }, 'PDF')
-            : null
+            : null,
+          paper.endnote ? h('span.badge', { title: '来源：' + paper.endnote }, 'EndNote') : null
         )
       ),
       h('div.row-hide', h('span.badge.type', { text: typeLabel(paper.type) })),

@@ -27,6 +27,7 @@ import { copilotSideEntry, mountCopilotDock } from './copilot.mjs'
 import { copilotHandler } from './views/copilot.mjs'
 // 文件夹分类：侧栏树、导入选目录、管理器共用的组件
 import * as foldersUi from './folders.mjs'
+import { collectionSidebar } from './endnote.mjs'
 import { autoCheckEnabled, autoDownloadEnabled, createAutoChecker } from './update-auto.mjs'
 import { maybeShowStartupNotice } from './notice.mjs'
 import { maybePromptApiKey } from './api-key-hint.mjs'
@@ -485,6 +486,7 @@ const { h, toast, debounce } = util
         ),
         h('div.side-folders-body', { id: 'side-folders-body' }, folderTree.el)
       ),
+      collectionSidebar(),
       // 底部区块：文档入口 + 统计/提示。用 margin-top:auto 整体贴底，
       // 这样入口正好落在「共 N 条 · N 个标签」上方那一块，而不是挤在功能导航里
       h('div.side-bottom',
@@ -522,7 +524,7 @@ const { h, toast, debounce } = util
       id: 'sidebar', 'aria-label': '侧栏',
       onpointermove: ev => {
         if (ev.pointerType !== 'mouse' || !trackHighlight?.matches || document.documentElement.dataset.skin !== 'glass') return
-        const control = ev.target.closest('.nav-item, .side-doc, .side-folders-toggle, .side-folders-btn, .fld-row')
+        const control = ev.target.closest('.nav-item, .side-doc, .side-folders-toggle, .side-folders-btn, .fld-row, .endnote-link, .endnote-sidebar a, .endnote-sidebar button')
         if (!control) return
         const { left, top } = control.getBoundingClientRect()
         control.style.setProperty('--glass-pointer-position', `${ev.clientX - left}px ${ev.clientY - top}px`)
@@ -930,6 +932,7 @@ const { h, toast, debounce } = util
         : foldersUi.load()
       pending.then(updateFolderHomeCount).catch(() => {})
     })
+    document.addEventListener('collections:changed', () => refreshMeta())
     document.addEventListener('library:imported', () => {
       refreshMeta()
       foldersUi.notifyChanged()
