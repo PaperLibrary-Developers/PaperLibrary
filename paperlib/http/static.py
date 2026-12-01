@@ -100,7 +100,7 @@ class StaticHandler:
                     version = self.with_version(candidate)
                     return attr + '="' + version + '"' if version else match.group(0)
 
-                html = re.sub(r'(href|src)="(/(?:styles\.css|main\.mjs|js/[^"]+))"', repl, html)
+                html = re.sub(r'(href|src)="(/(?:styles\.css|liquid-glass\.css|main\.mjs|js/[^"]+))"', repl, html)
             body = html.encode("utf-8")
             return ctx.send_bytes(200, body, "text/html; charset=utf-8",
                                   headers={"Cache-Control": "no-store, must-revalidate"})

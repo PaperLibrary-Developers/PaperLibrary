@@ -245,28 +245,32 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       h('option', { value: String(n), selected: Number(state.prefs.pageSize) === n }, n + ' 条 / 页')))
 
     const themeSelect = h('select.select', {
-      onchange: ev => {
-        savePrefs({ theme: ev.target.value })
-        document.documentElement.setAttribute('data-theme', ev.target.value)
-        const btn = document.getElementById('theme-toggle')
-        if (btn) btn.textContent = ev.target.value === 'night' ? '☾' : '☀'
-        toast('主题已切换')
-      }
+      id: 'appearance-theme',
+      onchange: ev => savePrefs({ theme: ev.target.value }, { silent: true })
     },
-      h('option', { value: 'paper', selected: state.prefs.theme !== 'night' }, '纸感浅色'),
-      h('option', { value: 'night', selected: state.prefs.theme === 'night' }, '夜间深色')
+      h('option', { value: 'paper', selected: state.prefs.theme !== 'night' }, '浅色'),
+      h('option', { value: 'night', selected: state.prefs.theme === 'night' }, '深色')
+    )
+
+    const skinSelect = h('select.select', {
+      id: 'appearance-skin',
+      onchange: ev => savePrefs({ skin: ev.target.value }, { silent: true })
+    },
+      h('option', { value: 'classic', selected: state.prefs.skin !== 'glass' }, '经典'),
+      h('option', { value: 'glass', selected: state.prefs.skin === 'glass' }, 'Liquid Glass')
     )
 
     // 「外观与偏好」栏里只有这一块，栏名即标题，所以用无标题面板（别把「外观与偏好」写两遍）
     const prefPanel = flatPanel(h('div.form-grid',
       h('div.field', h('label', '默认视图'), viewSelect),
       h('div.field', h('label', '每页条数'), sizeSelect),
-      h('div.field', h('label', '主题'), themeSelect),
+      h('div.field', h('label', { for: 'appearance-skin' }, '界面样式'), skinSelect),
+      h('div.field', h('label', { for: 'appearance-theme' }, '明暗模式'), themeSelect),
       h('div.field', h('label', '快捷键'),
         h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', paddingTop: '5px' } },
           h('span.kbd', 'Ctrl+K'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '搜索'),
           h('span.kbd', 'N'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '新增'),
-          h('span.kbd', 'T'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '主题'),
+          h('span.kbd', 'T'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '切换明暗'),
           h('span.kbd', 'Ctrl+S'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '保存表单')
         ))
     ))

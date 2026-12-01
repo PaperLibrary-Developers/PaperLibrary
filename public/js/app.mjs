@@ -5,7 +5,7 @@
 import * as util from './util.mjs'
 import * as searchSyntax from './search.mjs'
 import { api } from './api.mjs'
-import { getState, patch, subscribe } from './state/store.mjs'
+import { getState, patch, persistPrefs, subscribe } from './state/store.mjs'
 import {
   go, render, refreshMeta, parseHash, setHash, queryToParams, savePrefs, route,
   runSearch, setView, scheduleRender, setShellHooks
@@ -56,19 +56,33 @@ const { h, toast, debounce } = util
 
   /* ---------------- 主题 ---------------- */
 
-  function applyTheme (theme) {
-    const t = theme === 'night' ? 'night' : 'paper'
-    document.documentElement.setAttribute('data-theme', t)
-    patch({ prefs: { theme: t } })
+  function syncThemeButton (button) {
+    if (!button) return
+    const night = state.prefs.theme === 'night'
+    button.textContent = night ? '☾' : '☀'
+    button.title = night ? '切换到浅色（T）' : '切换到深色（T）'
+    button.setAttribute('aria-label', button.title)
+  }
+
+  function syncAppearance () {
+    const theme = state.prefs.theme === 'night' ? 'night' : 'paper'
+    const skin = state.prefs.skin === 'glass' ? 'glass' : 'classic'
+    const root = document.documentElement
+    if (root.dataset.theme !== theme) {
+      root.dataset.theme = theme
+      syncThemeButton(document.getElementById('theme-toggle'))
+    }
+    if (root.dataset.skin !== skin) root.dataset.skin = skin
+    const themeSelect = document.getElementById('appearance-theme')
+    const skinSelect = document.getElementById('appearance-skin')
+    if (themeSelect) themeSelect.value = theme
+    if (skinSelect) skinSelect.value = skin
   }
 
   function toggleTheme () {
     const next = state.prefs.theme === 'night' ? 'paper' : 'night'
-    applyTheme(next)
-    savePrefs({ theme: next })
-    const btn = document.getElementById('theme-toggle')
-    if (btn) btn.textContent = next === 'night' ? '☾' : '☀'
-    toast(next === 'night' ? '已切换到夜间模式' : '已切换到纸感浅色模式')
+    savePrefs({ theme: next }, { silent: true })
+    toast(next === 'night' ? '已切换到深色' : '已切换到浅色')
   }
 
   /* ---------------- 侧栏抽屉（展开 / 收起 + 遮罩 + 焦点管理） ----------------
@@ -652,8 +666,8 @@ const { h, toast, debounce } = util
     }, '☰')
     const viewToggle = h('div.btn-group', { title: '切换卡片 / 紧凑视图' }, viewCards, viewRows)
 
-    const themeBtn = h('button.btn.icon', { type: 'button', id: 'theme-toggle', title: '切换主题', onclick: toggleTheme },
-      state.prefs.theme === 'night' ? '☾' : '☀')
+    const themeBtn = h('button.btn.icon', { type: 'button', id: 'theme-toggle', onclick: toggleTheme })
+    syncThemeButton(themeBtn)
 
     // 顶栏这个搜索框只服务「库列表页的快速筛选」。
     // 搜索页自己有一个更大的搜索框，同页出现两个输入框纯属干扰，所以在搜索页把它藏起来。
@@ -703,7 +717,6 @@ const { h, toast, debounce } = util
       if (onList) fillSort(sort)
       viewCards.classList.toggle('primary', state.prefs.view === 'cards')
       viewRows.classList.toggle('primary', state.prefs.view === 'rows')
-      themeBtn.textContent = state.prefs.theme === 'night' ? '☾' : '☀'
     }
     return bar
   }
@@ -808,7 +821,7 @@ const { h, toast, debounce } = util
   }
 
   async function boot () {
-    applyTheme(state.prefs.theme)
+    syncAppearance()
     // 版本先取再画：品牌区/标题/文档页要用同一个值，取不到就显示无版本号
     try {
       const info = await api.getVersion()
@@ -819,16 +832,26 @@ const { h, toast, debounce } = util
     // （这两件事都依赖 DOM/views，不属于 app-api，所以用钩子注入而不是反向 import）
     setShellHooks({ syncChrome, onPanelLeave: resetListBatch })
     // state 变化 → 同步侧栏数字（refreshMeta 里不再手动调用）
-    subscribe(() => updateSidebarCounts())
+    subscribe((_state, changed) => {
+      updateSidebarCounts()
+      if (changed.includes('prefs')) syncAppearance()
+    })
     registerRoutes()
     // 服务端偏好（跨浏览器保留主题、公告已读状态等）
+    const initialTheme = state.prefs.theme
+    const initialSkin = state.prefs.skin
     const prefsReady = api.getPrefs().then(res => {
       const server = res.prefs || {}
-      if (server.theme && server.theme !== state.prefs.theme) {
-        applyTheme(server.theme)
-        patch({ prefs: { theme: server.theme } })
-        const btn = document.getElementById('theme-toggle')
-        if (btn) btn.textContent = server.theme === 'night' ? '☾' : '☀'
+      const appearance = {}
+      if (state.prefs.theme === initialTheme && (server.theme === 'paper' || server.theme === 'night')) {
+        appearance.theme = server.theme
+      }
+      if (state.prefs.skin === initialSkin && (server.skin === 'classic' || server.skin === 'glass')) {
+        appearance.skin = server.skin
+      }
+      if (Object.keys(appearance).length) {
+        patch({ prefs: appearance })
+        persistPrefs()
       }
       if (typeof server.noticeDismissedId === 'string' && server.noticeDismissedId !== state.prefs.noticeDismissedId) {
         patch({ prefs: { noticeDismissedId: server.noticeDismissedId } })
