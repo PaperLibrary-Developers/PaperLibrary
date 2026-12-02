@@ -999,10 +999,22 @@ class Launcher
     internal static string SelectEndNoteFile(Form owner)
     {
         using (OpenFileDialog picker = new OpenFileDialog())
+        using (System.Windows.Forms.Timer promote = new System.Windows.Forms.Timer())
         {
             picker.Title = "选择 EndNote 文献库";
             picker.Filter = "EndNote 文献库 (*.enl)|*.enl";
             picker.RestoreDirectory = true;
+            promote.Interval = 50;
+            promote.Tick += delegate
+            {
+                const uint GW_ENABLEDPOPUP = 6;
+                const uint SWP_KEEP_RECT_NO_ACTIVATE = 0x13;
+                IntPtr popup = GetWindow(owner.Handle, GW_ENABLEDPOPUP);
+                if (popup == IntPtr.Zero || popup == owner.Handle || !IsWindowVisible(popup)) return;
+                if (SetWindowPos(popup, new IntPtr(-1), 0, 0, 0, 0, SWP_KEEP_RECT_NO_ACTIVATE))
+                    promote.Stop();
+            };
+            promote.Start();
             return picker.ShowDialog(owner) == DialogResult.OK ? picker.FileName : "";
         }
     }
@@ -1200,4 +1212,13 @@ class Launcher
 
     [DllImport("user32.dll", EntryPoint = "SetForegroundWindow")]
     static extern bool SetForegroundWindowNative(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetWindow(IntPtr handle, uint command);
+
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr handle, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
 }

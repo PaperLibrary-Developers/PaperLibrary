@@ -53,20 +53,48 @@ def pick(ctx):
     if os.name != "nt":
         return ctx.fail(501, "请填写 .enl 文件的完整路径")
     script = """
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class EndNotePickerWindow
+{
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(
+        IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    public static bool Raise(IntPtr owner)
+    {
+        const uint GW_ENABLEDPOPUP = 6;
+        const uint SWP_KEEP_RECT_NO_ACTIVATE = 0x13;
+        IntPtr popup = GetWindow(owner, GW_ENABLEDPOPUP);
+        if (popup == IntPtr.Zero || popup == owner || !IsWindowVisible(popup)) return false;
+        if (!SetWindowPos(popup, new IntPtr(-1), 0, 0, 0, 0, SWP_KEEP_RECT_NO_ACTIVATE)) return false;
+        SetForegroundWindow(popup);
+        return true;
+    }
+}
+'@
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $owner = [Windows.Forms.Form]::new()
-$owner.TopMost = $true
 $owner.ShowInTaskbar = $false
 $owner.Opacity = 0
-$owner.Show()
 $dialog = [Windows.Forms.OpenFileDialog]::new()
 $dialog.Title = 'EndNote (.enl)'
 $dialog.Filter = 'EndNote library (*.enl)|*.enl'
 $dialog.RestoreDirectory = $true
+$timer = [Windows.Forms.Timer]::new()
+$timer.Interval = 50
+$timer.add_Tick({ if ([EndNotePickerWindow]::Raise($owner.Handle)) { $timer.Stop() } })
 try {
+    $owner.Show()
+    $timer.Start()
     if ($dialog.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) { $dialog.FileName }
-} finally { $dialog.Dispose(); $owner.Dispose() }
+} finally { $timer.Dispose(); $dialog.Dispose(); $owner.Dispose() }
 """
     try:
         completed = subprocess.run(["powershell.exe", "-NoProfile", "-STA", "-Command", script],

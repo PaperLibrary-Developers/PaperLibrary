@@ -3803,7 +3803,38 @@ html[data-theme="night"] .notice-actions .btn.primary {
 .endnote-form { padding: 0; margin: 0; min-width: 0; border: 0; }
 .endnote-form .input { flex: 1 1 210px; min-width: 0; }
 .endnote-picker-status:not(:empty) { margin-top: 9px; }
-.endnote-picker-status:focus { outline: none; }
+:root:has(.endnote-picker-lock[open]), body:has(.endnote-picker-lock[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+  scrollbar-gutter: auto;
+}
+.endnote-picker-lock[open] {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 18px;
+  border: 0;
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+  touch-action: none;
+}
+.endnote-picker-lock::backdrop { background: rgb(0 0 0 / 38%); backdrop-filter: blur(4px); }
+.endnote-picker-lock-message {
+  margin: 0;
+  padding: 13px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  outline: none;
+}
 .endnote-source { display: grid; gap: 7px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
 .endnote-path { overflow-wrap: anywhere; }
 .endnote-copy-set { margin: 8px 0 0; }

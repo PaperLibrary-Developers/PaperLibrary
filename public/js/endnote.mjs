@@ -82,14 +82,18 @@ export function collectionSidebar () {
 
 function pathDialog (title, submitLabel, save) {
   const input = h('input.input', { 'aria-label': 'EndNote 文件路径', placeholder: 'C:\\文献\\我的库.enl', autofocus: true })
-  const status = h('div.hint.endnote-picker-status', { role: 'status', tabindex: '-1' })
+  const status = h('div.hint.endnote-picker-status', { role: 'status' })
   const close = button('关闭', () => node.close())
   const browse = button('浏览…', async () => {
-    if (fields.disabled) return
-    setPending('请在文件选择窗口中选择 .enl 文件…')
-    status.focus()
+    if (fields.disabled || document.querySelector('.endnote-picker-lock[open]')) return
+    const lock = h('dialog.endnote-picker-lock', { 'aria-labelledby': 'endnote-picker-lock-title' },
+      h('p.endnote-picker-lock-message', { id: 'endnote-picker-lock-title', autofocus: true, tabindex: '-1' },
+        '请在 Windows 文件窗口中选择 .enl 文件，或取消返回。'))
+    lock.addEventListener('cancel', event => event.preventDefault())
+    document.body.appendChild(lock)
     let focus = browse
     try {
+      lock.showModal()
       const picked = await api.pickEndNote()
       if (picked.path) {
         input.value = picked.path
@@ -98,7 +102,8 @@ function pathDialog (title, submitLabel, save) {
       status.textContent = ''
     } catch (err) { status.textContent = err.message }
     finally {
-      setPending(null)
+      lock.close()
+      lock.remove()
       if (node.open) focus.focus()
     }
   })
