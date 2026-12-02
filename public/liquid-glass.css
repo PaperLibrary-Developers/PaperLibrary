@@ -27,14 +27,24 @@ html[data-skin="glass"] {
   --glass-rim: #fff;
   --glass-sheen: #ffffffbf;
   --glass-on-accent: #fff;
-  --glass-button-fill: #f9fcffda;
+  --glass-button-fill: #eaf5ff7d;
+  --glass-button-quiet: #ebf7ff59;
+  --glass-button-track: color-mix(in srgb, var(--surface-3) 54%, transparent);
+  --glass-button-selection: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+  --glass-button-tag: color-mix(in srgb, var(--tag-bg) 65%, transparent);
+  --glass-button-danger: color-mix(in srgb, var(--danger) 11%, transparent);
+  --glass-button-danger-ink: color-mix(in srgb, var(--danger) 77%, var(--text));
+  --glass-button-armed: #651d18d9;
   --glass-button-light: #fff;
-  --glass-button-highlight: #fff;
+  --glass-button-highlight: #ffffffb3;
+  --glass-button-edge: #83bad125;
+  --glass-button-coat: linear-gradient(168deg, var(--glass-button-highlight), transparent 40%, var(--glass-button-edge));
   --glass-button-rim: #ffffffe0;
   --glass-button-shadow: #29436424;
-  --glass-button-tint: #086459;
-  --glass-button-tint-hover: #1f887a;
-  --glass-button-tint-highlight: #ffffff28;
+  --glass-button-tint: #003e37d9;
+  --glass-button-tint-hover: #1a655a;
+  --glass-button-tint-highlight: #e7fff328;
+  --glass-button-tint-edge: #2ac0a823;
   --glass-button-tint-rim: #ffffff5c;
   --glass-shadow: 0 8px 24px #31537c20, 0 2px 6px #31537c0c, inset 0 1px 0 var(--glass-rim);
   --glass-sidebar-tint: #f1faff99;
@@ -78,15 +88,18 @@ html[data-skin="glass"][data-theme="night"] {
   --glass-rim: #cfebff43;
   --glass-sheen: #aacff622;
   --glass-on-accent: #102c2b;
-  --glass-button-fill: #344961c9;
+  --glass-button-fill: #7ba1c14d;
+  --glass-button-quiet: #7ba1c131;
   --glass-button-light: #526b85;
-  --glass-button-highlight: #cbe6ff22;
+  --glass-button-highlight: #cbe6ff26;
+  --glass-button-edge: #53addb24;
   --glass-button-rim: #cbe6ff4d;
   --glass-button-shadow: #030b1760;
-  --glass-button-tint: #80dfcc;
+  --glass-button-tint: #81eddbc2;
   --glass-button-tint-hover: #c1f9ed;
-  --glass-button-tint-highlight: #ffffff70;
-  --glass-button-tint-rim: #ffffffad;
+  --glass-button-tint-highlight: #edfffa52;
+  --glass-button-tint-edge: #359f8c33;
+  --glass-button-tint-rim: #e7fff68c;
   --glass-shadow: 0 8px 24px #040a1555, 0 2px 6px #040a153d, inset 0 1px 0 var(--glass-rim);
   --glass-sidebar-tint: #192b44b8;
   --glass-sidebar-edge: #a8cef36b;
@@ -270,22 +283,24 @@ html[data-skin="glass"] .topbar .select:hover {
 
 html[data-skin="glass"] .topbar .btn.icon { min-width: 38px; }
 
-/* Standalone controls share a finish. Joined controls draw it once on the wrapper. */
+/* 背景色负责透出底层，渐变和描边单独绘制，文字保持完全不透明。 */
 html[data-skin="glass"] :is(
   .btn, .split-caret, .mu-select, .search-tab, .tag-chip, .side-close, .fld-x, .fld-field-value,
   .cw-send, .cw-ico-btn, .lv-pdf-group > .lv-pdf-btn, .lv-annot-btn,
   .lv-pdf-search-go, .lv-pdf-search-step, .lv-pdf-drawer-close, .pdf-lang-btn[aria-pressed="true"],
-  .seg-btn, .translate-split, .split:where(#read-actions-summary *)
-):where(:not(#read-actions-summary .split > *, .translate-split > :is(.split-main, .split-caret))) {
+  .seg-btn, .translate-split
+):where(:not(#read-actions-summary .split > *, .translate-split > :is(.split-main, .split-caret))),
+html[data-skin="glass"] #read-actions-summary .split {
   --button-fill: var(--glass-button-fill);
   --button-face: var(--button-fill);
   --button-hover: var(--glass-button-light);
   --button-highlight: var(--glass-button-highlight);
+  --button-edge: var(--glass-button-edge);
   --button-rim: var(--glass-button-rim);
   --button-stroke: var(--glass-line);
   --button-rest: 0 1px 2px var(--glass-button-shadow);
   --button-depth: var(--button-rest);
-  background: linear-gradient(170deg, var(--button-highlight), transparent 64%), var(--button-face);
+  background: linear-gradient(168deg, var(--button-highlight), transparent 40%, var(--button-edge)), var(--button-face);
   border-color: var(--button-stroke);
   box-shadow: inset 0 1px 0 var(--button-rim), var(--button-depth);
   transition: background-color .16s ease, box-shadow .16s ease, border-color .16s ease,
@@ -301,30 +316,32 @@ html[data-skin="glass"] :is(.btn-group, .split) { --radius-sm: 999px; }
 html[data-skin="glass"] .split-main { border-start-end-radius: 0; border-end-end-radius: 0; }
 
 html[data-skin="glass"] :is(.btn.ghost, .cw-ico-btn) {
-  --button-fill: color-mix(in srgb, var(--glass-button-fill) 55%, transparent);
+  --button-fill: var(--glass-button-quiet);
   --button-rest: 0 1px 2px transparent;
 }
 
 html[data-skin="glass"] :is(
   .btn.primary, .tag-chip.active, .search-tab.active, .pdf-lang-btn[aria-pressed="true"],
-  .cw-send, .lv-annot-btn.primary, .split:where(#read-actions-summary *), .notice-actions .btn.primary
-) {
+  .cw-send, .lv-annot-btn.primary, .notice-actions .btn.primary
+),
+html[data-skin="glass"] #read-actions-summary .split {
   --button-fill: var(--glass-button-tint);
   --button-hover: var(--glass-button-tint-hover);
   --button-highlight: var(--glass-button-tint-highlight);
+  --button-edge: var(--glass-button-tint-edge);
   --button-rim: var(--glass-button-tint-rim);
   --button-stroke: color-mix(in srgb, var(--glass-button-tint) 84%, var(--text));
   color: var(--glass-on-accent);
 }
 
 html[data-skin="glass"] :is(.btn.danger, .lv-annot-btn.danger):where(:not(.armed)) {
-  --button-fill: var(--danger-soft);
+  --button-fill: var(--glass-button-danger);
   --button-stroke: color-mix(in srgb, var(--danger) 48%, var(--border));
-  color: var(--danger);
+  color: var(--glass-button-danger-ink);
 }
 
 html[data-skin="glass"] .lv-annot-btn.danger.armed {
-  --button-fill: color-mix(in srgb, var(--danger) 68%, #3a1410);
+  --button-fill: var(--glass-button-armed);
   --button-stroke: var(--button-fill);
   --button-highlight: var(--glass-button-tint-highlight);
   --button-rim: var(--glass-button-tint-rim);
@@ -335,7 +352,7 @@ html[data-skin="glass"] :is(
   .btn[aria-pressed="true"], .mu-select[aria-expanded="true"], .split-caret[aria-expanded="true"],
   .lv-pdf-group > .lv-pdf-btn.active
 ):where(:not(.primary, .danger, #read-actions-summary .split > *, .translate-split > *)) {
-  --button-fill: var(--accent-soft);
+  --button-fill: var(--glass-button-selection);
   --button-stroke: var(--accent);
   color: var(--accent-text);
 }
@@ -353,30 +370,50 @@ html[data-skin="glass"] #read-actions-summary :is(.split-main, .split-caret):foc
 }
 
 html[data-skin="glass"] :is(.read-tabs, .pdf-lang-switch, .am-tabs) {
-  background-image: linear-gradient(0deg, var(--glass-button-highlight), transparent);
+  background-color: var(--glass-button-track);
+  background-image: var(--glass-button-coat);
   box-shadow: inset 0 1px 2px var(--glass-button-shadow);
 }
 
 html[data-skin="glass"] :is(.read-tab.active, .am-tab.on, .pdf-doc-tab, .fld-home-card, .start-way) {
-  background-image: linear-gradient(170deg, var(--glass-button-highlight), transparent 66%);
+  background-color: var(--glass-button-fill);
+  background-image: var(--glass-button-coat);
   box-shadow: inset 0 1px 0 var(--glass-button-rim), var(--shadow-1);
+}
+
+html[data-skin="glass"] :is(.pdf-doc-tab[data-active="true"], .card-folder:hover, .fig-status) {
+  background-color: var(--glass-button-selection);
+}
+
+html[data-skin="glass"] .fig-status.is-warn {
+  background-color: var(--glass-button-track);
 }
 
 html[data-skin="glass"] :is(button.tag, .card-folder, .fig-status) {
   border-radius: 999px;
-  background-image: linear-gradient(170deg, var(--glass-button-highlight), transparent 74%);
+  background-image: var(--glass-button-coat);
   box-shadow: inset 0 1px 0 var(--glass-button-rim);
 }
 
 html[data-skin="glass"] button.tag {
+  background-color: var(--glass-button-tag);
   border: 1px solid var(--glass-line);
+}
+
+html[data-skin="glass"] button.tag.clickable:hover { background-color: var(--glass-button-selection); }
+
+html[data-skin="glass"] :is(
+  .side-folders-btn, .fld-caret, .fld-act, .att-more, .pdf-doc-tab-close,
+  .chat-q-del, .doc-copy, .doc-jump-btn, .notice-close, .am-pick-close
+):where(:not(:hover, :active)) {
+  background-color: var(--glass-button-quiet);
 }
 
 /* Compact or inline controls show the reflection on interaction. */
 @media (hover: hover) {
   html[data-skin="glass"] :where(button, a.btn, [role="button"]):hover:where(:not(
     :disabled, [aria-disabled="true"], .sidebar *, .lv-annot-note, .lv-annot-swatch, .lv-ink-dot
-  )) { background-image: linear-gradient(170deg, var(--glass-button-highlight), transparent 84%); }
+  )) { background-image: var(--glass-button-coat); }
 
   html[data-skin="glass"] :is(
     .btn, .split-caret, .mu-select, .search-tab, .tag-chip, .side-close, .fld-x, .fld-field-value, .cw-send, .cw-ico-btn,
@@ -421,8 +458,14 @@ html[data-skin="glass"] :is(.tag-suggest-item, .more-item) {
 }
 
 html[data-skin="glass"] :is(.tag-suggest-item, .more-item):is(:hover, :focus-visible, .active):not(:disabled) {
-  background-image: linear-gradient(170deg, var(--glass-button-highlight), transparent 78%);
+  background-color: var(--glass-button-selection);
+  background-image: var(--glass-button-coat);
   box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 0 var(--glass-button-rim);
+}
+
+html[data-skin="glass"] .more-item.danger:is(:hover, :focus-visible):not(:disabled) {
+  background-color: var(--glass-button-danger);
+  color: var(--glass-button-danger-ink);
 }
 
 html[data-skin="glass"] .more-item:focus-visible {
@@ -469,7 +512,8 @@ html[data-skin="glass"] .fld-home-title {
 }
 
 html[data-skin="glass"] .fld-home-card { border-radius: 18px; }
-html[data-skin="glass"] .fld-home-card--new { background-color: var(--surface-2); }
+html[data-skin="glass"] .fld-home-card--new { background-color: var(--glass-button-quiet); }
+html[data-skin="glass"] .fld-home-card--uncat { background-color: var(--glass-button-selection); }
 html[data-skin="glass"] .fld-home-ico { border-radius: 13px; }
 
 html[data-skin="glass"] .detail-actions {
@@ -510,14 +554,15 @@ html[data-skin="glass"] .lv-pdf-viewer .lv-pdf-toolbar {
 }
 
 html[data-skin="glass"] .lv-pdf-toolbar :is(.lv-pdf-history, .lv-pdf-toolseg, .lv-pdf-seg, .lv-pdf-page) {
-  background-color: var(--glass-control);
-  background-image: linear-gradient(170deg, var(--glass-button-highlight), transparent 74%);
+  background-color: var(--glass-button-track);
+  background-image: var(--glass-button-coat);
   border-color: var(--glass-line);
   box-shadow: inset 0 1px 0 var(--glass-button-rim);
 }
 
 html[data-skin="glass"] .lv-pdf-toolbar :is(.lv-pdf-seg-btn.active, .lv-pdf-toolseg > .lv-pdf-btn.active) {
-  background-image: linear-gradient(170deg, var(--glass-button-highlight), transparent 74%);
+  background-color: var(--glass-button-selection);
+  background-image: var(--glass-button-coat);
   box-shadow: inset 0 0 0 1px var(--glass-line);
 }
 
@@ -548,18 +593,27 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  html[data-skin="glass"] {
+  html[data-skin="glass"]:root {
     --glass-control: var(--surface);
     --glass-line: var(--border-strong);
     --glass-rim: transparent;
     --glass-button-fill: var(--surface);
+    --glass-button-quiet: var(--surface-2);
+    --glass-button-track: var(--surface-3);
+    --glass-button-selection: var(--accent-soft);
+    --glass-button-tag: var(--tag-bg);
+    --glass-button-danger: var(--danger-soft);
+    --glass-button-armed: #651d18;
     --glass-button-light: var(--surface-3);
     --glass-button-highlight: transparent;
+    --glass-button-edge: transparent;
+    --glass-button-coat: none;
     --glass-button-rim: transparent;
     --glass-button-shadow: transparent;
     --glass-button-tint: var(--accent);
     --glass-button-tint-hover: var(--accent);
     --glass-button-tint-highlight: transparent;
+    --glass-button-tint-edge: transparent;
     --glass-button-tint-rim: transparent;
   }
 
