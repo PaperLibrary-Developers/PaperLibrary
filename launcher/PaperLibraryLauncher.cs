@@ -235,7 +235,8 @@ class Launcher
             core.NavigationCompleted += OnNavCompleted;
             core.ProcessFailed += OnProcessFailed;
             core.WebMessageReceived += OnWebMessage;
-            await core.AddScriptToExecuteOnDocumentCreatedAsync("globalThis.paperlibraryNativeEndNotePicker = true;");
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                "globalThis.paperlibraryNativeEndNotePicker = true; globalThis.paperlibraryEndNoteBatch = true;");
             if (closing) return;
             Log("webview ready; loading " + Url);
             core.Navigate(Url);
@@ -911,11 +912,23 @@ class Launcher
                 OpenPapersDirectory(requestId);
             return;
         }
-        if (LauncherCore.JsonString(payload, "type") == LauncherCore.EndNotePickerRequestType)
+        string type = LauncherCore.JsonString(payload, "type");
+        if (type == LauncherCore.EndNotePickerRequestType)
+        {
+            string requestId = LauncherCore.JsonString(payload, "requestId");
+            object value;
+            bool hasMultiple = payload.TryGetValue("multiple", out value);
+            bool multiple = value is bool && (bool)value;
+            if (LauncherCore.IsValidRequestId(requestId) &&
+                (payload.Count == 2 || (payload.Count == 3 && hasMultiple && value is bool)))
+                form.BeginInvoke(new Action(() => OpenEndNotePicker(requestId, multiple)));
+            return;
+        }
+        if (type == LauncherCore.EndNoteDropRequestType)
         {
             string requestId = LauncherCore.JsonString(payload, "requestId");
             if (payload.Count == 2 && LauncherCore.IsValidRequestId(requestId))
-                form.BeginInvoke(new Action(() => OpenEndNotePicker(requestId)));
+                ReadEndNoteDrop(requestId, e);
             return;
         }
         string error;
@@ -971,7 +984,32 @@ class Launcher
             ok ? "" : "open-directory-failed", error);
     }
 
-    static void OpenEndNotePicker(string requestId)
+    static void ReadEndNoteDrop(string requestId, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            var paths = new List<string>();
+            foreach (object item in e.AdditionalObjects)
+            {
+                var file = item as CoreWebView2File;
+                if (file == null) continue;
+                string path = file.Path;
+                if (!String.IsNullOrEmpty(path) && Path.IsPathRooted(path) &&
+                    String.Equals(Path.GetExtension(path), ".enl", StringComparison.OrdinalIgnoreCase))
+                    paths.Add(path);
+            }
+            if (paths.Count > 0)
+            {
+                PostWebMessageResult(LauncherCore.EndNoteDropResultType, requestId, true, "", "", null, paths.ToArray());
+                return;
+            }
+        }
+        catch (Exception ex) { Log("read EndNote drop failed: " + ex.Message); }
+        PostWebMessageResult(LauncherCore.EndNoteDropResultType, requestId, false, "drop-failed",
+            "无法读取拖入文件的原始路径，请粘贴路径或使用「浏览」");
+    }
+
+    static void OpenEndNotePicker(string requestId, bool multiple)
     {
         const string resultType = LauncherCore.EndNotePickerResultType;
         if (endNotePickerOpen || closing || installStarted)
@@ -984,8 +1022,8 @@ class Launcher
         try
         {
             // Run after WebMessageReceived returns. The native modal owns a nested message loop.
-            string path = SelectEndNoteFile(form);
-            PostWebMessageResult(resultType, requestId, true, "", "", path);
+            string[] paths = SelectEndNoteFiles(form, multiple);
+            PostWebMessageResult(resultType, requestId, true, "", "", paths.Length > 0 ? paths[0] : "", paths);
         }
         catch (Exception ex)
         {
@@ -996,7 +1034,7 @@ class Launcher
         finally { endNotePickerOpen = false; }
     }
 
-    internal static string SelectEndNoteFile(Form owner)
+    internal static string[] SelectEndNoteFiles(Form owner, bool multiple)
     {
         using (OpenFileDialog picker = new OpenFileDialog())
         using (System.Windows.Forms.Timer promote = new System.Windows.Forms.Timer())
@@ -1004,6 +1042,7 @@ class Launcher
             picker.Title = "选择 EndNote 文献库";
             picker.Filter = "EndNote 文献库 (*.enl)|*.enl";
             picker.RestoreDirectory = true;
+            picker.Multiselect = multiple;
             promote.Interval = 50;
             promote.Tick += delegate
             {
@@ -1015,7 +1054,7 @@ class Launcher
                     promote.Stop();
             };
             promote.Start();
-            return picker.ShowDialog(owner) == DialogResult.OK ? picker.FileName : "";
+            return picker.ShowDialog(owner) == DialogResult.OK ? picker.FileNames : new string[0];
         }
     }
 
@@ -1025,13 +1064,13 @@ class Launcher
     }
 
     static void PostWebMessageResult(string type, string requestId, bool ok, string code, string message,
-        string path = null)
+        string path = null, string[] paths = null)
     {
         try
         {
             if (webView == null || webView.CoreWebView2 == null) return;
             webView.CoreWebView2.PostWebMessageAsJson(
-                LauncherCore.WebMessageResultJson(type, requestId, ok, code, message, path));
+                LauncherCore.WebMessageResultJson(type, requestId, ok, code, message, path, paths));
             Log(type + " posted: request=" + requestId + " ok=" + ok + " code=" + code);
         }
         catch (Exception ex)

@@ -738,7 +738,7 @@ const { h, toast, debounce } = util
 
   function bindShortcuts () {
     document.addEventListener('keydown', ev => {
-      if (document.querySelector('.endnote-dialog[open]')) return
+      if (document.querySelector('.endnote-dialog[open], .endnote-picker-lock[open]')) return
       const tag = (ev.target.tagName || '').toLowerCase()
       const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target.isContentEditable
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {

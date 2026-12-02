@@ -1,6 +1,7 @@
 """Local EndNote connection endpoints."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from ipaddress import ip_address
@@ -23,12 +24,17 @@ def sources(ctx):
 def connect(ctx):
     if not _local(ctx):
         return None
-    body = ctx.read_json() or {}
+    body = ctx.read_json()
+    if not isinstance(body, dict) or set(body) not in ({"path"}, {"paths"}):
+        return ctx.fail(400, "请提供 EndNote 文件、文件夹或文件路径列表")
+    if "paths" in body and (not isinstance(body["paths"], list) or
+                            not all(isinstance(path, str) for path in body["paths"])):
+        return ctx.fail(400, "文件路径列表格式不正确")
     try:
-        source_id = ctx.services.endnote.connect(body.get("path") if isinstance(body, dict) else None)
-    except (EndNoteReadError, OSError, RuntimeError) as exc:
+        result = ctx.services.endnote.connect(**body)
+    except (EndNoteReadError, OSError, RuntimeError, ValueError) as exc:
         return ctx.fail(400, str(exc))
-    return ctx.json(200, {"ok": True, "id": source_id, **ctx.services.endnote.list()})
+    return ctx.json(200, {"ok": True, **result, **ctx.services.endnote.list()})
 
 
 def update(ctx):
@@ -40,7 +46,7 @@ def update(ctx):
     try:
         action = body.pop("action", "")
         ctx.services.endnote.action(ctx.params["id"], action, **body)
-    except (EndNoteReadError, OSError, RuntimeError, TypeError) as exc:
+    except (EndNoteReadError, OSError, RuntimeError, TypeError, ValueError) as exc:
         return ctx.fail(400, str(exc))
     return ctx.json(200, {"ok": True, **ctx.services.endnote.list()})
 
@@ -48,8 +54,9 @@ def update(ctx):
 def pick(ctx):
     if not _local(ctx):
         return None
-    if ctx.read_json(limit=4096) != {}:
-        return ctx.fail(400, "选择文件无需额外参数")
+    body = ctx.read_json(limit=4096)
+    if not isinstance(body, dict) or set(body) - {"multiple"} or type(body.get("multiple", False)) is not bool:
+        return ctx.fail(400, "文件选择参数不正确")
     if os.name != "nt":
         return ctx.fail(501, "请填写 .enl 文件的完整路径")
     script = """
@@ -87,19 +94,27 @@ $dialog = [Windows.Forms.OpenFileDialog]::new()
 $dialog.Title = 'EndNote (.enl)'
 $dialog.Filter = 'EndNote library (*.enl)|*.enl'
 $dialog.RestoreDirectory = $true
+$dialog.Multiselect = $false
+$paths = @()
 $timer = [Windows.Forms.Timer]::new()
 $timer.Interval = 50
 $timer.add_Tick({ if ([EndNotePickerWindow]::Raise($owner.Handle)) { $timer.Stop() } })
 try {
     $owner.Show()
     $timer.Start()
-    if ($dialog.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) { $dialog.FileName }
+    if ($dialog.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) { $paths = $dialog.FileNames }
 } finally { $timer.Dispose(); $dialog.Dispose(); $owner.Dispose() }
+ConvertTo-Json -InputObject $paths -Compress
 """
+    if body.get("multiple"):
+        script = script.replace("$dialog.Multiselect = $false", "$dialog.Multiselect = $true")
     try:
         completed = subprocess.run(["powershell.exe", "-NoProfile", "-STA", "-Command", script],
                                    capture_output=True, check=True, timeout=120,
-                                   encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
+                                   encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW)
+        paths = json.loads(completed.stdout)
+        if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+            raise ValueError("invalid picker response")
+    except (OSError, subprocess.SubprocessError, ValueError):
         return ctx.fail(500, "无法打开文件选择窗口，请填写 .enl 文件的完整路径")
-    return ctx.json(200, {"ok": True, "path": completed.stdout.strip()})
+    return ctx.json(200, {"ok": True, "path": paths[0] if paths else "", "paths": paths})

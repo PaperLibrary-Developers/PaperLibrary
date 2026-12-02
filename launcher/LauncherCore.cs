@@ -46,6 +46,8 @@ public static class LauncherCore
     public const string PapersDirectoryResultType = "paperlibrary:papers-directory.result";
     public const string EndNotePickerRequestType = "paperlibrary:endnote-picker.request";
     public const string EndNotePickerResultType = "paperlibrary:endnote-picker.result";
+    public const string EndNoteDropRequestType = "paperlibrary:endnote-drop.request";
+    public const string EndNoteDropResultType = "paperlibrary:endnote-drop.result";
     public const int InstallLockStaleMinutes = 30;
 
     // ---------- JSON helpers ----------
@@ -184,7 +186,7 @@ public static class LauncherCore
     }
 
     public static string WebMessageResultJson(string type, string requestId, bool ok, string code, string message,
-        string path = null)
+        string path = null, string[] paths = null)
     {
         Dictionary<string, object> payload = new Dictionary<string, object>();
         payload["type"] = type;
@@ -193,6 +195,7 @@ public static class LauncherCore
         payload["code"] = code ?? "";
         payload["message"] = message ?? "";
         if (path != null) payload["path"] = path;
+        if (paths != null) payload["paths"] = paths;
         return CreateSerializer().Serialize(payload);
     }
 

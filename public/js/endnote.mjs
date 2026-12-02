@@ -6,7 +6,8 @@ let inflight
 let pollStarted = false
 const expanded = new Map()
 
-export function refreshCollections () {
+export function refreshCollections (afterWrite = false) {
+  if (afterWrite && inflight) return inflight.catch(() => {}).then(() => refreshCollections())
   if (!inflight) {
     inflight = api.listEndNote().then(next => {
       const updated = { sources: next.sources || [] }
@@ -80,30 +81,110 @@ export function collectionSidebar () {
   return root
 }
 
+async function browsePaths (multiple = false) {
+  if (document.querySelector('.endnote-picker-lock[open]')) return []
+  const lock = h('dialog.endnote-picker-lock', { 'aria-labelledby': 'endnote-picker-lock-title' },
+    h('p.endnote-picker-lock-message', { id: 'endnote-picker-lock-title', autofocus: true, tabindex: '-1' },
+      '请在 Windows 文件窗口中选择 .enl 文件，或取消返回。'))
+  lock.addEventListener('cancel', event => event.preventDefault())
+  document.body.appendChild(lock)
+  try {
+    lock.showModal()
+    const picked = await api.pickEndNote(multiple)
+    return picked.paths || (picked.path ? [picked.path] : [])
+  } finally {
+    lock.close()
+    lock.remove()
+  }
+}
+
+function connectionNotice ({ added, duplicates, failed }) {
+  const parts = []
+  if (added.length) parts.push(`已连接 ${added.length} 个 EndNote 库`)
+  if (duplicates.length) parts.push(added.length || failed.length
+    ? `跳过 ${duplicates.length} 个已登记的库`
+    : '找到的 EndNote 库均已登记')
+  if (failed.length) parts.push(`${failed.length} 个库读取失败：${failed[0].error}`)
+  toast(parts.join('，') || '此文件夹中没有找到 .enl 文献库', failed.length ? 'error' : undefined)
+}
+
+function connectionForm (signal) {
+  let busy = false
+  const input = h('input.input', {
+    type: 'text', 'aria-label': 'EndNote 文件或文件夹路径', autocomplete: 'off',
+    placeholder: '拖入 .enl，或粘贴文件 / 文件夹路径'
+  })
+  const browse = button('浏览…', () => connect(() => browsePaths(true), browse),
+    { title: '从磁盘选择一个或多个 EndNote 文献库' })
+  const submit = h('button.btn.sm.primary', { type: 'submit' }, '连接')
+  const form = h('form.endnote-connect.import-drop', {
+    onsubmit: event => {
+      event.preventDefault()
+      const path = input.value.trim()
+      if (path) connect(() => path, input)
+      else input.focus()
+    },
+    ondragover: event => {
+      if (!event.dataTransfer.types.includes('Files')) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = busy ? 'none' : 'link'
+      if (!busy) form.classList.add('dragging')
+    },
+    ondragleave: event => {
+      if (!form.contains(event.relatedTarget)) form.classList.remove('dragging')
+    },
+    ondrop: event => {
+      event.preventDefault()
+      form.classList.remove('dragging')
+      if (busy) return
+      const files = Array.from(event.dataTransfer.files).filter(file => /\.enl$/i.test(file.name))
+      if (files.length) connect(() => api.endNoteDropPaths(files))
+      else toast('请拖入 EndNote 的 .enl 文件', 'error')
+    }
+  }, input, browse, submit)
+
+  async function connect (getSelection, trigger) {
+    if (busy) return
+    busy = input.disabled = browse.disabled = submit.disabled = true
+    submit.textContent = '连接中…'
+    form.setAttribute('aria-busy', 'true')
+    try {
+      const selection = await getSelection()
+      if (!selection?.length || signal.aborted) return
+      const result = await api.connectEndNote(selection)
+      if (!signal.aborted) {
+        if (result.added.length) input.value = ''
+        connectionNotice(result)
+      }
+      await refreshCollections(true)
+    } catch (err) {
+      if (!signal.aborted) toast(err.message, 'error')
+    } finally {
+      busy = input.disabled = browse.disabled = submit.disabled = false
+      submit.textContent = '连接'
+      form.removeAttribute('aria-busy')
+      if (trigger && !signal.aborted) trigger.focus({ preventScroll: true })
+    }
+  }
+  return form
+}
+
 function pathDialog (title, submitLabel, save) {
   const input = h('input.input', { 'aria-label': 'EndNote 文件路径', placeholder: 'C:\\文献\\我的库.enl', autofocus: true })
   const status = h('div.hint.endnote-picker-status', { role: 'status' })
   const close = button('关闭', () => node.close())
   const browse = button('浏览…', async () => {
-    if (fields.disabled || document.querySelector('.endnote-picker-lock[open]')) return
-    const lock = h('dialog.endnote-picker-lock', { 'aria-labelledby': 'endnote-picker-lock-title' },
-      h('p.endnote-picker-lock-message', { id: 'endnote-picker-lock-title', autofocus: true, tabindex: '-1' },
-        '请在 Windows 文件窗口中选择 .enl 文件，或取消返回。'))
-    lock.addEventListener('cancel', event => event.preventDefault())
-    document.body.appendChild(lock)
+    if (fields.disabled) return
     let focus = browse
     try {
-      lock.showModal()
-      const picked = await api.pickEndNote()
-      if (picked.path) {
-        input.value = picked.path
+      const [path] = await browsePaths()
+      if (path) {
+        input.value = path
         focus = input
       }
       status.textContent = ''
     } catch (err) { status.textContent = err.message }
     finally {
-      lock.close()
-      lock.remove()
       if (node.open) focus.focus()
     }
   })
@@ -157,13 +238,6 @@ export function endNoteSettings (signal) {
     finally { pending = false; render() }
   }
   function sourcePanel (source) {
-    const sets = source.sets.filter(set => set.groups.length).map(set => {
-      const choices = set.groups.map(group => h('label.endnote-copy-choice',
-        h('input', { type: 'checkbox', checked: group.copy, onchange: event => run(source, 'copy', {
-          group: group.id, enabled: event.target.checked
-        }) }), h('span', group.name)))
-      return h('div.endnote-copy-set', h('strong', set.name), choices)
-    })
     return h('section.endnote-source',
       h('div.endnote-source-title', h('strong', source.name), h('span.badge', source.connected ? '已连接' : '已断开')),
       h('div.hint.endnote-path', source.path),
@@ -174,9 +248,7 @@ export function endNoteSettings (signal) {
         source.connected ? button('立即同步', () => run(source, 'sync')) : null,
         source.connected && source.hidden ? button('恢复已隐藏题录', () => run(source, 'restore')) : null,
         source.connected ? button('断开', () => run(source, 'disconnect')) : button('重新连接', () => run(source, 'reconnect')),
-        button('重新定位', () => pathDialog('定位同一个 EndNote 库', '连接', path => api.updateEndNote(source.id, { action: 'relocate', path })))),
-      h('details', { open: expanded.get('copy:' + source.id) || false, ontoggle: event => expanded.set('copy:' + source.id, event.currentTarget.open) },
-        h('summary', '分组本地副本'), sets))
+        button('重新定位', () => pathDialog('定位同一个 EndNote 库', '连接', path => api.updateEndNote(source.id, { action: 'relocate', path })))))
   }
   function render () {
     list.replaceChildren(...state.sources.map(sourcePanel))
@@ -184,7 +256,7 @@ export function endNoteSettings (signal) {
   }
   document.addEventListener('collections:changed', render, { signal })
   refreshCollections().then(render).catch(err => { list.textContent = err.message })
-  return h('div', button('连接 EndNote 库', () => pathDialog('连接 EndNote 库', '连接', api.connectEndNote)), list)
+  return h('div', connectionForm(signal), list)
 }
 
 function getCollection (id) {

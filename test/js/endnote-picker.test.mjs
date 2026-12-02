@@ -43,12 +43,43 @@ test('a regular browser or older launcher can still browse using the local servi
   globalThis.chrome = { webview: host }
   t.after(() => { delete globalThis.chrome })
   assert.deepEqual(await api.pickEndNote(), { ok: true, path: '' })
+  assert.deepEqual(await api.pickEndNote(true), { ok: true, path: '' })
 
   assert.equal(host.postMessage.mock.callCount(), 0)
-  assert.equal(fetch.mock.callCount(), 2)
-  for (const { arguments: [url, init] } of fetch.mock.calls) {
+  assert.equal(fetch.mock.callCount(), 3)
+  for (const [index, { arguments: [url, init] }] of fetch.mock.calls.entries()) {
     assert.equal(url, '/api/endnote/pick')
     assert.equal(init.method, 'POST')
-    assert.equal(init.body, '{}')
+    assert.equal(init.body, index === 2 ? '{"multiple":true}' : '{}')
   }
+})
+
+test('desktop EndNote picker requests multiselect and passes dropped native files as additional objects', async t => {
+  const host = new EventTarget()
+  const paths = ['C:\\文献\\A.enl', 'C:\\文献\\B.enl']
+  const reply = (request, type) => host.dispatchEvent(new MessageEvent('message', { data: {
+    type, requestId: request.requestId, ok: true, paths
+  } }))
+  host.postMessage = request => {
+    assert.equal(request.type, 'paperlibrary:endnote-picker.request')
+    assert.equal(request.multiple, true)
+    reply(request, 'paperlibrary:endnote-picker.result')
+  }
+  const files = [new File(['a'], 'A.enl'), new File(['b'], 'B.enl')]
+  host.postMessageWithAdditionalObjects = (request, objects) => {
+    assert.equal(request.type, 'paperlibrary:endnote-drop.request')
+    assert.deepEqual(Object.keys(request).sort(), ['requestId', 'type'])
+    assert.equal(objects, files)
+    reply(request, 'paperlibrary:endnote-drop.result')
+  }
+  globalThis.chrome = { webview: host }
+  globalThis.paperlibraryNativeEndNotePicker = globalThis.paperlibraryEndNoteBatch = true
+  t.after(() => {
+    delete globalThis.chrome
+    delete globalThis.paperlibraryNativeEndNotePicker
+    delete globalThis.paperlibraryEndNoteBatch
+  })
+
+  assert.deepEqual((await api.pickEndNote(true)).paths, paths)
+  assert.deepEqual(await api.endNoteDropPaths(files), paths)
 })

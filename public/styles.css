@@ -3805,6 +3805,21 @@ html[data-theme="night"] .notice-actions .btn.primary {
 .endnote-link:hover, .endnote-link[aria-current="page"] { background: var(--surface-3); color: var(--accent-text); }
 .endnote-dialog { width: min(680px, calc(100vw - 24px)); max-height: 85vh; overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--surface); }
 .endnote-dialog::backdrop { background: rgb(0 0 0 / 46%); }
+.endnote-connect.import-drop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  padding: 6px;
+  border-color: var(--border);
+  cursor: default;
+}
+.endnote-connect:focus-within { border-color: var(--border-strong); }
+.endnote-connect.import-drop.dragging { border-color: var(--accent); }
+@container settings (max-width: 490px) {
+  .endnote-connect.import-drop { grid-template-columns: minmax(0, 1fr) auto; }
+  .endnote-connect .input { grid-column: 1 / -1; }
+  .endnote-connect button:first-of-type { justify-self: end; }
+}
 .endnote-form { padding: 0; margin: 0; min-width: 0; border: 0; }
 .endnote-form .input { flex: 1 1 210px; min-width: 0; }
 .endnote-picker-status:not(:empty) { margin-top: 9px; }
@@ -3842,8 +3857,6 @@ html[data-theme="night"] .notice-actions .btn.primary {
 }
 .endnote-source { display: grid; gap: 7px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
 .endnote-path { overflow-wrap: anywhere; }
-.endnote-copy-set { margin: 8px 0 0; }
-.endnote-copy-choice { display: flex; align-items: center; gap: 8px; padding: 5px 2px; cursor: pointer; }
 .endnote-research-notes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 2px; }
 .endnote-view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0; }
 .endnote-view-head h1 { font-size: 20px; margin: 0; }

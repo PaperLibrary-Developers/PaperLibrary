@@ -75,7 +75,7 @@ class EndNoteIntegrationTest(unittest.TestCase):
     def source_action(self, source_id, action, **extra):
         return self.call("POST", f"/api/endnote/{source_id}", dict(action=action, **extra))
 
-    def test_shared_original_group_notes_and_local_copy(self):
+    def test_shared_original_and_existing_legacy_copy(self):
         source_hash = self.lib.read_bytes()
         source = self.connect(self.lib)
         catalyst, no_pdf = sorted(self.items(source + ":cat"), key=lambda paper: paper["title"])
@@ -93,17 +93,63 @@ class EndNoteIntegrationTest(unittest.TestCase):
         self.assertEqual(result["endnote"]["notes"], "Source research note")
         self.assertEqual(result["notes"], "Nexus reading note")
 
-        for group in ("cat", "fund"):
-            self.source_action(source, "copy", group=group, enabled=True)
-        self.fx.services.endnote.run_pending()
-        copies = list(self.fx.store.papers_dir.rglob("*.pdf"))
-        self.assertEqual(len(copies), 1)
-        self.assertEqual(copies[0].read_bytes(), PDF)
+        self.assertEqual(self.fx.json("POST", f"/api/endnote/{source}",
+                                      {"action": "copy", "group": "fund", "enabled": True})[0], 400)
+        legacy_copy = self.fx.store.papers_dir / "EndNote 副本" / "legacy.pdf"
+        legacy_copy.parent.mkdir(parents=True, exist_ok=True)
+        legacy_copy.write_bytes(PDF)
+        self.fx.store.patch_paper(pid, {"pdfFile": legacy_copy.relative_to(self.fx.store.papers_dir).as_posix()})
         self.assertEqual(self.lib.read_bytes(), source_hash)
         self.source_action(source, "disconnect")
         self.pdf.rename(self.pdf.with_name("temporarily-unavailable.pdf"))
         self.assertEqual(self.fx.call("GET", f"/api/papers/{pid}/pdf")[2], PDF)
         self.assertEqual(len(self.items(source + ":cat")), 2)
+
+    def test_connect_folder_deduplicates_paths_and_library_identities(self):
+        original_id = self.connect(self.lib)
+        self.source_action(original_id, "disconnect")
+        scan = self.root / "扫描"
+        scan.mkdir()
+        duplicate = scan / "Backup.enl"
+        write_library(duplicate, "unique-fixture", "")
+        first = scan / "新来源.ENL"
+        second = scan / "Other.enl"
+        write_library(first, "first", "")
+        write_library(second, "second", "")
+        nested = scan / "subdir"
+        nested.mkdir()
+        write_library(nested / "Nested.enl", "nested", "")
+        (scan / "not-a-library.txt").write_text("ignore", encoding="utf-8")
+        broken = scan / "Broken.enl"
+        broken.write_bytes(b"inaccessible library")
+
+        response = self.call("POST", "/api/endnote", {"path": f'"{scan}"'})
+        self.assertEqual(len(response["added"]), 2)
+        self.assertEqual(response["duplicates"], [str(duplicate)])
+        self.assertEqual([item["path"] for item in response["failed"]], [str(broken)])
+        self.assertEqual([source["connected"] for source in response["sources"]], [False, True, True])
+        self.assertEqual({Path(source["path"]) for source in response["sources"]}, {self.lib, first, second})
+        self.assertEqual(len({self.items(source + ":fund")[0]["id"] for source in response["added"]}), 2)
+
+        replay = self.call("POST", "/api/endnote", {"paths": [str(first), str(self.lib), str(first), str(duplicate)]})
+        self.assertEqual(replay["added"], [])
+        self.assertEqual(replay["duplicates"], [str(first), str(self.lib), str(first), str(duplicate)])
+        self.assertEqual(replay["failed"], [])
+        empty = self.root / "empty"
+        empty.mkdir()
+        self.assertEqual(self.call("POST", "/api/endnote", {"path": str(empty)})["added"], [])
+        self.assertEqual(self.fx.json("POST", "/api/endnote", {"path": "relative.enl"})[0], 400)
+        self.assertEqual(self.fx.json("POST", "/api/endnote", {"path": str(broken)})[0], 400)
+
+    def test_connect_batch_applies_each_valid_library_only_once(self):
+        another = self.root / "第二个.enl"
+        write_library(another, "second", "")
+        paths = [str(self.lib), str(another), str(self.lib), "relative.enl"]
+        response = self.call("POST", "/api/endnote", {"paths": paths})
+        self.assertEqual(len(response["added"]), 2)
+        self.assertEqual(response["duplicates"], [str(self.lib)])
+        self.assertEqual([item["path"] for item in response["failed"]], ["relative.enl"])
+        self.assertEqual({source["name"] for source in response["sources"]}, {"Lab", "第二个"})
 
     def test_active_sidecar_syncs_new_group_and_all_records_while_enl_stays_stale(self):
         with closing(sqlite3.connect(self.lib)) as db, db:
@@ -208,9 +254,10 @@ class EndNoteIntegrationTest(unittest.TestCase):
         self.assertTrue(response["sources"][0]["error"])
         self.assertEqual(len(self.items(source + ":fund")), 2)
 
-    def test_background_worker_discovers_new_pdf_and_keeps_copy_after_restart(self):
+    def test_background_worker_discovers_pdf_without_copying_legacy_group(self):
         source = self.connect(self.lib)
-        self.source_action(source, "copy", group="fund", enabled=True)
+        endnote = self.fx.services.endnote
+        endnote._save_source(dict(endnote.get_source(source), copyGroups=["fund"]))
         self.fx.services.endnote.interval = 0.05
         self.fx.services.endnote.start()
         self.addCleanup(self.fx.services.endnote.stop)
@@ -224,13 +271,15 @@ class EndNoteIntegrationTest(unittest.TestCase):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             matching = [paper for paper in self.items(source + ":fund") if paper["title"] == "New PDF"]
-            if matching and matching[0]["pdfFile"]:
+            if matching and matching[0]["hasPdf"]:
                 break
             time.sleep(0.05)
         else:
-            self.fail("background sync did not publish the new PDF and copy")
+            self.fail("background sync did not publish the new PDF")
         pid = matching[0]["id"]
         self.fx.services.endnote.stop()
+        self.assertFalse(matching[0]["pdfFile"])
+        self.assertFalse(list(self.fx.store.papers_dir.rglob("*.pdf")))
         from paperlib.domain.endnote import EndNote
 
         reloaded = EndNote(self.fx.services)

@@ -1,21 +1,18 @@
-"""EndNote sources, groups and local PDF copies."""
+"""EndNote sources, groups and linked PDF attachments."""
 from __future__ import annotations
 
 import copy
 import hashlib
 import json
 import os
-import shutil
 import stat
-import tempfile
 import threading
 import time
 from pathlib import Path
 
 from paperlib.adapters.endnote import EndNoteReadError, read_library
-from paperlib.assets import asset_path, sha256_file, unique_path
 from paperlib.domain.repository import normalize_paper
-from paperlib.util import now_iso, sanitize_file_name, uid
+from paperlib.util import now_iso, uid
 
 
 class EndNote:
@@ -48,11 +45,9 @@ class EndNote:
         state = self.state
         sources = []
         for source in state["sources"].values():
-            prefs = set(source.get("copyGroups", []))
             groups = [{"id": group_set["id"], "name": group_set["name"], "groups": [
                 {"id": group["id"], "name": group["name"], "count": len(group["papers"]),
-                 "total": group.get("total", len(group["papers"])),
-                 "copy": group["id"] in prefs} for group in group_set["groups"]]}
+                 "total": group.get("total", len(group["papers"]))} for group in group_set["groups"]]}
                 for group_set in source.get("sets", [])]
             entry = {key: source[key] for key in ("id", "path", "name", "connected", "lastSyncedAt", "error")}
             count = len(source.get("active", []))
@@ -61,24 +56,56 @@ class EndNote:
         return {"sources": sources}
 
     @staticmethod
-    def _library_path(value):
+    def _absolute_path(value, hint="请填写 .enl 文件的完整路径"):
         if not isinstance(value, str) or not value.strip() or "\0" in value:
-            raise EndNoteReadError("请填写 EndNote 的 .enl 文件路径")
+            raise EndNoteReadError(hint)
         path = Path(value.strip().strip('"')).expanduser()
         if not path.is_absolute():
-            raise EndNoteReadError("请填写 .enl 文件的完整路径")
-        return str(path.resolve())
+            raise EndNoteReadError(hint)
+        return path.resolve()
 
-    def connect(self, value):
-        path = self._library_path(value)
+    def connect(self, *, path=None, paths=None):
+        single = False
+        if paths is None:
+            target = self._absolute_path(path, "请填写 .enl 文件或所在文件夹的完整路径")
+            if target.is_dir():
+                paths = sorted((item for item in target.iterdir() if item.suffix.lower() == ".enl" and item.is_file()),
+                               key=lambda item: (item.name.casefold(), item.name))
+                paths = [str(item) for item in paths]
+            else:
+                paths = [str(target)]
+                single = True
+
+        added, duplicates, failed = [], [], []
         with self._lock:
-            current = next((s for s in self.state["sources"].values()
-                            if os.path.normcase(s["path"]) == os.path.normcase(path)), None)
-            snapshot = read_library(path)
-            source = {"id": uid(), "hidden": [], "copyGroups": [], "files": {}, "identity": ""} if current is None else current
-            if source["identity"] and snapshot["identity"] != source["identity"]:
-                raise EndNoteReadError("这个位置的文件已换成另一个库，请为新库使用独立路径")
-            return self._apply(dict(source, path=path, name=Path(path).stem, connected=True), snapshot)
+            sources = self.state["sources"].values()
+            known_paths = {os.path.normcase(source["path"]) for source in sources}
+            known_ids = {source["identity"] for source in sources if source["identity"]}
+            for value in paths:
+                try:
+                    candidate = self._absolute_path(value)
+                    key = os.path.normcase(str(candidate))
+                    if key in known_paths:
+                        duplicates.append(str(candidate))
+                        continue
+                    snapshot = read_library(candidate)
+                except (EndNoteReadError, OSError, ValueError, RuntimeError) as exc:
+                    if single:
+                        raise
+                    failed.append({"path": value, "error": str(exc)})
+                    continue
+                identity = snapshot["identity"]
+                if identity and identity in known_ids:
+                    duplicates.append(str(candidate))
+                    known_paths.add(key)
+                    continue
+                source = {"id": uid(), "hidden": [], "files": {}, "path": str(candidate),
+                          "name": candidate.stem, "connected": True}
+                added.append(self._apply(source, snapshot))
+                known_paths.add(key)
+                if identity:
+                    known_ids.add(identity)
+        return {"id": added[0] if added else None, "added": added, "duplicates": duplicates, "failed": failed}
 
     def action(self, source_id, action, **options):
         with self._lock:
@@ -90,7 +117,7 @@ class EndNote:
                     raise EndNoteReadError("请先重新连接该 EndNote 库")
                 self._refresh(source, restore_hidden=action == "restore")
             elif action in ("reconnect", "relocate"):
-                path = self._library_path(options.get("path")) if action == "relocate" else source["path"]
+                path = str(self._absolute_path(options.get("path"))) if action == "relocate" else source["path"]
                 if any(s["id"] != source_id and os.path.normcase(s["path"]) == os.path.normcase(path)
                        for s in self.state["sources"].values()):
                     raise EndNoteReadError("此路径已属于另一个已登记的库")
@@ -98,16 +125,6 @@ class EndNote:
                 if source["identity"] and source["identity"] != snapshot["identity"]:
                     raise EndNoteReadError("请选择同一个库的新位置。其他库请使用「连接 EndNote 库」。")
                 self._apply(dict(source, path=path, name=Path(path).stem, connected=True), snapshot)
-            elif action == "copy":
-                group_id = options.get("group")
-                if not any(g["id"] == group_id for gs in source["sets"] for g in gs["groups"]):
-                    raise EndNoteReadError("找不到该 EndNote 分组")
-                selected = set(source.get("copyGroups", []))
-                if options.get("enabled") is True:
-                    selected.add(group_id)
-                else:
-                    selected.discard(group_id)
-                self._save_source(dict(source, copyGroups=sorted(selected)))
             else:
                 raise EndNoteReadError("未知的 EndNote 操作")
             self._wake.set()
@@ -152,8 +169,8 @@ class EndNote:
             if changes or updated != self.state["sources"].get(source_id):
                 updated["lastSyncedAt"] = now_iso()
                 self._save_source(updated, cards=changes)
-            if changes:
-                self.services.library.reindex()
+            for paper in changes:
+                self.services.library.index.set(paper)
         self._wake.set()
         return source_id
 
@@ -217,69 +234,8 @@ class EndNote:
                         return set(group["papers"])
         raise EndNoteReadError("找不到该 EndNote 分组")
 
-    def _copy_pdf(self, paper, source_path):
-        base = sanitize_file_name(Path(source_path).stem, 70) or "paper"
-        folder = "EndNote 副本/" + paper["endnote"]["sourceId"]
-        relative_dir = asset_path(self.store.papers_dir, folder)
-        if relative_dir is None:
-            raise OSError("本地副本目录不可用")
-        relative_dir.mkdir(parents=True, exist_ok=True)
-        dest = unique_path(relative_dir / (paper["id"] + "-" + base + ".pdf"))
-        with tempfile.NamedTemporaryFile(dir=relative_dir, suffix=".tmp", delete=False) as temporary:
-            staged = Path(temporary.name)
-        try:
-            before = Path(source_path).stat()
-            shutil.copyfile(source_path, staged)
-            after = Path(source_path).stat()
-            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-                raise OSError("PDF 正在更新")
-            digest = sha256_file(staged)
-            if not digest:
-                raise OSError("无法校验 PDF 副本")
-            with self.store.paper_writes():
-                current = self.store.find_paper(paper["id"])
-                if not current or self._has_copy(current):
-                    return
-                existing = next((p for p in self.store.list_papers() if p["id"] != current["id"]
-                                 and p.get("pdfSha256") == digest and self._has_copy(p)), None)
-                if existing:
-                    self.store.patch_paper(current["id"], {"pdfFile": existing["pdfFile"],
-                                                           "folder": existing.get("folder") or "", "pdfSha256": digest})
-                    return
-                staged.rename(dest)
-                try:
-                    self.store.patch_paper(paper["id"], {"pdfFile": dest.relative_to(self.store.papers_dir).as_posix(),
-                                                          "folder": folder, "pdfSha256": digest, "updatedAt": now_iso()})
-                except Exception:
-                    dest.unlink(missing_ok=True)
-                    raise
-        finally:
-            staged.unlink(missing_ok=True)
-
-    def _has_copy(self, paper):
-        path = self.store.path_for_paper_file(paper["pdfFile"]) if paper.get("pdfFile") else None
-        return bool(path and self._file_stamp(Path(path)))
-
     def run_pending(self, limit=8):
         with self._lock:
-            copied = 0
-            for source in self.state["sources"].values():
-                if not source["connected"] or not source["copyGroups"]:
-                    continue
-                selected = set(source["copyGroups"])
-                paper_ids = {pid for gs in source["sets"] for g in gs["groups"] if g["id"] in selected for pid in g["papers"]}
-                for pid in sorted(paper_ids):
-                    if copied >= limit or self._stop.is_set():
-                        break
-                    paper = self.store.find_paper(pid)
-                    pdf = self.pdf_path(paper) if paper and not self._has_copy(paper) else None
-                    if pdf:
-                        try:
-                            self._copy_pdf(paper, pdf)
-                        except OSError as exc:
-                            self._save_source(dict(self.get_source(source["id"]), error="复制 PDF 失败：" + str(exc)))
-                        copied += 1
-
             todo = [(pid, self._index.pop(pid)) for pid in list(self._index)[:limit]]
         for pid, source_id in todo:
             if self._stop.is_set() or not self.get_source(source_id)["connected"]:

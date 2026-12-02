@@ -55,7 +55,8 @@ export function requestWebView (request, resultType, options) {
       }, timeoutMs)
     }
     try {
-      host.postMessage(request)
+      if (options.additionalObjects) host.postMessageWithAdditionalObjects(request, options.additionalObjects)
+      else host.postMessage(request)
     } catch (err) {
       finish(reject, webViewError('post-failed', postFailureMessage, err))
     }
