@@ -80,41 +80,59 @@ export function collectionSidebar () {
   return root
 }
 
-function dialog (title, body) {
-  const node = h('dialog.endnote-dialog', { 'aria-label': title }, h('div.fld-head',
-    h('div.fld-title', title), button('关闭', () => node.close())),
-  h('div.fld-body', body))
-  document.body.appendChild(node)
-  node.addEventListener('close', () => node.remove(), { once: true })
-  node.showModal()
-  return node
-}
-
 function pathDialog (title, submitLabel, save) {
   const input = h('input.input', { 'aria-label': 'EndNote 文件路径', placeholder: 'C:\\文献\\我的库.enl', autofocus: true })
-  const abort = h('div.hint', { role: 'status' })
+  const status = h('div.hint.endnote-picker-status', { role: 'status', tabindex: '-1' })
+  const close = button('关闭', () => node.close())
   const browse = button('浏览…', async () => {
-    browse.disabled = true
+    if (fields.disabled) return
+    setPending('请在文件选择窗口中选择 .enl 文件…')
+    status.focus()
+    let focus = browse
     try {
       const picked = await api.pickEndNote()
-      if (picked.path) input.value = picked.path
-    } catch (err) { abort.textContent = err.message }
-    finally { browse.disabled = false }
+      if (picked.path) {
+        input.value = picked.path
+        focus = input
+      }
+      status.textContent = ''
+    } catch (err) { status.textContent = err.message }
+    finally {
+      setPending(null)
+      if (node.open) focus.focus()
+    }
   })
   const submit = h('button.btn.sm.primary', { type: 'submit' }, submitLabel)
-  const form = h('form', h('div.endnote-form', input, browse, submit), abort)
-  const node = dialog(title, form)
+  const fields = h('fieldset.endnote-form', input, browse, submit)
+  const form = h('form', fields, status)
+  const node = h('dialog.endnote-dialog', { 'aria-label': title },
+    h('div.fld-head', h('div.fld-title', title), close),
+    h('div.fld-body.fld-body--ask', form))
+
+  function setPending (message) {
+    fields.disabled = close.disabled = message !== null
+    if (message !== null) status.textContent = message
+  }
+
+  node.addEventListener('cancel', event => { if (fields.disabled) event.preventDefault() })
+  node.addEventListener('close', () => node.remove(), { once: true })
   form.addEventListener('submit', async event => {
     event.preventDefault()
-    submit.disabled = true
-    abort.textContent = ''
+    if (fields.disabled) return
+    setPending('正在连接 EndNote 库…')
     try {
       await save(input.value)
       await refreshCollections()
       node.close()
-    } catch (err) { abort.textContent = err.message }
-    finally { submit.disabled = false }
+    } catch (err) {
+      status.textContent = err.message
+    } finally {
+      setPending(null)
+      if (node.open) input.focus()
+    }
   })
+  document.body.appendChild(node)
+  node.showModal()
 }
 
 export function endNoteSettings (signal) {

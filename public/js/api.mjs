@@ -308,7 +308,21 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
 
     listPapers: params => request('GET', '/api/papers' + qs(params)),
     listEndNote: () => request('GET', '/api/endnote'),
-    pickEndNote: () => request('POST', '/api/endnote/pick', { body: {} }),
+    pickEndNote: () => {
+      if (!globalThis.paperlibraryNativeEndNotePicker || !isWebViewHost()) {
+        return request('POST', '/api/endnote/pick', { body: {} })
+      }
+      const failureMessage = '无法打开文件选择窗口，请填写 .enl 文件的完整路径'
+      return requestWebView({
+        type: 'paperlibrary:endnote-picker.request', requestId: createRequestId()
+      }, 'paperlibrary:endnote-picker.result', {
+        timeoutMs: null,
+        failureCode: 'picker-failed',
+        failureMessage,
+        postFailureMessage: failureMessage,
+        noHostMessage: failureMessage
+      })
+    },
     connectEndNote: path => request('POST', '/api/endnote', { body: { path } }),
     updateEndNote: (id, payload) => request('POST', '/api/endnote/' + encodeURIComponent(id), { body: payload }),
     getPaper: (id, signal, figure) => request('GET', '/api/papers/' + encodeURIComponent(id) + qs({ figure }), { signal }),

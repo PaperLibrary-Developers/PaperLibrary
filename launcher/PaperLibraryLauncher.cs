@@ -41,6 +41,7 @@ class Launcher
     static Mutex appMutex;
     static bool mutexHeld;
     static bool installStarted;
+    static bool endNotePickerOpen;
     static Process installHelper;
     static System.Windows.Forms.Timer closeTimer;
 
@@ -234,6 +235,8 @@ class Launcher
             core.NavigationCompleted += OnNavCompleted;
             core.ProcessFailed += OnProcessFailed;
             core.WebMessageReceived += OnWebMessage;
+            await core.AddScriptToExecuteOnDocumentCreatedAsync("globalThis.paperlibraryNativeEndNotePicker = true;");
+            if (closing) return;
             Log("webview ready; loading " + Url);
             core.Navigate(Url);
         }
@@ -908,6 +911,13 @@ class Launcher
                 OpenPapersDirectory(requestId);
             return;
         }
+        if (LauncherCore.JsonString(payload, "type") == LauncherCore.EndNotePickerRequestType)
+        {
+            string requestId = LauncherCore.JsonString(payload, "requestId");
+            if (payload.Count == 2 && LauncherCore.IsValidRequestId(requestId))
+                form.BeginInvoke(new Action(() => OpenEndNotePicker(requestId)));
+            return;
+        }
         string error;
         InstallRequest request = LauncherCore.ParseInstallRequest(json, out error);
         if (request == null)
@@ -961,18 +971,55 @@ class Launcher
             ok ? "" : "open-directory-failed", error);
     }
 
+    static void OpenEndNotePicker(string requestId)
+    {
+        const string resultType = LauncherCore.EndNotePickerResultType;
+        if (endNotePickerOpen || closing || installStarted)
+        {
+            PostWebMessageResult(resultType, requestId, false, "picker-busy", "当前无法打开文件选择窗口，请稍后重试");
+            return;
+        }
+
+        endNotePickerOpen = true;
+        try
+        {
+            // Run after WebMessageReceived returns. The native modal owns a nested message loop.
+            string path = SelectEndNoteFile(form);
+            PostWebMessageResult(resultType, requestId, true, "", "", path);
+        }
+        catch (Exception ex)
+        {
+            Log("open EndNote picker failed: " + ex.Message);
+            PostWebMessageResult(resultType, requestId, false, "picker-failed",
+                "无法打开文件选择窗口，请填写 .enl 文件的完整路径");
+        }
+        finally { endNotePickerOpen = false; }
+    }
+
+    internal static string SelectEndNoteFile(Form owner)
+    {
+        using (OpenFileDialog picker = new OpenFileDialog())
+        {
+            picker.Title = "选择 EndNote 文献库";
+            picker.Filter = "EndNote 文献库 (*.enl)|*.enl";
+            picker.RestoreDirectory = true;
+            return picker.ShowDialog(owner) == DialogResult.OK ? picker.FileName : "";
+        }
+    }
+
     static void PostInstallResult(string requestId, bool ok, string code, string message)
     {
         PostWebMessageResult(LauncherCore.InstallResultType, requestId, ok, code, message);
     }
 
-    static void PostWebMessageResult(string type, string requestId, bool ok, string code, string message)
+    static void PostWebMessageResult(string type, string requestId, bool ok, string code, string message,
+        string path = null)
     {
         try
         {
             if (webView == null || webView.CoreWebView2 == null) return;
             webView.CoreWebView2.PostWebMessageAsJson(
-                LauncherCore.WebMessageResultJson(type, requestId, ok, code, message));
+                LauncherCore.WebMessageResultJson(type, requestId, ok, code, message, path));
             Log(type + " posted: request=" + requestId + " ok=" + ok + " code=" + code);
         }
         catch (Exception ex)

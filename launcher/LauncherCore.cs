@@ -44,6 +44,8 @@ public static class LauncherCore
     public const string InstallResultType = "paperlibrary:install.result";
     public const string PapersDirectoryRequestType = "paperlibrary:papers-directory.request";
     public const string PapersDirectoryResultType = "paperlibrary:papers-directory.result";
+    public const string EndNotePickerRequestType = "paperlibrary:endnote-picker.request";
+    public const string EndNotePickerResultType = "paperlibrary:endnote-picker.result";
     public const int InstallLockStaleMinutes = 30;
 
     // ---------- JSON helpers ----------
@@ -181,7 +183,8 @@ public static class LauncherCore
         return Regex.IsMatch(requestId, @"\A[A-Za-z0-9._:-]{1,128}\z");
     }
 
-    public static string WebMessageResultJson(string type, string requestId, bool ok, string code, string message)
+    public static string WebMessageResultJson(string type, string requestId, bool ok, string code, string message,
+        string path = null)
     {
         Dictionary<string, object> payload = new Dictionary<string, object>();
         payload["type"] = type;
@@ -189,6 +192,7 @@ public static class LauncherCore
         payload["ok"] = ok;
         payload["code"] = code ?? "";
         payload["message"] = message ?? "";
+        if (path != null) payload["path"] = path;
         return CreateSerializer().Serialize(payload);
     }
 

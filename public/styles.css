@@ -3789,7 +3789,10 @@ html[data-theme="night"] .notice-actions .btn.primary {
 .endnote-link:hover, .endnote-link[aria-current="page"] { background: var(--surface-3); color: var(--accent-text); }
 .endnote-dialog { width: min(680px, calc(100vw - 24px)); max-height: 85vh; overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--surface); }
 .endnote-dialog::backdrop { background: rgb(0 0 0 / 46%); }
+.endnote-form { padding: 0; margin: 0; min-width: 0; border: 0; }
 .endnote-form .input { flex: 1 1 210px; min-width: 0; }
+.endnote-picker-status:not(:empty) { margin-top: 9px; }
+.endnote-picker-status:focus { outline: none; }
 .endnote-source { display: grid; gap: 7px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
 .endnote-path { overflow-wrap: anywhere; }
 .endnote-copy-set { margin: 8px 0 0; }
