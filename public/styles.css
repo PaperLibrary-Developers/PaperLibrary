@@ -3128,18 +3128,18 @@ html[data-theme="night"] .notice-actions .btn.primary {
   --settings-edge: clamp(30px, 6%, 46px);
   --settings-gap: 18px;
   --settings-motion: 330ms cubic-bezier(.22, .61, .36, 1);
-  --settings-pane-height: clamp(320px, calc(100dvh - 209px), 1080px);
+  --settings-pane-max-height: clamp(320px, calc(100dvh - 209px), 1080px);
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
 }
-.settings-deck[data-has-detail] { height: var(--settings-pane-height); }
 .settings-pane {
-  position: absolute;
-  top: 0;
-  bottom: 0;
+  grid-area: 1 / 1;
+  position: relative;
   min-width: 0;
+  max-height: var(--settings-pane-max-height);
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--border);
@@ -3150,10 +3150,8 @@ html[data-theme="night"] .notice-actions .btn.primary {
     transform var(--settings-motion), opacity var(--settings-motion), visibility var(--settings-motion);
 }
 .settings-menu {
-  position: relative;
   z-index: 1;
   width: 100%;
-  max-height: var(--settings-pane-height);
   left: 0;
   padding: clamp(8px, 2cqi, 16px);
   background: color-mix(in srgb, var(--bg) 73%, var(--surface));
@@ -3172,6 +3170,7 @@ html[data-theme="night"] .notice-actions .btn.primary {
   opacity: 1;
   visibility: visible;
 }
+.settings-deck:not([data-has-detail]) .settings-detail { contain: size; }
 .settings-deck[data-front="menu"] .settings-menu { z-index: 2; }
 .settings-deck[data-front="menu"] .settings-detail { z-index: 1; }
 .settings-edge {
@@ -3204,6 +3203,12 @@ html[data-theme="night"] .notice-actions .btn.primary {
   from { opacity: 0; }
 }
 @container settings (width < 960px) {
+  /* 叠放时由前页撑起高度，后页和页边沿用同一行的高度。 */
+  .settings-deck[data-front="menu"] .settings-detail,
+  .settings-deck[data-front="detail"] .settings-menu {
+    contain: size;
+    align-self: stretch;
+  }
   .settings-deck[data-front="menu"] .settings-menu,
   .settings-deck[data-front="detail"] .settings-detail {
     animation: settings-pane-forward var(--settings-motion) both;
