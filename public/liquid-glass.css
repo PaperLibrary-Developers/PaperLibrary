@@ -362,13 +362,13 @@ html[data-skin="glass"] :is(.read-tab.active, .am-tab.on, .pdf-doc-tab, .fld-hom
   box-shadow: inset 0 1px 0 var(--glass-button-rim), var(--shadow-1);
 }
 
-html[data-skin="glass"] :is(.tag.clickable, .card-folder, .fig-status) {
+html[data-skin="glass"] :is(button.tag, .card-folder, .fig-status) {
   border-radius: 999px;
   background-image: linear-gradient(170deg, var(--glass-button-highlight), transparent 74%);
   box-shadow: inset 0 1px 0 var(--glass-button-rim);
 }
 
-html[data-skin="glass"] .tag.clickable {
+html[data-skin="glass"] button.tag {
   border: 1px solid var(--glass-line);
 }
 
@@ -425,7 +425,10 @@ html[data-skin="glass"] :is(.tag-suggest-item, .more-item):is(:hover, :focus-vis
   box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 0 var(--glass-button-rim);
 }
 
-html[data-skin="glass"] .more-item:focus-visible { outline-offset: -2px; }
+html[data-skin="glass"] .more-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 html[data-skin="glass"] .fld-panel { border-radius: 22px; }
 
 html[data-skin="glass"] .fld-panel :is(.fld-head, .fld-right, .fld-foot) {
