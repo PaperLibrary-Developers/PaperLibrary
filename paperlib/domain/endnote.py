@@ -1,4 +1,4 @@
-"""EndNote sources and projects, without writes to the original EndNote library."""
+"""EndNote sources, groups and local PDF copies."""
 from __future__ import annotations
 
 import copy
@@ -22,7 +22,7 @@ class EndNote:
     def __init__(self, services, *, interval=15):
         self.services = services
         self.store = services.db
-        self.state = json.loads(self.store.repo.meta_get("endnote", '{"sources":{},"projects":{}}'))
+        self.state = json.loads(self.store.repo.meta_get("endnote", '{"sources":{}}'))
         self.interval = interval
         self._lock = threading.RLock()
         self._index = {}
@@ -31,18 +31,12 @@ class EndNote:
         self._wake = threading.Event()
         self._worker = None
 
-    def _save(self, *, sources=None, projects=None, cards=()):
-        updated = dict(self.state)
-        if sources is not None:
-            updated["sources"] = sources
-        if projects is not None:
-            updated["projects"] = projects
+    def _save_source(self, source, *, cards=()):
+        sources = dict(self.state["sources"], **{source["id"]: source})
+        updated = dict(self.state, sources=sources)
         if updated != self.state or cards:
             self.store.upsert_papers(cards, metadata={"endnote": json.dumps(updated, ensure_ascii=False)})
             self.state = updated
-
-    def _save_source(self, source, *, cards=()):
-        self._save(sources=dict(self.state["sources"], **{source["id"]: source}), cards=cards)
 
     def get_source(self, source_id):
         source = self.state["sources"].get(source_id)
@@ -57,13 +51,14 @@ class EndNote:
             prefs = set(source.get("copyGroups", []))
             groups = [{"id": group_set["id"], "name": group_set["name"], "groups": [
                 {"id": group["id"], "name": group["name"], "count": len(group["papers"]),
+                 "total": group.get("total", len(group["papers"])),
                  "copy": group["id"] in prefs} for group in group_set["groups"]]}
                 for group_set in source.get("sets", [])]
             entry = {key: source[key] for key in ("id", "path", "name", "connected", "lastSyncedAt", "error")}
-            sources.append(dict(entry, sets=groups, count=len(source.get("active", []))))
-        projects = [{"id": p["id"], "name": p["name"], "count": len(p["papers"])}
-                    for p in state["projects"].values()]
-        return {"sources": sources, "projects": projects}
+            count = len(source.get("active", []))
+            hidden = source.get("hiddenCount", len(source.get("hidden", [])))
+            sources.append(dict(entry, sets=groups, count=count, total=source.get("total", count + hidden), hidden=hidden))
+        return {"sources": sources}
 
     @staticmethod
     def _library_path(value):
@@ -90,10 +85,10 @@ class EndNote:
             source = self.get_source(source_id)
             if action == "disconnect":
                 self._save_source(dict(source, connected=False, error=""))
-            elif action == "sync":
+            elif action in ("sync", "restore"):
                 if not source["connected"]:
                     raise EndNoteReadError("请先重新连接该 EndNote 库")
-                self._refresh(source)
+                self._refresh(source, restore_hidden=action == "restore")
             elif action in ("reconnect", "relocate"):
                 path = self._library_path(options.get("path")) if action == "relocate" else source["path"]
                 if any(s["id"] != source_id and os.path.normcase(s["path"]) == os.path.normcase(path)
@@ -105,7 +100,8 @@ class EndNote:
                 self._apply(dict(source, path=path, name=Path(path).stem, connected=True), snapshot)
             elif action == "copy":
                 group_id = options.get("group")
-                self.collection_ids(source_id + ":" + str(group_id))
+                if not any(g["id"] == group_id for gs in source["sets"] for g in gs["groups"]):
+                    raise EndNoteReadError("找不到该 EndNote 分组")
                 selected = set(source.get("copyGroups", []))
                 if options.get("enabled") is True:
                     selected.add(group_id)
@@ -147,9 +143,11 @@ class EndNote:
                             self._index[pid] = source_id
 
             sets = [{"id": gs["id"], "name": gs["name"], "groups": [
-                {"id": group["id"], "name": group["name"], "papers": [mapped[r] for r in group["records"] if r in mapped]}
+                {"id": group["id"], "name": group["name"], "total": len(group["records"]),
+                 "papers": [mapped[r] for r in group["records"] if r in mapped]}
                 for group in gs["groups"]]} for gs in snapshot["sets"]]
             updated = dict(source, identity=snapshot["identity"], files=files, active=list(mapped.values()), available=available,
+                           total=len(records), hiddenCount=len(records.keys() & hidden),
                            sets=sets, error="", lastSyncedAt=source.get("lastSyncedAt") or now_iso())
             if changes or updated != self.state["sources"].get(source_id):
                 updated["lastSyncedAt"] = now_iso()
@@ -159,12 +157,12 @@ class EndNote:
         self._wake.set()
         return source_id
 
-    def _refresh(self, source):
+    def _refresh(self, source, *, restore_hidden=False):
         try:
             snapshot = read_library(source["path"])
             if source["identity"] and snapshot["identity"] != source["identity"]:
                 raise EndNoteReadError("原位置出现了另一个库，请重新定位原库")
-            self._apply(source, snapshot)
+            self._apply(dict(source, hidden=[]) if restore_hidden else source, snapshot)
         except (EndNoteReadError, OSError) as exc:
             self._save_source(dict(source, error=str(exc)))
 
@@ -188,11 +186,14 @@ class EndNote:
 
     def hide(self, paper):
         entry = paper.get("endnote")
+        if not entry:
+            return
         with self._lock:
             pid = paper["id"]
-            sources = dict(self.state["sources"])
-            source = copy.deepcopy(sources.get(entry["sourceId"])) if entry else None
+            source = copy.deepcopy(self.state["sources"].get(entry["sourceId"]))
             if source:
+                if pid in source["active"] and "hiddenCount" in source:
+                    source["hiddenCount"] += 1
                 source["hidden"] = list(dict.fromkeys([*source["hidden"], entry["recordId"]]))
                 source["files"].pop(pid, None)
                 source["active"] = [value for value in source["active"] if value != pid]
@@ -200,18 +201,11 @@ class EndNote:
                 for group_set in source["sets"]:
                     for group in group_set["groups"]:
                         group["papers"] = [value for value in group["papers"] if value != pid]
-                sources[source["id"]] = source
-            projects = {project_id: dict(project, papers=[p for p in project["papers"] if p != pid])
-                        for project_id, project in self.state["projects"].items()}
-            self._save(sources=sources, projects=projects)
+                self._save_source(source)
 
     def collection_ids(self, value):
         source_id, colon, group_id = value.partition(":")
-        if not colon:
-            project = self.state["projects"].get(value)
-            if project is not None:
-                return set(project["papers"])
-        else:
+        if colon:
             source = self.get_source(source_id)
             if group_id == "all":
                 return set(source["active"])
@@ -221,39 +215,7 @@ class EndNote:
                 for group in group_set["groups"]:
                     if group["id"] == group_id:
                         return set(group["papers"])
-        raise EndNoteReadError("找不到该 EndNote 分组或项目")
-
-    def project(self, project_id, action, *, name="", ids=()):
-        with self._lock:
-            projects = dict(self.state["projects"])
-            if action == "create":
-                project_id = uid()
-                project = {"id": project_id, "papers": []}
-            else:
-                if project_id not in projects:
-                    raise EndNoteReadError("找不到该项目")
-                project = dict(projects[project_id])
-            if action in ("create", "rename"):
-                name = str(name or "").strip()
-                if not name or len(name) > 100:
-                    raise EndNoteReadError("请输入 1 至 100 字的项目名")
-                project["name"] = name
-            elif action in ("add", "remove"):
-                if not isinstance(ids, list) or not all(isinstance(pid, str) for pid in ids):
-                    raise EndNoteReadError("请选择文献")
-                if action == "add":
-                    project["papers"] = list(dict.fromkeys([*project["papers"], *(pid for pid in ids if self.store.find_paper(pid))]))
-                else:
-                    removed = set(ids)
-                    project["papers"] = [pid for pid in project["papers"] if pid not in removed]
-            elif action != "delete":
-                raise EndNoteReadError("未知的项目操作")
-            if action == "delete":
-                projects.pop(project_id)
-            else:
-                projects[project_id] = project
-            self._save(projects=projects)
-            return project_id
+        raise EndNoteReadError("找不到该 EndNote 分组")
 
     def _copy_pdf(self, paper, source_path):
         base = sanitize_file_name(Path(source_path).stem, 70) or "paper"

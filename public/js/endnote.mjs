@@ -1,8 +1,7 @@
 import { api } from './api.mjs'
-import { go } from './shell/app-api.mjs'
-import { h, toast, confirmDialog } from './util.mjs'
+import { h, toast } from './util.mjs'
 
-let state = { sources: [], projects: [] }
+let state = { sources: [] }
 let inflight
 let pollStarted = false
 const expanded = new Map()
@@ -10,7 +9,7 @@ const expanded = new Map()
 export function refreshCollections () {
   if (!inflight) {
     inflight = api.listEndNote().then(next => {
-      const updated = { sources: next.sources || [], projects: next.projects || [] }
+      const updated = { sources: next.sources || [] }
       if (JSON.stringify(updated) !== JSON.stringify(state)) {
         state = updated
         document.dispatchEvent(new Event('collections:changed'))
@@ -32,6 +31,10 @@ function collectionLink (id, text, count) {
     title: text, 'data-collection': id
   }, label, count == null ? null : h('span.fld-count', String(count)))
   return link
+}
+
+function collectionCount (item) {
+  return item.total > item.count ? `${item.count}/${item.total}` : item.count
 }
 
 function fold (key, title, children, defaultOpen) {
@@ -56,14 +59,12 @@ export function collectionSidebar () {
   }
   function render () {
     root.replaceChildren(
-      h('div.endnote-side-heading', h('strong', '项目'), button('＋', createProject, { 'aria-label': '新建项目' })),
-      ...state.projects.map(project => collectionLink(project.id, project.name, project.count)),
       h('div.endnote-side-heading', h('strong', 'EndNote'),
         h('a.btn.sm', { href: '#/settings?panel=endnote', 'aria-label': '管理 EndNote 库' }, '管理')),
       ...state.sources.map(source => fold(source.id, source.name + (source.connected ? '' : '（已断开）'), [
-        collectionLink(source.id + ':all', '全部文献', source.count),
+        collectionLink(source.id + ':all', '全部文献', collectionCount(source)),
         ...source.sets.map(set => fold(source.id + ':' + set.id, set.name,
-          set.groups.map(group => collectionLink(source.id + ':' + group.id, group.name, group.count)), false))
+          set.groups.map(group => collectionLink(source.id + ':' + group.id, group.name, collectionCount(group))), false))
       ], true))
     )
     markActive()
@@ -79,41 +80,14 @@ export function collectionSidebar () {
   return root
 }
 
-function dialog (title, body, actions) {
+function dialog (title, body) {
   const node = h('dialog.endnote-dialog', { 'aria-label': title }, h('div.fld-head',
     h('div.fld-title', title), button('关闭', () => node.close())),
-  h('div.fld-body', body), actions ? h('div.fld-foot', actions) : null)
+  h('div.fld-body', body))
   document.body.appendChild(node)
   node.addEventListener('close', () => node.remove(), { once: true })
   node.showModal()
   return node
-}
-
-function nameDialog (title, initial, save) {
-  const input = h('input.input', { 'aria-label': '项目名称', maxlength: '100', value: initial, autofocus: true })
-  const form = h('form.endnote-form', input, h('button.btn.sm.primary', { type: 'submit' }, '保存'))
-  const node = dialog(title, form)
-  form.addEventListener('submit', async event => {
-    event.preventDefault()
-    const value = input.value.trim()
-    if (!value) return toast('请输入项目名称', 'warn')
-    const submit = form.querySelector('button')
-    submit.disabled = true
-    try {
-      await save(value)
-      node.close()
-    } catch (err) {
-      toast(err.message, 'error')
-    } finally { submit.disabled = false }
-  })
-}
-
-function createProject () {
-  nameDialog('新建项目', '', async name => {
-    const result = await api.createProject(name)
-    await refreshCollections()
-    go('all', { collection: result.id })
-  })
 }
 
 function pathDialog (title, submitLabel, save) {
@@ -155,6 +129,7 @@ export function endNoteSettings (signal) {
       const error = response.sources.find(item => item.id === source.id)?.error
       if (error) toast(error, 'error')
       else if (action === 'sync') toast('同步完成')
+      else if (action === 'restore') toast('已恢复隐藏题录')
     } catch (err) { toast(err.message, 'error') }
     finally { pending = false; render() }
   }
@@ -169,10 +144,12 @@ export function endNoteSettings (signal) {
     return h('section.endnote-source',
       h('div.endnote-source-title', h('strong', source.name), h('span.badge', source.connected ? '已连接' : '已断开')),
       h('div.hint.endnote-path', source.path),
-      h('div.hint', `${source.count} 条题录` + (source.lastSyncedAt ? ` · 最近同步 ${new Date(source.lastSyncedAt).toLocaleString()}` : '')),
+      h('div.hint', `EndNote 共 ${source.total} 条题录` + (source.hidden ? ` · Nexus 显示 ${source.count} 条，隐藏 ${source.hidden} 条` : '') +
+        (source.lastSyncedAt ? ` · 最近同步 ${new Date(source.lastSyncedAt).toLocaleString()}` : '')),
       source.error ? h('div.hint', { role: 'status' }, source.error) : null,
       h('div.endnote-actions',
         source.connected ? button('立即同步', () => run(source, 'sync')) : null,
+        source.connected && source.hidden ? button('恢复已隐藏题录', () => run(source, 'restore')) : null,
         source.connected ? button('断开', () => run(source, 'disconnect')) : button('重新连接', () => run(source, 'reconnect')),
         button('重新定位', () => pathDialog('定位同一个 EndNote 库', '连接', path => api.updateEndNote(source.id, { action: 'relocate', path })))),
       h('details', { open: expanded.get('copy:' + source.id) || false, ontoggle: event => expanded.set('copy:' + source.id, event.currentTarget.open) },
@@ -187,40 +164,8 @@ export function endNoteSettings (signal) {
   return h('div', button('连接 EndNote 库', () => pathDialog('连接 EndNote 库', '连接', api.connectEndNote)), list)
 }
 
-export async function addPapersToProject (ids) {
-  try {
-    const { projects } = await refreshCollections()
-    if (!projects.length) {
-      nameDialog('新建项目并加入文献', '', async name => {
-        const { id } = await api.createProject(name)
-        await api.updateProject(id, { action: 'add', ids })
-        await refreshCollections()
-        toast('已加入项目')
-      })
-      return
-    }
-    const options = projects.map(project => h('label.endnote-copy-choice',
-      h('input', { type: 'checkbox', value: project.id }), h('span', project.name)))
-    const submit = button('加入项目', async () => {
-      const checked = [...node.querySelectorAll('input:checked')]
-      if (!checked.length) return toast('请选择项目', 'warn')
-      submit.disabled = true
-      try {
-        for (const choice of checked) await api.updateProject(choice.value, { action: 'add', ids })
-        await refreshCollections()
-        node.close()
-        toast('已加入项目')
-      } catch (err) { toast(err.message, 'error') }
-      finally { submit.disabled = false }
-    })
-    const node = dialog('加入项目', h('div', options), submit)
-  } catch (err) { toast(err.message, 'error') }
-}
-
-export function getCollection (id) {
+function getCollection (id) {
   if (!id) return null
-  const project = state.projects.find(project => project.id === id)
-  if (project) return { ...project, project: true }
   const [sourceId, groupId] = id.split(':')
   const source = state.sources.find(source => source.id === sourceId)
   if (!source) return null
@@ -235,43 +180,5 @@ export function getCollection (id) {
 export function collectionHeader (id) {
   const info = getCollection(id)
   if (!info) return null
-  return h('div.endnote-view-head', h('h1', info.name), info.project ? h('div.endnote-actions',
-    button('文献关系图', () => openProjectMap(info)),
-    button('重命名项目', () => nameDialog('重命名项目', info.name, async name => {
-      await api.updateProject(id, { action: 'rename', name })
-      await refreshCollections()
-    })),
-    button('删除项目', async () => {
-      if (!await confirmDialog({ title: '删除项目', body: '项目中的文献和读书笔记会继续保存在文献库。' })) return
-      try {
-        await api.updateProject(id, { action: 'delete' })
-        await refreshCollections()
-        go('all')
-      } catch (err) { toast(err.message, 'error') }
-    })) : null)
-}
-
-async function openProjectMap (project) {
-  try {
-    const res = await api.listPapers({ collection: project.id, all: true })
-    const buckets = new Map()
-    for (const paper of res.items) {
-      const tags = paper.tags?.length ? paper.tags : ['未标注主题']
-      for (const tag of tags) {
-        if (!buckets.has(tag)) buckets.set(tag, [])
-        buckets.get(tag).push(paper)
-      }
-    }
-    const map = h('div.project-map', h('strong.project-map-root', project.name))
-    for (const [tag, papers] of buckets) {
-      map.appendChild(h('section.project-map-branch', h('h3', tag), h('div.project-map-papers',
-        ...papers.map(paper => h('div.project-map-item',
-          h('a', { href: '#/paper/' + encodeURIComponent(paper.id), onclick: () => node.close() }, paper.title),
-          paper.notesLength ? h('a', { href: '#/paper/' + encodeURIComponent(paper.id) + '?notes=1',
-            onclick: () => node.close() }, '读书笔记') : null,
-          paper.hasPdf ? h('a', { href: api.pdfUrl(paper.id), target: '_blank', rel: 'noopener' }, 'PDF') : null)))))
-    }
-    if (!buckets.size) map.appendChild(h('div.hint', '项目里还没有文献。'))
-    const node = dialog('按标签查看项目文献', map)
-  } catch (err) { toast(err.message, 'error') }
+  return h('div.endnote-view-head', h('h1', info.name))
 }

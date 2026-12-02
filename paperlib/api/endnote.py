@@ -1,4 +1,4 @@
-"""Local EndNote connections and mixed-source project endpoints."""
+"""Local EndNote connection endpoints."""
 from __future__ import annotations
 
 import os
@@ -43,19 +43,6 @@ def update(ctx):
     except (EndNoteReadError, OSError, RuntimeError, TypeError) as exc:
         return ctx.fail(400, str(exc))
     return ctx.json(200, {"ok": True, **ctx.services.endnote.list()})
-
-
-def project(ctx):
-    body = ctx.read_json() or {}
-    if not isinstance(body, dict):
-        return ctx.fail(400, "请求必须是对象")
-    project_id = ctx.params.get("id")
-    try:
-        result = ctx.services.endnote.project(project_id, body.get("action") if project_id else "create",
-                                              name=body.get("name"), ids=body.get("ids", []))
-    except EndNoteReadError as exc:
-        return ctx.fail(400, str(exc))
-    return ctx.json(200, {"ok": True, "id": result, "projects": ctx.services.endnote.list()["projects"]})
 
 
 def pick(ctx):

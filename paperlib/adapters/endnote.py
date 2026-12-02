@@ -40,6 +40,9 @@ def _groups(db, active_ids):
     groups = {}
     for spec, members in db.execute("SELECT spec, members FROM groups ORDER BY group_id"):
         group = ET.fromstring(spec)
+        # EndNote writes its Online Search favorites into this same table.
+        if any(rule.text == "TYPE;6" for rule in group.findall("rules/rule")):
+            continue
         group_id = group.findtext("ids/id")
         name = group.findtext("ids/name")
         if not group_id or not name or group_id in groups:
@@ -97,8 +100,9 @@ def read_library(path):
         raise EndNoteReadError("找不到与 .enl 同名的 .Data 目录")
 
     try:
-        with library.open("rb") as handle:
-            database = library if handle.read(16) == b"SQLite format 3\x00" else sidecar
+        # EndNote can update the .Data database while the .enl still holds an older
+        # snapshot. Use the live database as a unit for records, groups and links.
+        database = sidecar if sidecar.is_file() else library
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.5)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only = ON")

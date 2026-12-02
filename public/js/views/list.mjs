@@ -5,7 +5,7 @@ import { api } from '../api.mjs'
 import { getState } from '../state/store.mjs'
 import { applyQueryFromUrl, effectiveQuery, filterByTag, go, queryToParams, refreshMeta, rememberTitles, setHash } from '../shell/app-api.mjs'
 import * as foldersUi from '../folders.mjs'
-import { addPapersToProject, collectionHeader, getCollection, refreshCollections } from '../endnote.mjs'
+import { collectionHeader, refreshCollections } from '../endnote.mjs'
 
   const { h, toast, confirmDialog } = util
   const { paperCard, paperRow } = components
@@ -480,8 +480,7 @@ import { addPapersToProject, collectionHeader, getCollection, refreshCollections
           }
         }
         if (q.collection && !hasExtraFilter(q)) {
-          results.replaceChildren(h('div.empty', h('div.big', '这个列表里还没有文献'),
-            getCollection(q.collection)?.project ? h('p', '从文献详情或批量操作选择「加入项目」。') : null))
+          results.replaceChildren(h('div.empty', h('div.big', '这个分组里还没有文献')))
           return
         }
         results.replaceChildren(h('div.empty',
@@ -647,17 +646,6 @@ import { addPapersToProject, collectionHeader, getCollection, refreshCollections
             } catch (err) { toast(err.message, 'error') }
           }
         }),
-        action('加入项目', { run: () => addPapersToProject([...selected]) }),
-        getCollection(state.query.collection)?.project ? action('从项目移除', {
-          run: async () => {
-            try {
-              await api.updateProject(state.query.collection, { action: 'remove', ids: [...selected] })
-              selected.clear()
-              await refreshCollections()
-              await load()
-            } catch (err) { toast(err.message, 'error') }
-          }
-        }) : null,
         action('★ 收藏', {
           title: '把选中的文献加入收藏（再点一次可取消）',
           run: async () => {

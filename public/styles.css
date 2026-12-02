@@ -3657,9 +3657,3 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
 .endnote-research-notes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 2px; }
 .endnote-view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0; }
 .endnote-view-head h1 { font-size: 20px; margin: 0; }
-.project-map { display: grid; gap: 8px; }
-.project-map-root { justify-self: start; border-radius: 6px; background: var(--surface-3); padding: 7px 12px; }
-.project-map-branch { border-inline-start: 2px solid var(--border); padding-inline-start: 12px; margin-inline-start: 13px; }
-.project-map-branch h3 { margin: 4px 0; font-size: 14px; }
-.project-map-papers { display: grid; gap: 4px; }
-.project-map-item { display: flex; flex-wrap: wrap; gap: 8px; padding: 5px 8px; border-radius: 5px; background: var(--surface-2); }

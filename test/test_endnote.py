@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
 import struct
 import time
@@ -74,7 +75,7 @@ class EndNoteIntegrationTest(unittest.TestCase):
     def source_action(self, source_id, action, **extra):
         return self.call("POST", f"/api/endnote/{source_id}", dict(action=action, **extra))
 
-    def test_shared_original_project_notes_and_local_copy(self):
+    def test_shared_original_group_notes_and_local_copy(self):
         source_hash = self.lib.read_bytes()
         source = self.connect(self.lib)
         catalyst, no_pdf = sorted(self.items(source + ":cat"), key=lambda paper: paper["title"])
@@ -86,12 +87,8 @@ class EndNoteIntegrationTest(unittest.TestCase):
         self.assertEqual(self.fx.store.original_pdf_path(self.fx.store.find_paper(pid)), str(self.pdf))
         self.assertFalse(list(self.fx.store.papers_dir.rglob("*.pdf")))
 
-        local = self.call("POST", "/api/papers", {"title": "Nexus local record"})["paper"]
-        project = self.call("POST", "/api/projects", {"name": "Catalysis mixture"})["id"]
-        self.call("POST", f"/api/projects/{project}", {"action": "add", "ids": [pid, local["id"]]})
         self.call("PUT", f"/api/papers/{pid}", {"notes": "Nexus reading note"})
-        self.assertEqual({p["id"] for p in self.items(project)}, {pid, local["id"]})
-        self.assertEqual(self.items(project, q="reading note")[0]["id"], pid)
+        self.assertEqual(self.items(source + ":cat", q="reading note")[0]["id"], pid)
         result = self.call("GET", f"/api/papers/{pid}")["paper"]
         self.assertEqual(result["endnote"]["notes"], "Source research note")
         self.assertEqual(result["notes"], "Nexus reading note")
@@ -106,7 +103,65 @@ class EndNoteIntegrationTest(unittest.TestCase):
         self.source_action(source, "disconnect")
         self.pdf.rename(self.pdf.with_name("temporarily-unavailable.pdf"))
         self.assertEqual(self.fx.call("GET", f"/api/papers/{pid}/pdf")[2], PDF)
-        self.assertEqual(len(self.items(project)), 2)
+        self.assertEqual(len(self.items(source + ":cat")), 2)
+
+    def test_active_sidecar_syncs_new_group_and_all_records_while_enl_stays_stale(self):
+        with closing(sqlite3.connect(self.lib)) as db, db:
+            db.executemany("INSERT INTO refs (id, title) VALUES (?,?)", ((i, f"Reference {i}") for i in range(3, 15)))
+        sidecar = self.lib.with_suffix(".Data") / "sdb/sdb.eni"
+        sidecar.parent.mkdir()
+        shutil.copyfile(self.lib, sidecar)
+        source = self.connect(self.lib)
+        self.assertEqual(len(self.items(source + ":all")), 14)
+        previous_id = self.items(source + ":fund")[0]["id"]
+
+        self.fx.services.endnote.interval = 0.05
+        self.fx.services.endnote.start()
+        self.addCleanup(self.fx.services.endnote.stop)
+        with closing(sqlite3.connect(sidecar)) as writer:
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.executemany("INSERT INTO refs (id, title) VALUES (?,?)", ((i, f"Reference {i}") for i in range(15, 45)))
+            writer.execute("INSERT INTO groups VALUES (3,?,?)", (
+                '<group><ids><id>preprints</id><name>预印本</name></ids></group>'.encode(), members(*range(1, 45))))
+            writer.execute("INSERT INTO groups VALUES (4,?,?)", (
+                b'<group><ids><id>pubmed</id><name>PubMed</name></ids><rules><rule>TYPE;6</rule></rules></group>', members()))
+            writer.execute("UPDATE misc SET value=? WHERE code=17", (
+                b'<groupset><ids><id>set</id><name>Research</name></ids><members><member>cat</member>'
+                b'<member>fund</member><member>preprints</member></members></groupset>',))
+            writer.commit()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                sources = self.call("GET", "/api/endnote")["sources"]
+                if sources[0]["count"] == 44:
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail("active EndNote sidecar did not update")
+            self.assertEqual({g["name"]: g["count"] for g in sources[0]["sets"][0]["groups"]}["预印本"], 44)
+            self.assertNotIn("PubMed", {g["name"] for gs in sources[0]["sets"] for g in gs["groups"]})
+            self.assertEqual(len(self.items(source + ":preprints")), 44)
+            self.assertIn(previous_id, {paper["id"] for paper in self.items(source + ":preprints")})
+        with closing(sqlite3.connect(self.lib)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM refs").fetchone()[0], 14)
+
+    def test_project_routes_are_retired(self):
+        self.assertEqual(self.fx.json("POST", "/api/projects", {"name": "Retired"})[0], 404)
+        self.assertNotIn("projects", self.call("GET", "/api/endnote"))
+
+    def test_hidden_counts_are_visible_and_restoring_preserves_group_identity(self):
+        source = self.connect(self.lib)
+        pid = self.items(source + ":fund")[0]["id"]
+        self.call("DELETE", f"/api/papers/{pid}")
+        state = self.source_action(source, "sync")["sources"][0]
+        self.assertEqual((state["count"], state["total"], state["hidden"]), (1, 2, 1))
+        fund = state["sets"][0]["groups"][1]
+        self.assertEqual((fund["count"], fund["total"]), (0, 1))
+        self.assertEqual(self.items(source + ":fund"), [])
+
+        state = self.source_action(source, "restore")["sources"][0]
+        self.assertEqual((state["count"], state["total"], state["hidden"]), (2, 2, 0))
+        self.assertEqual(self.items(source + ":fund")[0]["id"], pid)
+        self.assertEqual(self.items(source + ":cat", q="catalyst")[0]["id"], pid)
 
     def test_disconnected_library_preserves_sync_state_and_relocates(self):
         source = self.connect(self.lib)
@@ -193,6 +248,6 @@ class EndNoteIntegrationTest(unittest.TestCase):
         example.write_bytes((example.with_suffix(".Data") / "sdb/sdb.eni").read_bytes())
         data = read_library(example)
         groups = {group["name"]: set(group["records"]) for gs in data["sets"] for group in gs["groups"]}
-        self.assertEqual(len(groups), 16)
+        self.assertEqual(len(groups), 12)
         self.assertEqual(len(groups["Corvids"] & groups["Parrots"]), 6)
         self.assertEqual(sum(Path(path).is_file() for rec in data["records"].values() for path in rec["paths"]), 2)

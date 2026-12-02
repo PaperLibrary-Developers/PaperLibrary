@@ -5,7 +5,6 @@ import { api } from '../../api.mjs'
 import { getState } from '../../state/store.mjs'
 import { filterByTag, go, refreshMeta, render } from '../../shell/app-api.mjs'
 import * as foldersUi from '../../folders.mjs'
-import { addPapersToProject } from '../../endnote.mjs'
 
 const { h, typeLabel, authorsText, relTime, formatDate } = util
 const { starsNode, folderGlyph } = components
@@ -327,7 +326,6 @@ export function buildDetailHeaderAndMeta ({
           if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
         }
       }, '📄 查看 PDF') : null,
-      h('button.btn.sm', { type: 'button', onclick: () => addPapersToProject([paper.id]) }, '加入项目'),
       buildFigureButton(),
       h('button.btn.sm', {
         type: 'button',

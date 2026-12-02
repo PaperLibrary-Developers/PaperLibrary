@@ -253,12 +253,6 @@ async function detailHandler (ctx) {
     meta,
     summaryMod.refsPanel
   ))
-  if (params.get('notes') === '1') requestAnimationFrame(() => {
-    if (!isStale()) {
-      notesPanel.scrollIntoView({ block: 'start' })
-      notesPanel.querySelector('textarea').focus({ preventScroll: true })
-    }
-  })
 
   syncHeight = function () {
     if (window.innerWidth <= 1200) {
