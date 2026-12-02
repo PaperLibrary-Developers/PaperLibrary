@@ -45,8 +45,6 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       toast('读取服务信息失败：' + err.message, 'error')
     }
     if (isStale()) return
-    const libraryStatsText = data => `共 ${data.total ?? 0} 条文献 · ${data.tags ?? 0} 个标签`
-    const libraryStats = h('div.page-sub', libraryStatsText(stats))
 
     /* ---------- 偏好 ---------- */
 
@@ -242,7 +240,6 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
           result = res
           refreshFolders({ revealNew: true, reveal: (res.imported || []).map(item => parentOf(item.file)) })
           await refreshMeta()
-          libraryStats.textContent = libraryStatsText(getState().stats || stats)
         }
         const list = await api.listPapers({ all: true, pageSize: 500 })
         scan = res.scan || {}
@@ -1620,8 +1617,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       { id: 'about', title: '关于', hint: '关于与更新 · 服务与数据', content: [aboutPanel, infoPanel] }
     ], params.get('panel'), ctx.signal)
     outlet.replaceChildren(h('div.content.detail.settings',
-      h('header.settings-head', settingsBackButton(),
-        h('div.settings-head-title', h('h1.page-title', '设置与备份'), libraryStats)),
+      h('header.settings-head', settingsBackButton(), h('h1.page-title', '设置与备份')),
       navigation
     ))
     document.onkeydown = null
