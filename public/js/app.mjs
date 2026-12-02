@@ -533,7 +533,7 @@ const { h, toast, debounce } = util
   function renderTopbar (activePath, activeParams) {
     const onList = isPaperListView(activePath, activeParams)
     // 标签联想下拉：输入 # 之后出现
-    const suggest = h('div.tag-suggest', { id: 'tag-suggest', hidden: true })
+    const suggest = h('div.tag-suggest', { id: 'tag-suggest', role: 'listbox', 'aria-label': '标签建议', hidden: true })
     let suggestItems = []
     let suggestIndex = -1
 
@@ -542,12 +542,16 @@ const { h, toast, debounce } = util
       suggest.replaceChildren()
       suggestItems = []
       suggestIndex = -1
+      search.setAttribute('aria-expanded', 'false')
+      search.removeAttribute('aria-activedescendant')
     }
     function renderSuggest () {
       const built = suggestItems.map((item, idx) =>
         h('button.tag-suggest-item' + (idx === suggestIndex ? '.active' : ''), {
-          type: 'button',
-          onmousedown: ev => { ev.preventDefault(); choose(item.name) }
+          type: 'button', id: 'tag-suggest-option-' + idx, role: 'option',
+          tabindex: -1, 'aria-selected': String(idx === suggestIndex),
+          onmousedown: ev => ev.preventDefault(),
+          onclick: () => choose(item.name)
         },
           h('span', '#' + item.name),
           h('span.n', String(item.count) + ' 条')
@@ -558,6 +562,10 @@ const { h, toast, debounce } = util
       const live = (typeof document.getElementById === 'function' && document.getElementById('tag-suggest')) || suggest
       live.replaceChildren(...built)
       live.hidden = suggestItems.length === 0
+      const liveSearch = document.getElementById('search-input') || search
+      liveSearch.setAttribute('aria-expanded', String(!live.hidden))
+      if (live.hidden) liveSearch.removeAttribute('aria-activedescendant')
+      else liveSearch.setAttribute('aria-activedescendant', 'tag-suggest-option-' + suggestIndex)
       if (live !== suggest) {
         suggest.replaceChildren()
         suggest.hidden = true
@@ -594,6 +602,8 @@ const { h, toast, debounce } = util
       value: state.query.qRaw || state.query.q,
       autocomplete: 'off',
       role: 'combobox',
+      'aria-autocomplete': 'list',
+      'aria-controls': 'tag-suggest',
       'aria-expanded': 'false',
       onkeydown: ev => {
         if (!suggest.hidden && suggestItems.length) {

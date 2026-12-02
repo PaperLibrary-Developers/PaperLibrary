@@ -339,15 +339,36 @@ import { getState } from './state/store.mjs'
   function modal (options) {
     const opts = options || {}
     const signal = opts.signal
+    const returnFocus = document.activeElement
     const overlay = h('div.fld-modal', { role: 'dialog', 'aria-modal': 'true', 'aria-label': opts.title || '文件夹' })
     const panel = h('div.fld-panel' + (opts.wide ? '.fld-panel--wide' : ''))
     const close = () => {
+      const restoreFocus = overlay.contains(document.activeElement) || document.activeElement === document.body
       document.removeEventListener('keydown', onKey, true)
       if (signal) signal.removeEventListener('abort', close)
       overlay.remove()
+      if (restoreFocus && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true })
+      opts.onClose?.()
     }
     const onKey = ev => {
-      if (ev.key !== 'Escape') return
+      if (ev.key !== 'Escape' && ev.key !== 'Tab') return
+      const dialogs = document.querySelectorAll('.fld-modal')
+      if (dialogs[dialogs.length - 1] !== overlay) return
+      if (!overlay.contains(ev.target) && ev.target !== document.body) return
+      if (ev.key === 'Tab') {
+        const controls = [...panel.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+          .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') &&
+            el.getClientRects().length && getComputedStyle(el).visibility === 'visible')
+        const first = controls[0]
+        const last = controls[controls.length - 1]
+        if (!first) return
+        if (!controls.includes(document.activeElement) || document.activeElement === (ev.shiftKey ? first : last)) {
+          ev.preventDefault()
+          const next = ev.shiftKey ? last : first
+          next.focus()
+        }
+        return
+      }
       ev.preventDefault()
       ev.stopImmediatePropagation()
       close()
@@ -355,13 +376,16 @@ import { getState } from './state/store.mjs'
     overlay.addEventListener('mousedown', ev => { if (ev.target === overlay) close() })
     document.addEventListener('keydown', onKey, true)
     if (signal) signal.addEventListener('abort', close, { once: true })
+    const closeButton = h('button.fld-x', { type: 'button', 'aria-label': '关闭', onclick: close }, '✕')
     panel.appendChild(h('div.fld-head',
       h('div.fld-title', opts.title || '文件夹'),
-      h('button.fld-x', { type: 'button', 'aria-label': '关闭', onclick: close }, '✕')))
+      closeButton))
     if (opts.body) panel.appendChild(opts.body)
     if (opts.footer) panel.appendChild(opts.footer)
     overlay.appendChild(panel)
     document.body.appendChild(overlay)
+    const initialFocus = opts.initialFocus || closeButton
+    initialFocus.focus({ preventScroll: true })
     return { overlay, panel, close }
   }
 
@@ -371,15 +395,15 @@ import { getState } from './state/store.mjs'
     const input = h('input.input', { type: 'text', value: opts.value || '', placeholder: opts.placeholder || '' })
     const body = h('div.fld-body.fld-body--ask', h('div.field', h('label', opts.label || '名称'), input))
     const footer = h('div.fld-foot', h('span.fld-spacer'))
-    const dialog = modal({ title: opts.title || '输入名称', body, footer })
     return new Promise(resolve => {
-      const done = value => { dialog.close(); resolve(value) }
+      const dialog = modal({ title: opts.title || '输入名称', body, footer, initialFocus: input, onClose: () => resolve(null) })
+      const done = value => { resolve(value); dialog.close() }
       footer.appendChild(h('button.btn', { type: 'button', onclick: () => done(null) }, '取消'))
       footer.appendChild(h('button.btn.primary', { type: 'button', onclick: () => done(String(input.value || '').trim() || null) }, '确定'))
       input.addEventListener('keydown', ev => {
         if (ev.key === 'Enter') { ev.preventDefault(); done(String(input.value || '').trim() || null) }
       })
-      setTimeout(() => { input.focus(); input.select() }, 30)
+      input.select()
     })
   }
 
@@ -546,13 +570,14 @@ import { getState } from './state/store.mjs'
     const footer = h('div.fld-foot',
       h('span.fld-hint', '共 ' + (cache.total || 0) + ' 篇文献'),
       h('span.fld-spacer'))
-    const dialog = modal({ title: '管理分类文件夹', body, footer, wide: true })
+    const onChanged = () => { tree.reload() }
+    const dialog = modal({
+      title: '管理分类文件夹', body, footer, wide: true,
+      onClose: () => document.removeEventListener('folders:changed', onChanged)
+    })
     footer.appendChild(h('button.btn.primary', { type: 'button', onclick: dialog.close }, '完成'))
 
-    const onChanged = () => { tree.reload() }
     document.addEventListener('folders:changed', onChanged)
-    const origClose = dialog.close
-    dialog.close = () => { document.removeEventListener('folders:changed', onChanged); origClose() }
     await tree.reload()
     return dialog
   }

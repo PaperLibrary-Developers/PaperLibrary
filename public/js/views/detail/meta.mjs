@@ -97,12 +97,12 @@ export function buildDetailHeaderAndMeta ({
 
   /* ---------- 三点菜单（把编辑/删除等收进二级，避免误点） ---------- */
   function buildMoreMenu () {
-    const panel = h('div.more-menu', { hidden: true },
+    const panel = h('div.more-menu', { id: 'detail-more-menu', hidden: true },
       h('a.more-item', { href: '#/edit/' + encodeURIComponent(paper.id) }, '✎ 编辑文献'),
       h('button.more-item', {
         type: 'button',
         title: '把这篇的 AI 总结与「与文献对话」的问答整理成一页，用浏览器打印成 PDF',
-        onclick: () => { panel.hidden = true; onExportPdf() }
+        onclick: () => { setOpen(false); onExportPdf() }
       }, '⤓ 导出 AI 总结与对话（PDF）'),
       paper.doi ? h('a.more-item', {
         href: 'https://doi.org/' + paper.doi, target: '_blank', rel: 'noopener'
@@ -111,7 +111,7 @@ export function buildDetailHeaderAndMeta ({
       h('button.more-item.danger', {
         type: 'button',
         onclick: async () => {
-          panel.hidden = true
+          setOpen(false)
           const ok = await confirm({
             title: '删除这条文献？',
             body: '记录会从文献库中移除' + (paper.pdfFile ? '，关联的 PDF 文件也会被删除' : '') + '，此操作不可撤销。',
@@ -131,15 +131,36 @@ export function buildDetailHeaderAndMeta ({
     )
     const toggle = h('button.btn.sm.icon', {
       type: 'button', title: '更多操作', 'aria-label': '更多操作',
+      'aria-controls': 'detail-more-menu', 'aria-expanded': 'false',
       onclick: ev => {
         ev.stopPropagation()
-        panel.hidden = !panel.hidden
+        setOpen(panel.hidden)
       }
     }, '⋯')
-    const wrap = h('div.more-wrap', toggle, panel)
+    function setOpen (open) {
+      panel.hidden = !open
+      toggle.setAttribute('aria-expanded', String(open))
+    }
+    const wrap = h('div.more-wrap', {
+      onkeydown: ev => {
+        if (ev.key === 'ArrowDown' && ev.target === toggle) {
+          ev.preventDefault()
+          setOpen(true)
+          panel.querySelector('.more-item')?.focus()
+        } else if (ev.key === 'Escape' && !panel.hidden) {
+          ev.preventDefault()
+          ev.stopPropagation()
+          setOpen(false)
+          toggle.focus()
+        }
+      },
+      onfocusout: ev => {
+        if (ev.relatedTarget && !wrap.contains(ev.relatedTarget)) setOpen(false)
+      }
+    }, toggle, panel)
     // 点别处自动收起
     document.addEventListener('click', ev => {
-      if (!wrap.contains(ev.target)) panel.hidden = true
+      if (!wrap.contains(ev.target)) setOpen(false)
     }, { signal })
     return wrap
   }
