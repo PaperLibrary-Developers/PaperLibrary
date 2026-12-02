@@ -335,13 +335,16 @@ export function buildDetailHeaderAndMeta ({
     h('h1.detail-title', paper.title),
     h('div.detail-authors', { text: authorsText(paper.authors, 20) }),
     links.length ? h('div', { style: { display: 'flex', gap: '14px', flexWrap: 'wrap', fontSize: '13.5px' } }, links) : null,
-    h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '2px', alignItems: 'center' } },
+    h('div.detail-actions',
       h('button.btn.sm.primary', { type: 'button', onclick: openCiteDialog, title: '查看并复制各种引用格式' }, '" 引用'),
       paper.pdfFile ? h('button.btn.sm', {
         type: 'button',
         onclick: () => {
           const panel = document.getElementById('pdf-panel')
-          if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          if (panel) {
+            const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+            panel.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' })
+          }
         }
       }, '📄 查看 PDF') : null,
       buildFigureButton(),
@@ -433,7 +436,7 @@ export function buildDetailHeaderAndMeta ({
   )
 
   /* ---------- 标签（可就地编辑） ---------- */
-  const tagRow = h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } })
+  const tagRow = h('div.detail-tags')
 
   function renderTagRow () {
     const current = Array.isArray(paper.tags) ? paper.tags : []
