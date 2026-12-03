@@ -85,6 +85,23 @@ const { h, toast, debounce } = util
     toast(next === 'night' ? '已切换到深色' : '已切换到浅色')
   }
 
+  function bindGlassHover () {
+    const tracking = window.matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)')
+    const selector = 'button, a:is(.btn, .lv-pdf-btn, .more-item, .att-download, .notice-promo-link), [role="button"], .fld-row'
+    const moveHighlight = ev => {
+      if (ev.pointerType !== 'mouse' || !tracking.matches || document.documentElement.dataset.skin !== 'glass') return
+      const control = ev.target.closest(selector)
+      if (!control || control.matches(':disabled, [aria-disabled="true"], .drop-before, .drop-after')) return
+      const { left, top } = control.getBoundingClientRect()
+      const x = ev.clientX - left - control.clientLeft
+      const y = ev.clientY - top - control.clientTop
+      control.style.setProperty('--glass-pointer-position', `${x}px ${y}px`)
+    }
+
+    document.addEventListener('pointerover', moveHighlight, { passive: true })
+    document.addEventListener('pointermove', moveHighlight, { passive: true })
+  }
+
   /* ---------------- 侧栏抽屉（展开 / 收起 + 遮罩 + 焦点管理） ----------------
      两种形态共用一套判断：
        · 宽屏（>1024）：停靠式。收起 = 侧栏滑出左边界、主区把 250px 让回去（推挤）。
@@ -517,17 +534,7 @@ const { h, toast, debounce } = util
         )
       )
     )
-    const trackHighlight = window.matchMedia?.('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)')
-    return h('aside.sidebar', {
-      id: 'sidebar', 'aria-label': '侧栏',
-      onpointermove: ev => {
-        if (ev.pointerType !== 'mouse' || !trackHighlight?.matches || document.documentElement.dataset.skin !== 'glass') return
-        const control = ev.target.closest('.nav-item, .side-doc, .side-folders-toggle, .side-folders-btn, .fld-row')
-        if (!control) return
-        const { left, top } = control.getBoundingClientRect()
-        control.style.setProperty('--glass-pointer-position', `${ev.clientX - left}px ${ev.clientY - top}px`)
-      }
-    }, scroll)
+    return h('aside.sidebar', { id: 'sidebar', 'aria-label': '侧栏' }, scroll)
   }
 
   function renderTopbar (activePath, activeParams) {
@@ -933,6 +940,7 @@ const { h, toast, debounce } = util
     // 只监听 hashchange（用户手改地址、前进后退）；应用内导航统一走 go() → scheduleRender
     window.addEventListener('hashchange', () => scheduleRender())
     bindShortcuts()
+    bindGlassHover()
     // 刷新侧栏和主页计数，并保留重扫发现的目录路径。
     document.addEventListener('folders:changed', ev => {
       const pending = activeFolderTree
