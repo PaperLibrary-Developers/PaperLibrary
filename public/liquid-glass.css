@@ -146,6 +146,20 @@ html[data-skin="glass"] body::before {
   pointer-events: none;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html[data-skin="glass"] body::before {
+    animation: glass-ambient-drift 36s ease-in-out infinite;
+  }
+
+  /* 轻微放大光晕层，为各个方向的移动留足余量。 */
+  @keyframes glass-ambient-drift {
+    0%, 100% { transform: translate3d(-3%, -2%, 0) scale(1.12); }
+    25% { transform: translate3d(2.8%, -2.5%, 0) scale(1.14); }
+    50% { transform: translate3d(3.5%, 2.8%, 0) scale(1.16); }
+    75% { transform: translate3d(-1.8%, 3.3%, 0) scale(1.14); }
+  }
+}
+
 html[data-skin="glass"] :is(.topbar, .tag-suggest, .more-menu, .fld-panel, .detail-actions, .lv-annot-pop, .lv-pdf-viewer .lv-pdf-toolbar) {
   background: linear-gradient(160deg, var(--glass-sheen), transparent 48%), var(--glass-solid);
   border: 1px solid var(--glass-line);
