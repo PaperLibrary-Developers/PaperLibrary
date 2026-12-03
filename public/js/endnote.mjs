@@ -38,6 +38,13 @@ function collectionCount (item) {
   return item.total > item.count ? `${item.count}/${item.total}` : item.count
 }
 
+function connectionDot (connected) {
+  const label = connected ? '已连接' : '已断开'
+  return h('span.endnote-connection-dot', {
+    'data-connected': String(connected), role: 'img', 'aria-label': label, title: label
+  })
+}
+
 function fold (key, title, children, defaultOpen) {
   const node = h('details.endnote-fold', { open: expanded.get(key) ?? defaultOpen },
     h('summary', title), h('div.endnote-branch', children))
@@ -62,7 +69,9 @@ export function collectionSidebar () {
     root.replaceChildren(
       h('div.endnote-side-heading', h('strong', 'EndNote'),
         h('a.btn.sm', { href: '#/settings?panel=endnote', 'aria-label': '管理 EndNote 库' }, '管理')),
-      ...state.sources.map(source => fold(source.id, source.name + (source.connected ? '' : '（已断开）'), [
+      ...state.sources.map(source => fold(source.id,
+        h('span.endnote-source-label',
+          h('span.endnote-source-name', { title: source.name }, source.name), connectionDot(source.connected)), [
         collectionLink(source.id + ':all', '全部文献', collectionCount(source)),
         ...source.sets.map(set => fold(source.id + ':' + set.id, set.name,
           set.groups.map(group => collectionLink(source.id + ':' + group.id, group.name, collectionCount(group))), false))

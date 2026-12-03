@@ -3802,6 +3802,21 @@ html[data-theme="night"] .notice-actions .btn.primary {
 .endnote-side-heading strong { font-size: 13px; }
 .endnote-fold { min-width: 0; }
 .endnote-fold summary { cursor: pointer; padding: 4px 5px; overflow-wrap: anywhere; }
+.endnote-sidebar > .endnote-fold > summary {
+  list-style-position: outside;
+  margin-inline-start: 15px;
+  padding-inline-start: 0;
+}
+.endnote-source-label { display: inline-flex; align-items: center; gap: 6px; max-inline-size: 100%; }
+.endnote-source-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.endnote-connection-dot {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.endnote-connection-dot[data-connected="true"] { background: light-dark(#21803e, #66ca83); }
 .endnote-branch { display: grid; margin-inline-start: 8px; border-inline-start: 1px solid var(--border); padding-inline-start: 4px; }
 .endnote-link { display: flex; align-items: center; gap: 5px; padding: 5px 6px; border-radius: 5px; color: var(--text); text-decoration: none; min-width: 0; }
 .endnote-link .fld-name { flex: 1; }
