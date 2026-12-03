@@ -47,7 +47,7 @@ from paperlib.adapters.pdf_translate import (
     translate_blocks,
     uncovered_caption_frames,
 )
-from paperlib.assets import asset_path, sha256_file
+from paperlib.assets import asset_path, paper_pdf_reference, sha256_file
 from paperlib.util import read_json, sanitize_file_name, write_json_atomic
 
 LAYOUT_ONLY_ISSUES = {"overlapping_graphic", "missing_native_text_frame", "overlapping_frames", "missing_source"}
@@ -69,7 +69,7 @@ class RegionFitError(TranslateError):
 
 
 def translated_pdf_name(paper):
-    stem = Path(str(paper.get("pdfFile") or "")).stem
+    stem = Path(paper_pdf_reference(paper)).stem
     if not stem:
         stem = sanitize_file_name(paper.get("title") or "", 80) or str(paper.get("id"))
     stem = re.sub(r"^\[Translated\]\s*", "", stem)
@@ -202,6 +202,11 @@ class Translator:
     def pdf_path(self, paper):
         return asset_path(self.article_dir, f"{paper['id']}/{translated_pdf_name(paper)}")
 
+    def _original_pdf(self, paper):
+        if paper.get("endnote"):
+            return self.services.db.original_pdf_path(paper)
+        return self.services.db.path_for_paper_file(paper.get("pdfFile"))
+
     def _state_path(self, paper_id):
         return self.root / str(paper_id) / "state.json"
 
@@ -210,7 +215,7 @@ class Translator:
         return raw if isinstance(raw, dict) else {}
 
     def existing_pdf(self, paper, data=None):
-        if not paper.get("pdfFile"):
+        if not paper_pdf_reference(paper):
             return None
         if data is None:
             with self._lock:
@@ -219,12 +224,12 @@ class Translator:
         if target is None:
             return None
         if "outputSource" in data:
-            return target if data["outputSource"] == paper["pdfFile"] and target.is_file() else None
+            return target if data["outputSource"] == paper_pdf_reference(paper) and target.is_file() else None
         # 旧版把各目录的译文放在同一目录，只有归属唯一的旧产物才可复用。
         legacy = asset_path(self.article_dir, target.name)
         if legacy is None or not legacy.is_file() or "translated" not in data:
             return None
-        if any(other.get("id") != paper.get("id") and other.get("pdfFile")
+        if any(other.get("id") != paper.get("id") and paper_pdf_reference(other)
                and translated_pdf_name(other).casefold() == target.name.casefold()
                for other in self.services.db.list_papers()):
             return None
@@ -365,7 +370,7 @@ class Translator:
             if not any(frame["id"] == block_id and frame["retryable"]
                        for frames in pages.values() for frame in frames):
                 raise TranslateError("当前文本块无法单独重译")
-            pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
+            pdf_path = self._original_pdf(paper)
             if not pdf_path or sha256_file(pdf_path) != snapshot["sourceHash"]:
                 raise TranslateError("原文已更换，请重新生成译文")
             return self._launch(paper, self._run_retry, pdf_path, snapshot, block_id, (target, current),
@@ -379,7 +384,7 @@ class Translator:
             _, current, snapshot = self._review_snapshot(paper)
             if not current or revision != current:
                 raise TranslateError("译文已更新，请重新打开译文后框选")
-            pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
+            pdf_path = self._original_pdf(paper)
             source_hash = sha256_file(pdf_path) if pdf_path else ""
             if not source_hash or (snapshot and source_hash != snapshot["sourceHash"]):
                 raise TranslateError("原文已变更或无法读取，请重新生成译文")
@@ -395,7 +400,7 @@ class Translator:
             relink(sorted(context.values(), key=lambda block: (block["bbox"][1], block["bbox"][0])))
             apply_text_budgets(pdf_path, candidates, snapshot["layout"] if snapshot else None)
             draft = {
-                "token": uuid4().hex, "sourceHash": source_hash, "sourceFile": paper["pdfFile"],
+                "token": uuid4().hex, "sourceHash": source_hash, "sourceFile": paper_pdf_reference(paper),
                 "revision": revision, "blocks": candidates, "canApply": bool(snapshot), "phase": "selected",
                 "rect": rect,
             }
@@ -448,7 +453,7 @@ class Translator:
             if owns_writeback and state.get("state") == "running" and paper_id in self._running:
                 return self._region_public(draft, phase="applying")
             revision = state.get("outputRevision")
-            if (paper.get("pdfFile") != draft["sourceFile"]
+            if (paper_pdf_reference(paper) != draft["sourceFile"]
                     or not self.existing_pdf(paper, state)
                     or (revision and revision != draft["revision"] and not owns_writeback)):
                 return self._region_public(draft, phase="stale", message="原文或译文已更新。可复制已有译文，关闭后可重新框选。")
@@ -495,7 +500,7 @@ class Translator:
             if draft["phase"] == "ready":
                 return self.region_status(paper)
             target = self.existing_pdf(paper)
-            pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
+            pdf_path = self._original_pdf(paper)
             if (not target or sha256_file(target) != draft["revision"]
                     or not pdf_path or sha256_file(pdf_path) != draft["sourceHash"]):
                 raise TranslateError("原文或译文已更新，请重新框选")
@@ -546,7 +551,7 @@ class Translator:
             if paper_id in self._running or token in self._region_previews:
                 raise TranslateError("这篇文献正在翻译，请稍后再试")
             target, revision, snapshot = self._review_snapshot(paper)
-            pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
+            pdf_path = self._original_pdf(paper)
             if not snapshot or not draft.get("translations") or not all(draft["translations"]):
                 raise TranslateError("当前预览无法写回，可在预览中阅读或复制译文")
             if revision != draft["revision"] or not pdf_path or sha256_file(pdf_path) != draft["sourceHash"]:
@@ -576,7 +581,7 @@ class Translator:
         _, revision, snapshot = self._review_snapshot(paper)
         if not snapshot:
             return "当前译文缺少可回填的版面记录，可保存为旁注。"
-        pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
+        pdf_path = self._original_pdf(paper)
         if revision != draft["revision"] or not pdf_path or sha256_file(pdf_path) != draft["sourceHash"]:
             return "原文或译文已更新，请重新框选。"
         try:
@@ -607,7 +612,7 @@ class Translator:
             if paper_id in self._running or token in self._region_previews:
                 raise TranslateError("选区正在处理，请稍后再试")
             target, revision, snapshot = self._review_snapshot(paper)
-            pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
+            pdf_path = self._original_pdf(paper)
             if (not target or revision != draft["revision"] or not pdf_path
                     or sha256_file(pdf_path) != draft["sourceHash"]):
                 raise TranslateError("原文或译文已更新，请重新框选")
@@ -706,7 +711,7 @@ class Translator:
         mineru_warning = ""
         error = None
         try:
-            pdf_path = self.services.db.path_for_paper_file(paper.get("pdfFile"))
+            pdf_path = self._original_pdf(paper)
             source_hash = sha256_file(pdf_path) if pdf_path else ""
             if not source_hash:
                 raise TranslateError("这条文献没有关联 PDF，先上传原文")
@@ -896,7 +901,8 @@ class Translator:
                     return
                 library = getattr(self.services, "library", None)
                 current = library.get(paper_id) if library is not None else paper
-                if (not current or current.get("pdfFile") != paper["pdfFile"]
+                if (not current or paper_pdf_reference(current) != paper_pdf_reference(paper)
+                        or (paper.get("endnote") and self._original_pdf(current) != pdf_path)
                         or sha256_file(pdf_path) != source_hash):
                     raise TranslateError("关联原文已变更，已停止保存")
                 if retry and sha256_file(base_path) != base_revision:
@@ -912,7 +918,7 @@ class Translator:
                     renderedCaptions=report["renderedCaptions"], warning=report["warning"],
                     uncoveredCaptions=report["uncoveredCaptions"], uncoveredCaptionPages=report["uncoveredCaptionPages"],
                     reasoning=report["reasoning"],
-                    seconds=report["seconds"], outputSource=paper["pdfFile"], outputRevision=revision,
+                    seconds=report["seconds"], outputSource=paper_pdf_reference(paper), outputRevision=revision,
                 )
                 try:
                     staged_pdf.replace(out_pdf)

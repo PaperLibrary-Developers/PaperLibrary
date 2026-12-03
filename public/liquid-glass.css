@@ -224,7 +224,7 @@ html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.sid
 @media (hover: hover) and (pointer: fine) {
   /* 高光在文字与图标下方，尺寸随按钮变化，独立渐入和淡出。 */
   :where(html[data-skin="glass"] :is(
-    button, a:is(.btn, .lv-pdf-btn, .more-item, .att-download, .notice-promo-link), [role="button"], .fld-row
+    button, a:is(.btn, .lv-pdf-btn, .more-item, .att-download, .notice-promo-link, .endnote-link), [role="button"], .fld-row
   )) {
     position: relative;
     isolation: isolate;
@@ -253,7 +253,7 @@ html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.sid
     }
 
     &:hover:where(:not(:disabled, [aria-disabled="true"], .drop-before, .drop-after)):not(:has(:hover:is(
-      button, a:is(.btn, .lv-pdf-btn, .more-item, .att-download, .notice-promo-link), [role="button"], .fld-row
+      button, a:is(.btn, .lv-pdf-btn, .more-item, .att-download, .notice-promo-link, .endnote-link), [role="button"], .fld-row
     ))) {
       --glass-hover-opacity: var(--glass-hover-strength);
       --glass-hover-transform: none;

@@ -1,0 +1,119 @@
+"""Read a Windows EndNote library snapshot through SQLite's read-only connection."""
+from __future__ import annotations
+
+import re
+import sqlite3
+import struct
+import xml.etree.ElementTree as ET
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+from urllib.request import url2pathname
+
+from paperlib.assets import asset_path
+
+
+class EndNoteReadError(ValueError):
+    pass
+
+
+def _attachment(folder, value):
+    value = str(value or "").strip()
+    if value.startswith("internal-pdf://"):
+        value = unquote(value.removeprefix("internal-pdf://"))
+    elif value.startswith("file://"):
+        parsed = urlsplit(value)
+        value = url2pathname(("//" + parsed.netloc if parsed.netloc and parsed.netloc != "localhost" else "")
+                             + parsed.path)
+    if not value or "\0" in value:
+        return None
+    path = Path(value)
+    if path.suffix.lower() != ".pdf":
+        return None
+    if path.is_absolute():
+        return str(path)
+    resolved = asset_path(folder / "PDF", value)
+    return str(resolved) if resolved else None
+
+
+def _groups(db, active_ids):
+    groups = {}
+    for spec, members in db.execute("SELECT spec, members FROM groups ORDER BY group_id"):
+        group = ET.fromstring(spec)
+        # EndNote writes its Online Search favorites into this same table.
+        if any(rule.text == "TYPE;6" for rule in group.findall("rules/rule")):
+            continue
+        group_id = group.findtext("ids/id")
+        name = group.findtext("ids/name")
+        if not group_id or not name or group_id in groups:
+            raise EndNoteReadError("EndNote 分组标识无效")
+        members = members or b""
+        if members and (len(members) < 8 or len(members) != 8 + 4 * int.from_bytes(members[4:8], "little")):
+            raise EndNoteReadError("此 EndNote 分组成员格式暂未支持")
+        record_ids = [str(rid) for (rid,) in struct.iter_unpack("<I", members[8:]) if str(rid) in active_ids]
+        groups[group_id] = {"id": group_id, "name": name, "records": record_ids}
+
+    sets = []
+    assigned = set()
+    for (value,) in db.execute("SELECT value FROM misc WHERE code = 17 ORDER BY subcode"):
+        group_set = ET.fromstring(value)
+        group_ids = [node.text for node in group_set.findall("members/member") if node.text in groups]
+        assigned.update(group_ids)
+        sets.append({"id": group_set.findtext("ids/id"), "name": group_set.findtext("ids/name") or "分组",
+                     "groups": [groups[gid] for gid in group_ids]})
+    unassigned = [group for gid, group in groups.items() if gid not in assigned]
+    if unassigned:
+        sets.append({"id": "unassigned", "name": "其他分组", "groups": unassigned})
+    return sets
+
+
+def _records(db, folder):
+    paths = {}
+    for row in db.execute("SELECT refs_id, file_path FROM file_res ORDER BY refs_id, file_pos"):
+        path = _attachment(folder, row["file_path"])
+        if path:
+            paths.setdefault(str(row["refs_id"]), []).append(path)
+
+    records = {}
+    query = """SELECT id, title, author, year, secondary_title, volume, number, pages, publisher,
+                      electronic_resource_number, url, keywords, abstract, research_notes
+               FROM refs WHERE trash_state = 0 ORDER BY id"""
+    for row in db.execute(query):
+        rid = str(row["id"])
+        year = re.search(r"\b[12][0-9]{3}\b", str(row["year"] or ""))
+        paper = {key: row[key] or "" for key in ("title", "volume", "pages", "publisher")}
+        paper.update({"authors": (row["author"] or "").splitlines(), "year": year[0] if year else "",
+                      "venue": row["secondary_title"] or "", "issue": row["number"] or "",
+                      "doi": row["electronic_resource_number"] or "", "url": (row["url"] or "").split("\n")[0],
+                      "keywords": (row["keywords"] or "").splitlines(), "summary": row["abstract"] or ""})
+        records[rid] = {"paper": paper, "notes": str(row["research_notes"] or ""), "paths": paths.get(rid, [])}
+    return records
+
+
+def read_library(path):
+    library = Path(path)
+    if not library.is_absolute() or library.suffix.lower() != ".enl" or not library.is_file():
+        raise EndNoteReadError("请选择可访问的 EndNote .enl 文件")
+    folder = library.with_suffix(".Data")
+    sidecar = folder / "sdb" / "sdb.eni"
+    if not folder.is_dir():
+        raise EndNoteReadError("找不到与 .enl 同名的 .Data 目录")
+
+    try:
+        # EndNote can update the .Data database while the .enl still holds an older
+        # snapshot. Use the live database as a unit for records, groups and links.
+        database = sidecar if sidecar.is_file() else library
+        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.5)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA query_only = ON")
+            db.execute("PRAGMA trusted_schema = OFF")
+            db.execute("BEGIN")
+            serial = db.execute("SELECT value FROM misc WHERE code = 14 AND subcode = 0").fetchone()
+            identity = serial[0].decode("ascii") if serial and isinstance(serial[0], bytes) else ""
+            records = _records(db, folder)
+            groups = _groups(db, records.keys())
+    except EndNoteReadError:
+        raise
+    except (OSError, sqlite3.Error, ET.ParseError, ValueError, TypeError) as exc:
+        raise EndNoteReadError("无法读取 EndNote 库。库可能正在写入，或采用了暂未支持的格式。") from exc
+    return {"identity": identity, "records": records, "sets": groups}

@@ -41,6 +41,7 @@ class Launcher
     static Mutex appMutex;
     static bool mutexHeld;
     static bool installStarted;
+    static bool endNotePickerOpen;
     static Process installHelper;
     static System.Windows.Forms.Timer closeTimer;
 
@@ -234,6 +235,9 @@ class Launcher
             core.NavigationCompleted += OnNavCompleted;
             core.ProcessFailed += OnProcessFailed;
             core.WebMessageReceived += OnWebMessage;
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                "globalThis.paperlibraryNativeEndNotePicker = true; globalThis.paperlibraryEndNoteBatch = true;");
+            if (closing) return;
             Log("webview ready; loading " + Url);
             core.Navigate(Url);
         }
@@ -908,6 +912,25 @@ class Launcher
                 OpenPapersDirectory(requestId);
             return;
         }
+        string type = LauncherCore.JsonString(payload, "type");
+        if (type == LauncherCore.EndNotePickerRequestType)
+        {
+            string requestId = LauncherCore.JsonString(payload, "requestId");
+            object value;
+            bool hasMultiple = payload.TryGetValue("multiple", out value);
+            bool multiple = value is bool && (bool)value;
+            if (LauncherCore.IsValidRequestId(requestId) &&
+                (payload.Count == 2 || (payload.Count == 3 && hasMultiple && value is bool)))
+                form.BeginInvoke(new Action(() => OpenEndNotePicker(requestId, multiple)));
+            return;
+        }
+        if (type == LauncherCore.EndNoteDropRequestType)
+        {
+            string requestId = LauncherCore.JsonString(payload, "requestId");
+            if (payload.Count == 2 && LauncherCore.IsValidRequestId(requestId))
+                ReadEndNoteDrop(requestId, e);
+            return;
+        }
         string error;
         InstallRequest request = LauncherCore.ParseInstallRequest(json, out error);
         if (request == null)
@@ -961,18 +984,93 @@ class Launcher
             ok ? "" : "open-directory-failed", error);
     }
 
+    static void ReadEndNoteDrop(string requestId, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            var paths = new List<string>();
+            foreach (object item in e.AdditionalObjects)
+            {
+                var file = item as CoreWebView2File;
+                if (file == null) continue;
+                string path = file.Path;
+                if (!String.IsNullOrEmpty(path) && Path.IsPathRooted(path) &&
+                    String.Equals(Path.GetExtension(path), ".enl", StringComparison.OrdinalIgnoreCase))
+                    paths.Add(path);
+            }
+            if (paths.Count > 0)
+            {
+                PostWebMessageResult(LauncherCore.EndNoteDropResultType, requestId, true, "", "", null, paths.ToArray());
+                return;
+            }
+        }
+        catch (Exception ex) { Log("read EndNote drop failed: " + ex.Message); }
+        PostWebMessageResult(LauncherCore.EndNoteDropResultType, requestId, false, "drop-failed",
+            "无法读取拖入文件的原始路径，请粘贴路径或使用「浏览」");
+    }
+
+    static void OpenEndNotePicker(string requestId, bool multiple)
+    {
+        const string resultType = LauncherCore.EndNotePickerResultType;
+        if (endNotePickerOpen || closing || installStarted)
+        {
+            PostWebMessageResult(resultType, requestId, false, "picker-busy", "当前无法打开文件选择窗口，请稍后重试");
+            return;
+        }
+
+        endNotePickerOpen = true;
+        try
+        {
+            // Run after WebMessageReceived returns. The native modal owns a nested message loop.
+            string[] paths = SelectEndNoteFiles(form, multiple);
+            PostWebMessageResult(resultType, requestId, true, "", "", paths.Length > 0 ? paths[0] : "", paths);
+        }
+        catch (Exception ex)
+        {
+            Log("open EndNote picker failed: " + ex.Message);
+            PostWebMessageResult(resultType, requestId, false, "picker-failed",
+                "无法打开文件选择窗口，请填写 .enl 文件的完整路径");
+        }
+        finally { endNotePickerOpen = false; }
+    }
+
+    internal static string[] SelectEndNoteFiles(Form owner, bool multiple)
+    {
+        using (OpenFileDialog picker = new OpenFileDialog())
+        using (System.Windows.Forms.Timer promote = new System.Windows.Forms.Timer())
+        {
+            picker.Title = "选择 EndNote 文献库";
+            picker.Filter = "EndNote 文献库 (*.enl)|*.enl";
+            picker.RestoreDirectory = true;
+            picker.Multiselect = multiple;
+            promote.Interval = 50;
+            promote.Tick += delegate
+            {
+                const uint GW_ENABLEDPOPUP = 6;
+                const uint SWP_KEEP_RECT_NO_ACTIVATE = 0x13;
+                IntPtr popup = GetWindow(owner.Handle, GW_ENABLEDPOPUP);
+                if (popup == IntPtr.Zero || popup == owner.Handle || !IsWindowVisible(popup)) return;
+                if (SetWindowPos(popup, new IntPtr(-1), 0, 0, 0, 0, SWP_KEEP_RECT_NO_ACTIVATE))
+                    promote.Stop();
+            };
+            promote.Start();
+            return picker.ShowDialog(owner) == DialogResult.OK ? picker.FileNames : new string[0];
+        }
+    }
+
     static void PostInstallResult(string requestId, bool ok, string code, string message)
     {
         PostWebMessageResult(LauncherCore.InstallResultType, requestId, ok, code, message);
     }
 
-    static void PostWebMessageResult(string type, string requestId, bool ok, string code, string message)
+    static void PostWebMessageResult(string type, string requestId, bool ok, string code, string message,
+        string path = null, string[] paths = null)
     {
         try
         {
             if (webView == null || webView.CoreWebView2 == null) return;
             webView.CoreWebView2.PostWebMessageAsJson(
-                LauncherCore.WebMessageResultJson(type, requestId, ok, code, message));
+                LauncherCore.WebMessageResultJson(type, requestId, ok, code, message, path, paths));
             Log(type + " posted: request=" + requestId + " ok=" + ok + " code=" + code);
         }
         catch (Exception ex)
@@ -1153,4 +1251,13 @@ class Launcher
 
     [DllImport("user32.dll", EntryPoint = "SetForegroundWindow")]
     static extern bool SetForegroundWindowNative(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetWindow(IntPtr handle, uint command);
+
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr handle, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
 }

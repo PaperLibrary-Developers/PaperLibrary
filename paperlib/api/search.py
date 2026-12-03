@@ -21,6 +21,7 @@ import re
 
 from paperlib.adapters import pdf_text
 from paperlib.adapters.external_sources.common import SourceError
+from paperlib.assets import paper_pdf_reference
 from paperlib.util import now_iso
 from shared.pure import abstract as pure_abstract
 from shared.pure import abstract_extract
@@ -160,7 +161,7 @@ def backfill_abstracts(services) -> dict:
         try:
             # ① PDF 本地抽取（前两页：摘要不会跑得更远）
             pdf = None
-            if paper.get("pdfFile"):
+            if paper_pdf_reference(paper):
                 abs_path = _paper_pdf_path(services, paper)
                 if abs_path:
                     try:
@@ -205,11 +206,11 @@ def backfill_abstracts(services) -> dict:
 
 def _paper_pdf_path(services, paper):
     """这条文献的 PDF 绝对路径（不存在返回 None）。"""
-    pdf_file = str(paper.get("pdfFile") or "")
-    if not pdf_file:
+    if not paper_pdf_reference(paper):
         return None
     try:
-        abs_path = services.db.path_for_paper_file(pdf_file)
+        abs_path = (services.db.original_pdf_path(paper) if paper.get("endnote")
+                    else services.db.path_for_paper_file(paper.get("pdfFile")))
     except Exception:  # noqa: BLE001
         return None
     if not abs_path or not os.path.isfile(str(abs_path)):

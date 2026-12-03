@@ -8,6 +8,8 @@ import { autoCheckEnabled, autoDownloadEnabled } from '../update-auto.mjs'
 import { isWebViewHost, requestInstall, fallbackInstallMessage } from '../update-install.mjs'
 import { fetchNotice, openNoticeModal } from '../notice.mjs'
 import { createAiModelsSection } from './settings-ai-models.mjs'
+import { endNoteSettings } from '../endnote.mjs'
+import { settingsBackButton, settingsNavigation } from './settings-navigation.mjs'
 
   const { h, toast, rich, confirmDialog, fileSize, formatDate } = util
   // 默认值（出厂 64）与可设置上限（200）分开：放开上限不影响默认，老配置原样保留
@@ -28,184 +30,6 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
     )
   }
 
-  /** 无标题面板：给「栏名就是标题」的几个单面板栏用（外观与偏好），避免标题重复两次 */
-  function flatPanel (body) {
-    return h('section.panel.flat', h('div.panel-body', body))
-  }
-
-  /* ---------------- 折叠（栏与栏内子面板共用一套状态） ----------------
-     改造前 10 个面板平铺一页：1440 宽下整页 4256px，改个主题也要先滚过「大模型」的整段提示词。
-     现在按用途收成 4 栏（外观与偏好 / 资产与备份 / API服务 / 关于），栏内还会再套一层子面板，
-     默认只展开第一栏；展开状态统一记在 localStorage（与侧栏收起、文件夹折叠同一套做法），
-     下次进来还是原样，隐私模式下写不进去就退回默认，不报错。
-     折叠本身用原生 <details>/<summary>：键盘可达、Ctrl+F 能自动展开、没有脚本状态机要维护。 */
-  const SEC_KEY = 'set.sections'
-
-  function readSectionState () {
-    try { return JSON.parse(localStorage.getItem(SEC_KEY) || '{}') || {} } catch (err) { return {} }
-  }
-
-  function writeSectionState (id, open) {
-    const all = readSectionState()
-    if (all[id] === !!open) return
-    all[id] = !!open
-    try { localStorage.setItem(SEC_KEY, JSON.stringify(all)) } catch (err) { /* 隐私模式：只影响记忆，不影响折叠 */ }
-  }
-
-  /** 打开状态：没存过就用默认值（存过 'false' 也要照用户的选择来） */
-  function foldState (id, defaultOpen) {
-    const saved = readSectionState()[id]
-    return saved == null ? !!defaultOpen : !!saved
-  }
-
-  /* ---------------- 折叠动画 ----------------
-     原生 <details> 是「啪」地开合。这里接管 summary 的点击：量出内容高度，用 Web Animations
-     做 200ms 的 height + padding + opacity 过渡，再把状态落回原生 open，键盘（Enter/Space 也会
-     触发 click）和读屏都不受影响。系统开了「减少动态效果」时直接跳变。
-
-     为什么连 padding 一起动：全局是 border-box，height 小于 padding 和时会被 padding 顶住
-     （.set-sec-body 是 14+15=29px）。只动 height 的话，动画最后 ~15% 高度停在 29px 不动、
-     结束时再整块消失——看起来就是「先收成一条小条，顿一下才收回去」。把 padding 一起收到 0，
-     高度才能连续走到 0，两端都不会卡。 */
-  const FOLD_MS = 200
-  const FOLD_EASE = 'cubic-bezier(.4, 0, .2, 1)'
-  const foldSeq = new WeakMap()
-  const foldAnim = new WeakMap()      // body → 正在跑的动画
-  const foldTarget = new WeakMap()    // body → 这次动画要去的方向（收起动画期间 details.open 仍是 true）
-
-  function prefersReducedMotion () {
-    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch (err) { return false }
-  }
-
-  function foldBodyOf (details) {
-    return details.querySelector(':scope > .set-sec-body, :scope > .panel-body')
-  }
-
-  /** 当前「要去」的状态：动画进行中看的是目标，不是 details.open（收起时它还是 true） */
-  function foldIsOpen (details) {
-    const body = foldBodyOf(details)
-    const target = body ? foldTarget.get(body) : undefined
-    return target === undefined ? details.open : target
-  }
-
-  function toggleFold (details, open) {
-    const body = foldBodyOf(details)
-    if (!body || prefersReducedMotion()) {
-      details.open = !!open
-      return
-    }
-    const running = foldAnim.get(body)
-    const inFlight = !!running && running.playState !== 'finished'
-    // 动画中途打断时，起点用当前视觉高度，避免「先跳回 0 再长出来」
-    const current = body.getBoundingClientRect().height
-    const seq = (foldSeq.get(body) || 0) + 1
-    foldSeq.set(body, seq)
-    if (running) running.cancel()
-    let from, to
-    if (open) {
-      // 收起状态下 Chromium 仍能量到内容高度（内容只是 content-visibility: hidden），
-      // 所以静止时展开一律从 0 起；动画中途则是接着当前高度走。
-      from = inFlight ? Math.max(0, current) : 0
-      details.open = true               // 先展开才量得到目标高度
-      to = body.getBoundingClientRect().height
-    } else {
-      from = current
-      to = 0                            // 收起时先动画，结束再真正关掉，边框不跳
-    }
-    foldTarget.set(body, !!open)
-    if (from === to) {
-      foldTarget.delete(body)
-      if (!open) details.open = false
-      return
-    }
-    // 起止两端的 padding 取自然值（动画结束后 WAAPI 不带 fill，会自己回到这个值）
-    const cs = getComputedStyle(body)
-    const padTop = parseFloat(cs.paddingTop) || 0
-    const padBottom = parseFloat(cs.paddingBottom) || 0
-    const full = { height: from + 'px', paddingTop: padTop + 'px', paddingBottom: padBottom + 'px' }
-    const flat = { height: '0px', paddingTop: '0px', paddingBottom: '0px' }
-    const frames = open
-      ? [{ ...flat, opacity: 0 }, { ...full, height: to + 'px', opacity: 1 }]
-      : [{ ...full, height: from + 'px', opacity: 1 }, { ...flat, opacity: 0 }]
-    body.style.overflow = 'hidden'
-    const anim = body.animate(frames, { duration: FOLD_MS, easing: FOLD_EASE })
-    foldAnim.set(body, anim)
-    anim.onfinish = () => {
-      if (foldSeq.get(body) !== seq) return
-      body.style.overflow = ''
-      foldAnim.delete(body)
-      foldTarget.delete(body)
-      if (!open) details.open = false
-    }
-    anim.oncancel = () => {
-      if (foldSeq.get(body) !== seq) return
-      body.style.overflow = ''
-      foldAnim.delete(body)
-      foldTarget.delete(body)
-    }
-  }
-
-  /** summary 的默认开合由我们接管：先拦住默认行为，再走动画 */
-  function bindFold (details) {
-    const summary = details.querySelector(':scope > summary')
-    if (!summary) return details
-    summary.addEventListener('click', ev => {
-      // 标题栏右侧的按钮/链接自己会 stopPropagation，这里不用再判断
-      ev.preventDefault()
-      // 用「目标状态」而不是 details.open：收起动画期间 open 仍是 true，
-      // 这时再点一下应当是重新展开，而不是又收一次。
-      toggleFold(details, !foldIsOpen(details))
-    })
-    return details
-  }
-
-  function section (id, title, hint, panels, defaultOpen) {
-    const el = h('details.set-sec', { id: 'set-sec-' + id, open: foldState(id, defaultOpen) || null },
-      h('summary.set-sec-sum',
-        h('span.set-sec-name', title),
-        h('span.set-sec-hint', hint),
-        // 箭头是纯装饰（形状由 .set-sec-mark 的 clip-path 画出），不给读屏念
-        h('span.set-sec-mark', { 'aria-hidden': 'true' })
-      ),
-      h('div.set-sec-body', panels)
-    )
-    el.addEventListener('toggle', () => writeSectionState(id, el.open))
-    return bindFold(el)
-  }
-
-  /** 栏内子面板：标题条本身是 <summary>，点一下展开/收起，状态同样记在 set.sections 里。
-      标题栏右侧的东西（如「申请密钥 ↗」）要挡住冒泡，否则点它会顺带把面板收起。 */
-  function foldPanel (id, title, body, right, defaultOpen) {
-    const el = h('details.panel.sub', { id: 'set-sub-' + id, open: foldState(id, defaultOpen) || null },
-      h('summary.panel-head',
-        h('span.sub-mark', { 'aria-hidden': 'true' }),
-        title,
-        right ? h('div.right', { onclick: ev => ev.stopPropagation() }, right) : null
-      ),
-      h('div.panel-body', body)
-    )
-    el.addEventListener('toggle', () => writeSectionState(id, el.open))
-    return bindFold(el)
-  }
-
-  /** 「全部展开 / 全部收起」：想用 Ctrl+F 通页找关键词时，点两下比逐个展开快。
-      栏和子面板一起摊开，否则摊开的栏里还是收着的块。批量操作不做逐块动画（会像抽搐）。 */
-  function expandAll (root, open) {
-    root.querySelectorAll('details').forEach(item => {
-      const body = foldBodyOf(item)
-      if (body) {
-        const running = foldAnim.get(body)
-        if (running) running.cancel()          // 先把在跑的动画停掉，别和新状态抢高度
-        body.style.overflow = ''
-        body.style.opacity = ''
-        foldSeq.set(body, 0)
-        foldAnim.delete(body)
-        foldTarget.delete(body)
-      }
-      item.open = !!open
-    })
-  }
-
   async function settingsHandler (ctx) {
     const { outlet, isStale, params } = ctx
     const state = getState()
@@ -221,14 +45,13 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       toast('读取服务信息失败：' + err.message, 'error')
     }
     if (isStale()) return
-    const libraryStatsText = data => `共 ${data.total ?? 0} 条文献 · ${data.tags ?? 0} 个标签`
-    const libraryStats = h('div.page-sub', libraryStatsText(stats))
 
     /* ---------- 偏好 ---------- */
 
     const viewSelect = h('select.select', {
+      id: 'appearance-view',
       onchange: ev => {
-        savePrefs({ view: ev.target.value })
+        savePrefs({ view: ev.target.value }, { silent: true })
         toast('已切换默认视图')
       }
     },
@@ -237,8 +60,9 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
     )
 
     const sizeSelect = h('select.select', {
+      id: 'appearance-page-size',
       onchange: ev => {
-        savePrefs({ pageSize: Number(ev.target.value) })
+        savePrefs({ pageSize: Number(ev.target.value) }, { silent: true })
         toast('每页显示 ' + ev.target.value + ' 条')
       }
     }, ...[20, 30, 50, 100].map(n =>
@@ -260,10 +84,9 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       h('option', { value: 'glass', selected: state.prefs.skin === 'glass' }, 'Liquid Glass')
     )
 
-    // 「外观与偏好」栏里只有这一块，栏名即标题，所以用无标题面板（别把「外观与偏好」写两遍）
-    const prefPanel = flatPanel(h('div.form-grid',
-      h('div.field', h('label', '默认视图'), viewSelect),
-      h('div.field', h('label', '每页条数'), sizeSelect),
+    const prefPanel = h('div.form-grid',
+      h('div.field', h('label', { for: 'appearance-view' }, '默认视图'), viewSelect),
+      h('div.field', h('label', { for: 'appearance-page-size' }, '每页条数'), sizeSelect),
       h('div.field', h('label', { for: 'appearance-skin' }, '界面样式'), skinSelect),
       h('div.field', h('label', { for: 'appearance-theme' }, '明暗模式'), themeSelect),
       h('div.field', h('label', '快捷键'),
@@ -273,7 +96,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
           h('span.kbd', 'T'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '切换明暗'),
           h('span.kbd', 'Ctrl+S'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '保存表单')
         ))
-    ))
+    )
 
     /* ---------- 导出与备份（导出 + 导入合成一块） ---------- */
 
@@ -314,7 +137,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
 
     // 导出与导入本来就是一件事（导出的 JSON 就是导入要吃的文件），合成一块，按「先出后进」排序：
     // 上面三个导出按钮产出备份，下面这一段把备份吃回来，省掉一块只有一行按钮的面板。
-    const exportPanel = foldPanel('assets-export', '导出与备份',
+    const exportPanel =
       h('div', { style: { display: 'grid', gap: '11px' } },
         h('p', { style: { color: 'var(--muted)', margin: 0 } },
           '建议每隔一段时间导出一份 JSON 存档，它包含全部文献题录、标签、AI 总结与对话记录；换电脑或误删时用下面的「导入」原样恢复。'),
@@ -331,7 +154,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
             h('span.hint', '支持本应用导出的 JSON（或任何含 papers 数组的同结构文件）；选完会让你挑「合并」还是「覆盖」。')
           )),
         importInput
-      ))
+      )
 
     /* ---------- PDF 目录 ---------- */
 
@@ -417,7 +240,6 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
           result = res
           refreshFolders({ revealNew: true, reveal: (res.imported || []).map(item => parentOf(item.file)) })
           await refreshMeta()
-          libraryStats.textContent = libraryStatsText(getState().stats || stats)
         }
         const list = await api.listPapers({ all: true, pageSize: 500 })
         scan = res.scan || {}
@@ -576,7 +398,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       scanBox.replaceChildren(...rows)
     }
 
-    const pdfPanel = foldPanel('assets-pdf', '原文与补充材料',
+    const pdfPanel =
       h('div', { style: { display: 'grid', gap: '10px' } },
         h('div', { style: { color: 'var(--muted)', fontSize: '13.5px' } },
           '把 PDF 放进 ',
@@ -604,7 +426,6 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
         tidyStatus,
         scanBox
       )
-    )
     runScan()
 
     /* ---------- 服务信息 ---------- */
@@ -861,7 +682,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       return res
     }
 
-    const mineruPanel = foldPanel('api-mineru', 'MinerU API',
+    const mineruPanel =
       h('div', { style: { display: 'grid', gap: '13px' } },
         h('div', { style: { color: 'var(--muted)', fontSize: '13.5px' } },
           rich('MinerU 负责版面解析：把图注、参考文献、页眉页脚分出来。不填 Token 时退回本地提取，' +
@@ -894,7 +715,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
           }, '去 mineru.net 注册拿 Token ↗')
         ),
         muResult
-      ))
+      )
 
     /* ---------- 学术检索来源（OpenAlex Key 与配额） ---------- */
 
@@ -1049,7 +870,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       }
     }, '保存并测试')
 
-    const sourcesPanel = foldPanel('api-sources', '学术检索来源（OpenAlex）',
+    const sourcesPanel =
       h('div', { style: { display: 'grid', gap: '13px' } },
         h('div', { style: { color: 'var(--muted)', fontSize: '13.5px' } },
           rich('OpenAlex 现在按「每日额度」计费：不填密钥时额度按**共享 IP** 计算（别人用完你就会被限流，' +
@@ -1116,7 +937,6 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
           oaBackfillResult
         )
       )
-    )
 
     /* ---------- 网络检索（Exa） ---------- */
 
@@ -1179,7 +999,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       return res
     }
 
-    const webPanel = foldPanel('api-web', '网络检索（Exa）',
+    const webPanel =
       h('div', { style: { display: 'grid', gap: '13px' } },
         webStatus,
         h('div.field', h('label', 'Exa API Key'), fExaKey,
@@ -1256,7 +1076,6 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
         ),
         webTestResult
       )
-    )
 
     /* ---------- 大模型（AI 总结） ---------- */
 
@@ -1293,47 +1112,24 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       fPrompt.style.height = Math.min(fPrompt.scrollHeight + 2, 300) + 'px'
     }
     fPrompt.addEventListener('input', fitPrompt)
-    requestAnimationFrame(fitPrompt)
     // 新增文献后是否自动生成中文一句话总结（默认开）
     const fAutoSummary = h('input.check', { type: 'checkbox', checked: ai.autoSummaryZh !== false })
     const autoSummaryField = h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center', fontSize: '13.5px' } },
       fAutoSummary, '新增文献后自动生成中文一句话总结（每次约一个很短的模型调用）')
 
-    /* 隐私提示：这段话是「数据会发给谁」，属于看一次就够、但必须能查到的东西。
-       平铺在表单底部会挤掉真正要填的参数，所以收进标题栏的琥珀色三角「⚠」。
-       悬浮（或键盘聚焦）时在三角**右侧**浮出气泡，移开自动收起；气泡是绝对定位，
-       不占位、不挤动标题栏。三角本身贴着面板右边界，右边只剩一点窗宽，所以打开前先量一次：
-       右侧放不下就压窄，实在放不下再翻到左侧，保证气泡永远不出窗口。 */
-    const privacyNote = h('div.privacy-note', {
-      id: 'ai-privacy-note', role: 'note',
-      // 气泡长在 <summary> 里：不挡冒泡的话，点文字、拖选都会把面板收起
-      onclick: ev => { ev.preventDefault(); ev.stopPropagation() }
-    },
+    const privacyNote = h('div.privacy-note.is-left', { id: 'ai-privacy-note', role: 'note' },
       '生成总结或提问时，文献题录、正文与补充材料（SI）的可提取全文会一次发给你选择的模型服务商。' +
       '问答请求也会发送已有的 AI 总结和近期对话。')
     const privacyBtn = h('button.privacy-btn', {
       type: 'button',
-      // 不用 title：悬停时浏览器会再叠一个黑色原生提示，和右侧气泡重复
       'aria-label': '生成总结 / 提问时，哪些内容会被发出去',
-      'aria-describedby': 'ai-privacy-note',
-      // 标题栏在 <summary> 里：不挡住冒泡的话，点 ⚠ 会顺手把面板收起
-      onclick: ev => {
-        ev.preventDefault()
-        ev.stopPropagation()
-      }
+      'aria-describedby': 'ai-privacy-note'
     }, h('span.privacy-mark', { 'aria-hidden': 'true' }, '!'))
     const privacyBox = h('span.privacy', privacyBtn, privacyNote)
-
-    /* 气泡落位：优先贴在三角右侧；右侧不足 160px 才翻到左边，宽度按可用空间收窄 */
     function placePrivacyNote () {
       const box = privacyBtn.getBoundingClientRect()
-      const gap = 9
-      const margin = 12
-      const rightSpace = window.innerWidth - box.right - gap - margin
-      const flip = rightSpace < 160
-      privacyNote.classList.toggle('is-left', flip)
-      const room = flip ? box.left - gap - margin : rightSpace
-      privacyNote.style.width = Math.round(Math.max(160, Math.min(340, room))) + 'px'
+      const panel = privacyBtn.closest('.settings-detail').getBoundingClientRect()
+      privacyNote.style.width = Math.floor(Math.min(340, box.left - panel.left - 20)) + 'px'
     }
     privacyBtn.addEventListener('mouseenter', placePrivacyNote)
     privacyBtn.addEventListener('focus', placePrivacyNote)
@@ -1370,7 +1166,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       h('div.ai-group-body', children)
     )
 
-    const aiPanel = foldPanel('api-ai', '大模型',
+    const aiPanel =
       h('div.ai-form',
         aiStatus,
         group('当前模型', modelSection.activeBox),
@@ -1410,12 +1206,7 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
           }, '保存生成参数'),
           testResult
         )
-      ),
-      // 标题栏只留「这段数据会发给谁」的 ⚠：服务商与密钥都在下面的目录里
-      privacyBox
-    )
-    // 子面板收起时量不到提示词的真实高度：展开后（以及初始已展开时）各补量一次
-    aiPanel.addEventListener('toggle', () => { if (aiPanel.open) requestAnimationFrame(fitPrompt) })
+      )
 
     /* ---------- 关于与更新（阶段 1：只检查，不下载/不安装） ---------- */
 
@@ -1810,62 +1601,24 @@ import { createAiModelsSection } from './settings-ai-models.mjs'
       if (snapshot.phase !== 'idle') renderStatus(snapshot)
     }).catch(() => {})
 
-    /* 四栏装配：栏名给人找东西，栏内面板保持原来的标题与结构（内容没重写，只是换了归属与折叠层级）。
-       折叠状态见文件顶部的 section() / foldPanel()；栏上那行小字列出里面有什么，收起时也能定位。 */
-    const prefsSec = section('prefs', '外观与偏好', '默认视图 · 每页条数 · 主题 · 快捷键',
-      prefPanel, true)
-    const assetsSec = section('assets', '资产与备份', '原文与补充材料 · 导出与备份',
-      [pdfPanel, exportPanel])
-    if (params.get('panel') === 'assets-pdf') {
-      assetsSec.open = true
-      pdfPanel.open = true
-    }
-    const apiSec = section('api', 'API服务', '大模型 · MinerU API · 学术检索来源（OpenAlex） · 网络检索（Exa）',
-      [aiPanel, mineruPanel, sourcesPanel, webPanel])
-    // 启动提示「去配置大模型」带 ?panel=api-ai 进来：展开该栏与面板并滚到可见处
-    if (params.get('panel') === 'api-ai') {
-      apiSec.open = true
-      aiPanel.open = true
-      requestAnimationFrame(() => {
-        try { aiPanel.scrollIntoView({ block: 'center' }) } catch {}
-      })
-    }
-    const aboutSec = section('about', '关于', '关于与更新 · 服务与数据',
-      [aboutPanel, infoPanel])
-
-    const allToggle = h('button.btn.sm.ghost', {
-      type: 'button',
-      title: '展开/收起全部（四栏与栏内面板都算，想用 Ctrl+F 通页找词时方便）',
-      onclick: ev => {
-        const btn = ev.currentTarget
-        const open = btn.dataset.open !== '1'
-        expandAll(btn.closest('.content'), open)
-        btn.dataset.open = open ? '1' : '0'
-        btn.textContent = open ? '全部收起' : '全部展开'
-      }
-    }, '全部展开')
-
-    /* 返回键：与文献详情页、新增文献页、深度分析页同一枚（btn.sm.ghost「← 返回」），
-       放在标题上方一行；有历史就回上一个页面（从哪个页面进来就回哪里），
-       没有历史（直接打开设置页）才退回全部文献。 */
-    const backBtn = h('button.btn.sm.ghost', {
-      type: 'button',
-      onclick: () => (history.length > 1 ? history.back() : go('#/'))
-    }, '← 返回')
-
+    const navigation = settingsNavigation([
+      { id: 'prefs', title: '外观与偏好', hint: '默认视图 · 每页条数 · 主题 · 快捷键', content: prefPanel },
+      { id: 'assets', title: '资产与备份', hint: '原文与补充材料 · EndNote · 导出与备份', children: [
+        { id: 'assets-pdf', title: '原文与补充材料', content: pdfPanel },
+        { id: 'endnote', title: 'EndNote 文献库', content: endNoteSettings(ctx.signal) },
+        { id: 'assets-export', title: '导出与备份', content: exportPanel }
+      ] },
+      { id: 'api', title: 'API服务', hint: '大模型 · MinerU API · 学术检索来源 · 网络检索', children: [
+        { id: 'api-ai', title: '大模型', content: aiPanel, action: privacyBox, onOpen: fitPrompt },
+        { id: 'api-mineru', title: 'MinerU API', content: mineruPanel },
+        { id: 'api-sources', title: '学术检索来源（OpenAlex）', content: sourcesPanel },
+        { id: 'api-web', title: '网络检索（Exa）', content: webPanel }
+      ] },
+      { id: 'about', title: '关于', hint: '关于与更新 · 服务与数据', content: [aboutPanel, infoPanel] }
+    ], params.get('panel'), ctx.signal)
     outlet.replaceChildren(h('div.content.detail.settings',
-      h('div.page-head',
-        h('div', { style: { display: 'grid', gap: '6px' } },
-          h('div', backBtn),
-          h('div.page-title', '设置与备份'),
-          libraryStats
-        ),
-        allToggle
-      ),
-      prefsSec,
-      assetsSec,
-      apiSec,
-      aboutSec
+      h('header.settings-head', settingsBackButton(), h('h1.page-title', '设置与备份')),
+      navigation
     ))
     document.onkeydown = null
   }

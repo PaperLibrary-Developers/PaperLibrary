@@ -29,6 +29,7 @@ function metaCell (key, value, options) {
 export function buildDetailHeaderAndMeta ({
   paper, pdfOk, signal, isStale, toast, confirm, later, cancelLater, showOverlay, onExportPdf
 }) {
+  const originalName = paper.endnote?.pdfName || paper.pdfFile
   /* ---------- 顶部 ---------- */
   const links = []
   if (paper.doi) links.push(h('a.link', { href: 'https://doi.org/' + paper.doi, target: '_blank', rel: 'noopener' }, 'DOI: ' + paper.doi))
@@ -114,7 +115,8 @@ export function buildDetailHeaderAndMeta ({
           setOpen(false)
           const ok = await confirm({
             title: '删除这条文献？',
-            body: '记录会从文献库中移除' + (paper.pdfFile ? '，关联的 PDF 文件也会被删除' : '') + '，此操作不可撤销。',
+            body: paper.endnote ? '只移除 Nexus 中的记录。EndNote 原文和已有副本会保留。'
+              : '记录会从文献库中移除' + (paper.pdfFile ? '，关联的 PDF 文件也会被删除' : '') + '，此操作不可撤销。',
             okText: '删除',
             danger: true
           })
@@ -212,7 +214,7 @@ export function buildDetailHeaderAndMeta ({
     const wrap = h('div.split', main, caret, menu)
     const unit = h('span.split-unit', wrap, status)
 
-    menuItem.title = paper.pdfFile
+    menuItem.title = originalName
       ? '用 PyMuPDF 重新渲染这篇的 PDF，按图注重新匹配图表（会覆盖已有记录）'
       : '这篇还没有关联 PDF，先关联 PDF 再重拉'
 
@@ -254,7 +256,7 @@ export function buildDetailHeaderAndMeta ({
     async function reextract () {
       setMenu(false)
       if (busy) return
-      if (!paper.pdfFile) {
+      if (!originalName) {
         toast('这篇还没有关联 PDF，先关联 PDF 再重拉图表', 'warn')
         return
       }
@@ -305,7 +307,8 @@ export function buildDetailHeaderAndMeta ({
     h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
       h('button.btn.sm.ghost', { type: 'button', onclick: () => history.length > 1 ? history.back() : go('#/') }, '← 返回'),
       h('span.badge.type', typeLabel(paper.type)),
-      pdfOk ? h('span.badge.pdf', 'PDF 已关联') : (paper.pdfFile ? h('span.badge', '⚠ PDF 文件丢失') : null),
+      pdfOk ? h('span.badge.pdf', 'PDF 已关联') : (originalName ? h('span.badge', '⚠ PDF 文件丢失') : null),
+      paper.endnote ? h('span.badge', 'EndNote · ' + paper.endnote.library) : null,
       h('span.right', { style: { marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center' } },
         // 收藏（一键星标）＋ 评分（1-5 星），两者独立
         h('span.star-wrap', { title: '收藏：把这篇放进「我的收藏」' },
@@ -337,7 +340,7 @@ export function buildDetailHeaderAndMeta ({
     links.length ? h('div', { style: { display: 'flex', gap: '14px', flexWrap: 'wrap', fontSize: '13.5px' } }, links) : null,
     h('div.detail-actions',
       h('button.btn.sm.primary', { type: 'button', onclick: openCiteDialog, title: '查看并复制各种引用格式' }, '" 引用'),
-      paper.pdfFile ? h('button.btn.sm', {
+      originalName ? h('button.btn.sm', {
         type: 'button',
         onclick: () => {
           const panel = document.getElementById('pdf-panel')
@@ -367,7 +370,7 @@ export function buildDetailHeaderAndMeta ({
     paper.issue && '期 ' + paper.issue,
     paper.pages && '页 ' + paper.pages
   ].filter(Boolean).join(' · ')
-  const pdfDisplayName = paper.pdfFile ? String(paper.pdfFile).replace(/^[a-f0-9]{8,}-/i, '') : ''
+  const pdfDisplayName = originalName ? String(originalName).replace(/^[a-f0-9]{8,}-/i, '') : ''
 
   const metaRow = (label, value, opts) => h('div.meta-row',
     h('div.meta-k', label),
@@ -422,8 +425,10 @@ export function buildDetailHeaderAndMeta ({
         metaRow('作者', authorsText(paper.authors, 40) || '—'),
         metaRow('关键词', (paper.keywords || []).join('、') || '—'),
         metaRow('分类', folderChip),
-        metaRow('PDF 文件', pdfDisplayName || '未关联', { title: paper.pdfFile || '' })
+        metaRow('PDF 文件', pdfDisplayName || '未关联', { title: originalName || '' })
       ),
+      paper.endnote?.notes ? h('details.meta-more', h('summary', 'EndNote Research Notes'),
+        h('div.endnote-research-notes', { text: paper.endnote.notes })) : null,
       h('details.meta-more',
         h('summary', '更多信息（BibTeX 键 / 时间）'),
         h('div.meta-rows',

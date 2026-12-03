@@ -307,6 +307,46 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     getFulltext: id => request('GET', '/api/papers/' + encodeURIComponent(id) + '/fulltext'),
 
     listPapers: params => request('GET', '/api/papers' + qs(params)),
+    listEndNote: () => request('GET', '/api/endnote'),
+    pickEndNote: (multiple = false) => {
+      if (!isWebViewHost() || !globalThis.paperlibraryNativeEndNotePicker ||
+          (multiple && !globalThis.paperlibraryEndNoteBatch)) {
+        return request('POST', '/api/endnote/pick', { body: multiple ? { multiple } : {} })
+      }
+      const failureMessage = '无法打开文件选择窗口，请填写 .enl 文件的完整路径'
+      return requestWebView({
+        type: 'paperlibrary:endnote-picker.request', requestId: createRequestId(), ...(multiple ? { multiple } : {})
+      }, 'paperlibrary:endnote-picker.result', {
+        timeoutMs: null,
+        failureCode: 'picker-failed',
+        failureMessage,
+        postFailureMessage: failureMessage,
+        noHostMessage: failureMessage
+      })
+    },
+    endNoteDropPaths: async files => {
+      const noHostMessage = '拖入文件需使用 Nexus 桌面版；当前可粘贴路径或点「浏览」'
+      if (!globalThis.paperlibraryEndNoteBatch ||
+          typeof globalThis.chrome?.webview?.postMessageWithAdditionalObjects !== 'function') {
+        throw new ApiError(noHostMessage, 0)
+      }
+      const failureMessage = '无法读取拖入文件的原始路径，请粘贴路径或点「浏览」'
+      const result = await requestWebView({
+        type: 'paperlibrary:endnote-drop.request', requestId: createRequestId()
+      }, 'paperlibrary:endnote-drop.result', {
+        timeoutMs: 5000,
+        failureCode: 'drop-failed',
+        failureMessage,
+        postFailureMessage: failureMessage,
+        noHostMessage,
+        additionalObjects: files
+      })
+      return result.paths
+    },
+    connectEndNote: selection => request('POST', '/api/endnote', {
+      body: Array.isArray(selection) ? { paths: selection } : { path: selection }
+    }),
+    updateEndNote: (id, payload) => request('POST', '/api/endnote/' + encodeURIComponent(id), { body: payload }),
     getPaper: (id, signal, figure) => request('GET', '/api/papers/' + encodeURIComponent(id) + qs({ figure }), { signal }),
     createPaper: paper => request('POST', '/api/papers', { body: paper }),
     updatePaper: (id, patch) => request('PUT', '/api/papers/' + encodeURIComponent(id), { body: patch }),

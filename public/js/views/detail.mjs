@@ -10,6 +10,25 @@ import { buildPdfAndAttachments } from './detail/attachments.mjs'
 
 const { h, confirmDialog } = util
 
+function readingNotes (paper, toast) {
+  const input = h('textarea.textarea', { 'aria-label': '读书笔记', rows: 4 })
+  input.value = paper.notes || ''
+  const save = h('button.btn.sm', { type: 'button' }, '保存笔记')
+  const status = h('span.hint', { role: 'status' })
+  save.addEventListener('click', async () => {
+    const notes = input.value
+    save.disabled = true
+    try {
+      await api.updatePaper(paper.id, { notes })
+      paper.notes = notes
+      status.textContent = '已保存读书笔记'
+    } catch (err) { toast(err.message, 'error') }
+    finally { save.disabled = false }
+  })
+  return h('section.panel', { id: 'paper-reading-notes' }, h('div.panel-head',
+    h('h2', '读书笔记'), h('div.endnote-actions', status, save)), h('div.panel-body', input))
+}
+
 async function detailHandler (ctx) {
   const { outlet, params, routeParams, isStale, signal } = ctx
   const id = routeParams.id
@@ -223,12 +242,14 @@ async function detailHandler (ctx) {
   /* ---------- 组装 ---------- */
   const readSide = h('div.read-side', mergedPanel, pdfMod.morePanel)
   readGrid.replaceChildren(pdfMod.pdfPanel, resizer, readSide)
+  const notesPanel = readingNotes(paper, toast)
 
   outlet.replaceChildren(h('div.content.detail',
     header,
     tagRow,
     summaryMod.summaryPanel,
     readGrid,
+    notesPanel,
     meta,
     summaryMod.refsPanel
   ))

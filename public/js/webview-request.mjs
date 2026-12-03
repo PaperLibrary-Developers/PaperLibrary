@@ -49,11 +49,14 @@ export function requestWebView (request, resultType, options) {
     }
 
     host.addEventListener('message', onMessage)
-    timer = setTimeout(() => {
-      finish(reject, webViewError('timeout', '启动器未在限定时间内响应，请重试'))
-    }, timeoutMs)
+    if (timeoutMs !== null) {
+      timer = setTimeout(() => {
+        finish(reject, webViewError('timeout', '启动器未在限定时间内响应，请重试'))
+      }, timeoutMs)
+    }
     try {
-      host.postMessage(request)
+      if (options.additionalObjects) host.postMessageWithAdditionalObjects(request, options.additionalObjects)
+      else host.postMessage(request)
     } catch (err) {
       finish(reject, webViewError('post-failed', postFailureMessage, err))
     }

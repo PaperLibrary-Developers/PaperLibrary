@@ -3099,91 +3099,249 @@ html[data-theme="night"] .notice-actions .btn.primary {
 .deep-running { font-size: 14px; }
 .deep-error { color: var(--danger); font-size: 13.5px; }
 
-/* ---------- 设置页 · 四栏折叠 ----------
-   改造前 10 个面板平铺一页：1440 宽下整页 4256px，改个主题也要先滚过「大模型」的整段提示词。
-   现在按用途收成 4 栏（外观与偏好 / 资产与备份 / API服务 / 关于），默认只展开第一栏。
-   折叠用原生 <details>/<summary>：键盘可达、Ctrl+F 能自动展开、不依赖脚本状态，
-   所以这里只负责样子——栏是「外壳卡片」，栏内的面板降一格（无投影 + 浅底标题条），
-   免得卡片套卡片看成一堆同级块。栏间距沿用 .content.detail 的 grid gap（20px）。 */
-/* 设置页整页收窄：详情页那种 2000px 的行长对表单来说太长——一条输入框横跨整屏，
-   标签和它自己的输入框离得老远，视线来回跑。收到 880px 居中（参照 Edge 设置页的比例），
-   宽屏两侧留白，窄屏自动跟着视口缩。 */
-.content.detail.settings { max-width: 880px; }
+/* ---------- 设置页 ---------- */
+.content.detail.settings {
+  container: settings / inline-size;
+  max-width: 1740px;
+  gap: 0;
+  padding-bottom: 20px;
+}
+.settings-head {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.settings-head .page-title { margin: 0; font-weight: 400; }
+.btn.settings-back {
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: linear-gradient(145deg, var(--glass-sheen, transparent), transparent),
+    var(--glass-sidebar-tint, color-mix(in srgb, var(--surface) 73%, transparent));
+  border-color: var(--glass-sidebar-edge, var(--border));
+  box-shadow: var(--glass-shadow, var(--shadow-1));
+  backdrop-filter: blur(22px) saturate(150%);
+}
+.btn.settings-back:hover { color: var(--accent-text); border-color: var(--accent); }
 
-.set-sec {
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius); box-shadow: var(--shadow-1);
+.settings-deck {
+  --settings-stacked: 1;
+  --settings-edge: clamp(30px, 6%, 46px);
+  --settings-gap: 18px;
+  --settings-motion: 330ms cubic-bezier(.22, .61, .36, 1);
+  --settings-pane-max-height: clamp(320px, calc(100dvh - 209px), 1080px);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
 }
-.set-sec-sum {
-  display: flex; align-items: baseline; gap: 10px;
-  padding: 12px 15px; cursor: pointer; list-style: none;
+.settings-pane {
+  grid-area: 1 / 1;
+  position: relative;
+  min-width: 0;
+  max-height: var(--settings-pane-max-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  /* 关掉系统圆点：Chromium 与标准 ::marker 各一套，右侧箭头自绘 */
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  transition: left var(--settings-motion), width var(--settings-motion),
+    transform var(--settings-motion), opacity var(--settings-motion), visibility var(--settings-motion);
 }
-.set-sec-sum::-webkit-details-marker { display: none; }
-.set-sec-sum::marker { content: ''; }
-.set-sec-sum:hover { background: var(--surface-2); }
-.set-sec-sum:hover .set-sec-name { color: var(--accent-text); }
-.set-sec-sum:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* 栏名：无衬线、加粗、字距略收。原来用 --font-serif（Iowan/Palatino + 宋体回退），
-   在 Windows 上落到 SimSun 就成了一股「几十年前的印刷味」，中文标题尤其明显；
-   换成与正文同一族后，栏名和页面标题、栏内面板标题在同一套字形里，只靠字号与字重分层。 */
-.set-sec-name {
-  font-family: var(--font-sans); font-size: 15.5px; font-weight: 650;
-  letter-spacing: .01em; line-height: 1.4; color: var(--text); white-space: nowrap;
+.settings-menu {
+  z-index: 1;
+  width: 100%;
+  left: 0;
+  padding: clamp(8px, 2cqi, 16px);
+  background: color-mix(in srgb, var(--bg) 73%, var(--surface));
 }
-/* 收起时仍能看到栏里有什么：这行小字就是「导出在哪」的答案，窄屏放不下就省略 */
-.set-sec-hint {
-  flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.settings-detail {
+  z-index: 2;
+  left: var(--settings-edge);
+  width: calc(100% - var(--settings-edge));
+  transform: translateX(18px) scale(.985);
+  opacity: 0;
+  visibility: hidden;
 }
-/* 箭头不用字符也不用两根边框拼：字符在 11px 下缩成一个看不清的点；边框拼在 8px 方框里
-   斜接处有半像素毛刺（1440 宽下看得出来）。这里用 clip-path 画一条等宽 V 形带，
-   边缘干净、随主题取色，展开时整体转 180° 朝上。 */
+.settings-deck[data-has-detail] .settings-menu { width: calc(100% - var(--settings-edge)); }
+.settings-deck[data-has-detail] .settings-detail {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+}
+.settings-deck:not([data-has-detail]) .settings-detail { contain: size; }
+.settings-deck[data-front="menu"] .settings-menu { z-index: 2; }
+.settings-deck[data-front="menu"] .settings-detail { z-index: 1; }
+.settings-edge {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  width: var(--settings-edge);
+  padding: 14px 3px 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 84%, var(--surface));
+  color: var(--muted);
+  line-height: 1.2;
+  align-items: center;
+  justify-content: flex-start;
+  writing-mode: vertical-rl;
+  font-size: 12.5px;
+  letter-spacing: .12em;
+}
+.settings-edge:hover, .settings-edge:focus-visible { background: var(--surface-3); color: var(--accent-text); }
+.settings-edge-menu { left: 0; border-right: 0; border-radius: var(--radius) 0 0 var(--radius); }
+.settings-edge-detail { right: 0; border-left: 0; border-radius: 0 var(--radius) var(--radius) 0; }
+.settings-deck[data-has-detail][data-front="detail"] .settings-edge-menu,
+.settings-deck[data-has-detail][data-front="menu"] .settings-edge-detail {
+  display: flex;
+  animation: settings-edge-in var(--settings-motion) both;
+}
+@keyframes settings-edge-in {
+  from { opacity: 0; }
+}
+@container settings (width < 960px) {
+  /* 叠放时由前页撑起高度，后页和页边沿用同一行的高度。 */
+  .settings-deck[data-front="menu"] .settings-detail,
+  .settings-deck[data-front="detail"] .settings-menu {
+    contain: size;
+    align-self: stretch;
+  }
+  .settings-deck[data-front="menu"] .settings-menu,
+  .settings-deck[data-front="detail"] .settings-detail {
+    animation: settings-pane-forward var(--settings-motion) both;
+  }
+}
+@keyframes settings-pane-forward {
+  from { box-shadow: none; }
+}
+@container settings (min-width: 960px) {
+  .settings-deck { --settings-stacked: 0; }
+  .settings-menu {
+    left: 50%;
+    width: min(100%, 840px);
+    transform: translateX(-50%);
+  }
+  .settings-detail {
+    left: calc(50% + var(--settings-gap) / 2);
+    width: calc((100% - var(--settings-gap)) / 2);
+    transform: translateX(-22px) scale(.985);
+  }
+  .settings-deck[data-has-detail] .settings-menu {
+    left: 0;
+    width: calc((100% - var(--settings-gap)) / 2);
+  }
+  .settings-deck[data-has-detail][data-front] :is(.settings-menu, .settings-detail) { transform: none; }
+  .settings-deck[data-has-detail][data-front] .settings-edge { display: none; }
+}
+
+.settings-group {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-1);
+}
+.settings-group + .settings-group { margin-top: 12px; }
+.settings-category, .settings-subcategory {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.settings-category:hover, .settings-subcategory:hover { background: var(--surface-3); }
+:is(.settings-category, .settings-subcategory)[aria-current="page"] {
+  background: color-mix(in srgb, var(--surface-2) 88%, var(--accent));
+  color: var(--accent-text);
+}
+.settings-item-title { font-weight: 650; }
+.settings-item-hint {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-subcategory .settings-item-warning {
+  position: relative;
+  inset: auto;
+  flex: none;
+  width: 19px;
+  height: 16px;
+  margin-left: auto;
+}
 .set-sec-mark {
-  /* margin-left: auto：≤560px 提示串 display:none 后，箭头仍贴在右端而不是紧跟栏名 */
-  flex: none; align-self: center; width: 10px; height: 6px; margin: 0 4px 0 auto;
+  flex: none; width: 10px; height: 6px; margin-left: auto;
   background: var(--muted);
   clip-path: polygon(0 0, 50% 62%, 100% 0, 100% 38%, 50% 100%, 0 38%);
-  transition: transform .18s ease;
+  transition: transform 200ms ease;
 }
-details[open] > .set-sec-sum { border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
-details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
-.set-sec-body { display: grid; gap: 12px; padding: 14px 15px 15px; }
-/* 栏内面板：去掉投影、标题条改浅底，变成「块」而不是第二层卡片 */
-.set-sec-body > .panel { box-shadow: none; border-radius: var(--radius-sm); }
-.set-sec-body > .panel > .panel-head {
-  background: var(--surface-2); border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+.settings-category[aria-expanded="true"] .set-sec-mark { transform: rotate(180deg); }
+.settings-children {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 220ms ease, opacity 220ms ease;
 }
-/* 单面板的栏（外观与偏好）栏名即标题：内容直接铺在栏里，不再套一层卡片 */
-.panel.flat { background: transparent; border: 0; border-radius: 0; box-shadow: none; }
-.panel.flat > .panel-body { padding: 0; }
+.settings-children[inert] { grid-template-rows: 0fr; opacity: 0; }
+.settings-child-list {
+  display: grid;
+  gap: 8px;
+  min-height: 0;
+  overflow: hidden;
+}
+.settings-subcategory {
+  width: auto;
+  margin-inline: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 13.5px;
+}
+.settings-subcategory:first-child { margin-top: 3px; }
+.settings-subcategory:last-child { margin-bottom: 10px; }
 
-/* ---------- 设置页 · 栏内子面板（可折叠） ----------
-   API服务 下的三块、资产与备份 下的两块，展开时各自一两屏；收起后每块只占一行标题条，
-   想看哪块点哪块。标题条本身就是 <summary>，所以样式只需处理「收起时不留分隔线」。 */
-.set-sec-body > .panel.sub > .panel-head {
-  cursor: pointer; list-style: none; user-select: none; border-bottom: 0;
-  border-radius: var(--radius-sm); transition: background .15s, color .15s;
-  /* 标题栏右侧可能很长（⚠ 气泡展开时就是），窄屏让它整段换行而不是挤成一团 */
-  flex-wrap: wrap; row-gap: 6px;
+.settings-page:not([hidden]) { animation: settings-page-in 230ms ease-out both; }
+@keyframes settings-page-in {
+  from { opacity: .25; transform: translateX(9px); }
 }
-.set-sec-body > .panel.sub > .panel-head::-webkit-details-marker { display: none; }
-.set-sec-body > .panel.sub > .panel-head::marker { content: ''; }
-.set-sec-body > .panel.sub > .panel-head:hover { color: var(--text); background: var(--surface-3); }
-.set-sec-body > .panel.sub > .panel-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.set-sec-body > .panel.sub[open] > .panel-head {
+.settings-page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 15px;
+  background: var(--surface-2);
   border-bottom: 1px solid var(--border);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
-/* 子面板的小箭头：与栏头同一套 clip-path，尺寸小一档 */
-.sub-mark {
-  flex: none; align-self: center; width: 8px; height: 5px;
-  background: var(--faint);
-  clip-path: polygon(0 0, 50% 62%, 100% 0, 100% 38%, 50% 100%, 0 38%);
-  transition: transform .18s ease;
+.settings-page-head h2 { margin: 0; font-size: 15px; }
+.settings-page-head h2:focus { outline: none; }
+.settings-page-body { display: grid; gap: 12px; padding: clamp(10px, 2cqi, 18px); }
+.settings-page-body > .panel { box-shadow: none; }
+.settings-page-body :is(input, textarea, select) { min-width: 0; }
+@container settings (max-width: 560px) {
+  .settings-item-hint { display: none; }
+  .settings-page-body .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); }
 }
-.panel.sub[open] > .panel-head .sub-mark { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .settings-pane, .settings-children, .set-sec-mark { transition: none; }
+  .settings-deck[data-has-detail][data-front] .settings-edge,
+  .settings-deck[data-front] .settings-pane,
+  .settings-page:not([hidden]) { animation: none; }
+}
+
 
 /* ---------- 设置页 · 大模型：多服务商 / 多模型 ---------- */
 .am-active-row { display: flex; align-items: center; gap: 9px; }
@@ -3492,8 +3650,6 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
 }
 
 @media (max-width: 560px) {
-  .set-sec-hint { display: none; }
-  .set-sec-name { font-size: 15px; }
 }
 
 /* ---------- 设置页 · 服务与数据 ----------
@@ -3638,3 +3794,72 @@ details[open] > .set-sec-sum .set-sec-mark { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
+.endnote-sidebar { display: grid; gap: 3px; margin: 7px 10px; }
+.endnote-side-heading, .endnote-source-title, .endnote-form, .endnote-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.endnote-side-heading { justify-content: space-between; padding: 6px 4px 1px; }
+.endnote-side-heading strong { font-size: 13px; }
+.endnote-fold { min-width: 0; }
+.endnote-fold summary { cursor: pointer; padding: 4px 5px; overflow-wrap: anywhere; }
+.endnote-branch { display: grid; margin-inline-start: 8px; border-inline-start: 1px solid var(--border); padding-inline-start: 4px; }
+.endnote-link { display: flex; align-items: center; gap: 5px; padding: 5px 6px; border-radius: 5px; color: var(--text); text-decoration: none; min-width: 0; }
+.endnote-link .fld-name { flex: 1; }
+.endnote-link:hover, .endnote-link[aria-current="page"] { background: var(--surface-3); color: var(--accent-text); }
+.endnote-dialog { width: min(680px, calc(100vw - 24px)); max-height: 85vh; overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--surface); }
+.endnote-dialog::backdrop { background: rgb(0 0 0 / 46%); }
+.endnote-connect.import-drop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  padding: 6px;
+  border-color: var(--border);
+  cursor: default;
+}
+.endnote-connect:focus-within { border-color: var(--border-strong); }
+.endnote-connect.import-drop.dragging { border-color: var(--accent); }
+@container settings (max-width: 490px) {
+  .endnote-connect.import-drop { grid-template-columns: minmax(0, 1fr) auto; }
+  .endnote-connect .input { grid-column: 1 / -1; }
+  .endnote-connect button:first-of-type { justify-self: end; }
+}
+.endnote-form { padding: 0; margin: 0; min-width: 0; border: 0; }
+.endnote-form .input { flex: 1 1 210px; min-width: 0; }
+.endnote-picker-status:not(:empty) { margin-top: 9px; }
+:root:has(.endnote-picker-lock[open]), body:has(.endnote-picker-lock[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+  scrollbar-gutter: auto;
+}
+.endnote-picker-lock[open] {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 18px;
+  border: 0;
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+  touch-action: none;
+}
+.endnote-picker-lock::backdrop { background: rgb(0 0 0 / 38%); backdrop-filter: blur(4px); }
+.endnote-picker-lock-message {
+  margin: 0;
+  padding: 13px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  outline: none;
+}
+.endnote-source { display: grid; gap: 7px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.endnote-path { overflow-wrap: anywhere; }
+.endnote-research-notes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 2px; }
+.endnote-view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0; }
+.endnote-view-head h1 { font-size: 20px; margin: 0; }

@@ -19,6 +19,7 @@ from paperlib.adapters.mineru import MinerU
 from paperlib.adapters.pdf import FullText
 from paperlib.adapters.sources import Sources
 from paperlib.adapters.websearch import WebSearch
+from paperlib.domain.endnote import EndNote
 from paperlib.domain.folders import Folders
 from paperlib.domain.translate import Translator
 from paperlib.domain.library import Library
@@ -91,11 +92,11 @@ def create_services(config, store):
     figure_extract_lock = Lock()
 
     def extract_paper_fulltext(paper):
-        if not paper or not paper.get("pdfFile"):
+        if not paper or not (paper.get("pdfFile") or (paper.get("endnote") or {}).get("pdfName")):
             return {"ok": False, "error": "这条文献没有关联 PDF"}
-        abs_path = store.path_for_paper_file(paper.get("pdfFile"))
+        abs_path = store.original_pdf_path(paper)
         if not abs_path or not Path(abs_path).is_file():
-            return {"ok": False, "error": "PDF 文件不存在：" + str(paper.get("pdfFile"))}
+            return {"ok": False, "error": "关联的 PDF 文件不存在"}
         try:
             result = fulltext.extract_from_file(abs_path)
             text = str(result.get("text") or "")
@@ -116,7 +117,7 @@ def create_services(config, store):
             existing = store.repo.list_figures(paper_id)
             if existing and not force:
                 return existing
-            path = store.path_for_paper_file(paper.get("pdfFile"))
+            path = store.original_pdf_path(paper)
             if not path or not Path(path).is_file():
                 raise ValueError("原文 PDF 不存在")
             result = figures.extract_pdf_figures(path, paper_id, store.data_dir)
@@ -188,4 +189,6 @@ def create_services(config, store):
         update=UpdateService(config.root, config.data_dir),
     )
     services.translator = Translator(services)
+    services.endnote = EndNote(services)
+    store.external_pdf_path = services.endnote.pdf_path
     return services

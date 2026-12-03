@@ -275,6 +275,8 @@ def main(argv=None, root=None):
         pass
 
     server.start_background()
+    if not probe_pid:
+        services.endnote.start()
     # 监控线程放在服务就绪之后：启动这几秒不算「空闲」
     presence_on = not probe_pid and services.runtime.presence.start()
     config.boot_ms = int((time.time() - config.started_at) * 1000)
@@ -306,8 +308,11 @@ def main(argv=None, root=None):
             if start_presence_after_update and not update_pending():
                 services.runtime.presence.touch()
                 services.runtime.presence.start()
+                services.endnote.start()
                 start_presence_after_update = False
             time.sleep(0.3)
     except KeyboardInterrupt:
         on_signal(None, None)
+    finally:
+        services.endnote.stop()
     return 0

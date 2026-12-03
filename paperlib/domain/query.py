@@ -20,7 +20,7 @@ from functools import cache, cmp_to_key
 
 from paperlib.domain.naming import display_file_name
 from paperlib.domain.repository import SORTABLE
-from paperlib.assets import asset_path, walk_assets
+from paperlib.assets import asset_path, paper_pdf_reference, walk_assets
 from paperlib.util import clamp_int, to_string_array, truncate
 from shared.pure.text import zh_collation_key
 
@@ -198,7 +198,7 @@ class QueryEngine:
                 by_year[paper["year"]] = by_year.get(paper["year"], 0) + 1
             by_type[paper.get("type")] = by_type.get(paper.get("type"), 0) + 1
             by_status[paper.get("status")] = by_status.get(paper.get("status"), 0) + 1
-            if paper.get("pdfFile"):
+            if paper_pdf_reference(paper):
                 with_pdf += 1
             if paper.get("starred"):
                 starred += 1
@@ -213,14 +213,15 @@ class QueryEngine:
         if existing_pdfs is not None:
             pdf_missing = sum(
                 1 for p in papers
-                if p.get("pdfFile")
+                if p.get("pdfFile") and not p.get("endnote")
                 and os.path.normcase(str(p.get("pdfFile")).replace("\\", "/")) not in existing_pdfs
             )
         else:
             pdf_missing = sum(
                 1 for p in papers
-                if p.get("pdfFile") and not self.pdf_exists(p.get("pdfFile"))
+                if p.get("pdfFile") and not p.get("endnote") and not self.pdf_exists(p.get("pdfFile"))
             )
+        pdf_missing += sum(1 for p in papers if p.get("endnote") and paper_pdf_reference(p) and not self.paper_pdf_exists(p))
         return {
             "total": len(papers),
             "withPdf": with_pdf,
@@ -258,6 +259,7 @@ class QueryEngine:
             paper.get("summaryZh"),
             paper.get("aiSummary"),
             paper.get("notes"),
+            (paper.get("endnote") or {}).get("notes"),
             paper.get("doi"),
             paper.get("year"),
         ]
@@ -287,7 +289,7 @@ class QueryEngine:
         if name == "keyword":
             return " ".join(paper.get("keywords") or [])
         if name == "note":
-            return str(paper.get("notes") or "")
+            return "\n".join(filter(None, (paper.get("notes"), (paper.get("endnote") or {}).get("notes"))))
         if name == "doi":
             return str(paper.get("doi") or "")
         if name == "fulltext":
@@ -482,6 +484,8 @@ class QueryEngine:
 
     def _filter_rows(self, rows, opts):
         """除关键词检索以外的全部筛选条件（顺序与 Node 一致，便于逐行对照）。"""
+        if "_paper_ids" in opts:
+            rows = [paper for paper in rows if paper["id"] in opts["_paper_ids"]]
         tag_filter = to_string_array(opts.get("tags"))
         if tag_filter:
             wanted = [tag.lower() for tag in tag_filter]
@@ -507,7 +511,7 @@ class QueryEngine:
         if opts.get("hasNotes") is True or opts.get("hasNotes") == "true":
             rows = [p for p in rows if str(p.get("notes") or "").strip()]
         if opts.get("hasPdf") is True or opts.get("hasPdf") == "true":
-            rows = [p for p in rows if p.get("pdfFile")]
+            rows = [p for p in rows if paper_pdf_reference(p)]
         # 文件夹分类：默认连子文件夹一起算（资源管理器里点开父目录就该看到全部后代），
         # includeSubfolders=false 时只看直属。folder="" 表示根目录（只含未分类的文献）。
         # 注意用「键存在」判断：?folder=（空值）表示「只看未分类」，不能和「不筛」混为一谈
@@ -644,8 +648,8 @@ class QueryEngine:
             "doi": paper.get("doi"),
             "url": paper.get("url"),
             "pdfFile": paper.get("pdfFile"),
-            "pdfDisplayName": display_file_name(paper.get("pdfFile")),
-            "hasPdf": bool(paper.get("pdfFile")) and self.pdf_exists(paper.get("pdfFile")),
+            "pdfDisplayName": display_file_name(paper_pdf_reference(paper)),
+            "hasPdf": self.paper_pdf_exists(paper),
             "summary": truncate(paper.get("summary"), 200),
             "hasAiSummary": bool(paper.get("aiSummary")),
             "aiSummaryAt": paper.get("aiSummaryAt") or "",
@@ -657,7 +661,15 @@ class QueryEngine:
         }
         if score is not None:
             item["score"] = _js_number(score)
+        if paper.get("endnote"):
+            item["endnote"] = paper["endnote"]["library"]
         return item
+
+    def paper_pdf_exists(self, paper):
+        if not paper.get("endnote"):
+            return self.pdf_exists(paper.get("pdfFile"))
+        path = self.db.original_pdf_path(paper)
+        return bool(path and os.path.isfile(path))
 
     def _existing_pdfs(self):
         root = getattr(self.db, "papers_dir", None)

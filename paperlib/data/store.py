@@ -47,6 +47,7 @@ class Store:
         self.meta = {"createdAt": now_iso(), "updatedAt": now_iso()}
         self._hashes: dict[str, str] = {}
         self._loaded = False
+        self.external_pdf_path = lambda _paper: None
 
     def _rebuild_index(self):
         self._by_id = {p["id"]: p for p in self.papers if p.get("id")}
@@ -207,6 +208,23 @@ class Store:
             self.meta["updatedAt"] = updated
             return paper
 
+    def upsert_papers(self, papers, *, metadata=None):
+        """Commit a batch of normalized cards before exposing them to readers."""
+        if not papers:
+            if metadata:
+                self.repo.write_papers(metadata=metadata)
+            return
+        with self._lock:
+            changes = {paper["id"]: paper for paper in papers}
+            previous = {pid: self._by_id.get(pid) for pid in changes}
+            updated = now_iso()
+            self.repo.write_papers(changes.values(), updated_at=updated, previous_by_id=previous, metadata=metadata)
+            self.papers = [changes.pop(paper["id"], paper) for paper in self.papers]
+            self.papers.extend(changes.values())
+            self._rebuild_index()
+            self._hashes.update({paper["id"]: _hash_paper(paper) for paper in papers})
+            self.meta["updatedAt"] = updated
+
     def replace_all(self, papers):
         with self._lock:
             records = list(papers or [])
@@ -268,6 +286,14 @@ class Store:
     def path_for_paper_file(self, file_name):
         path = asset_path(self.papers_dir, file_name)
         return str(path) if path else None
+
+    def original_pdf_path(self, paper):
+        if not paper:
+            return None
+        external = self.external_pdf_path(paper) if paper.get("endnote") else None
+        if external:
+            return external
+        return self.path_for_paper_file(paper["pdfFile"]) if paper.get("pdfFile") else None
 
     def path_for_attachment(self, file_name):
         return safe_path_join(self.attachments_dir, file_name)

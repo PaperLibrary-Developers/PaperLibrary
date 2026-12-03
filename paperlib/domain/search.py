@@ -28,7 +28,7 @@ def _doc_from_paper(paper):
         "tags": " ".join(paper.get("tags") or []),
         "summary": paper.get("summary") or "",
         "keywords": " ".join(paper.get("keywords") or []),
-        "notes": paper.get("notes") or "",
+        "notes": "\n".join(filter(None, (paper.get("notes"), (paper.get("endnote") or {}).get("notes")))),
         "venue": paper.get("venue") or "",
         "doi": paper.get("doi") or "",
         "extra": " ".join(str(x) for x in [

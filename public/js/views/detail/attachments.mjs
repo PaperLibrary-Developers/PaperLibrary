@@ -200,8 +200,8 @@ export function buildPdfAndAttachments ({
   )
   const originalPdfActions = h('div.pdf-head-actions',
     pdfOk ? translateSplit : null,
-    h('button.btn.sm', { type: 'button', onclick: () => uploadInput.click() }, paper.pdfFile ? '更换文件' : '上传 PDF'),
-    paper.pdfFile ? h('button.btn.sm.danger', {
+    paper.endnote ? null : h('button.btn.sm', { type: 'button', onclick: () => uploadInput.click() }, paper.pdfFile ? '更换文件' : '上传 PDF'),
+    paper.pdfFile && !paper.endnote ? h('button.btn.sm.danger', {
       type: 'button',
       onclick: async () => {
         const ok = await confirm({
@@ -220,7 +220,9 @@ export function buildPdfAndAttachments ({
       }
     }, '取消关联') : null
   )
-  const originalEmpty = h('div.pdf-empty',
+  const originalEmpty = paper.endnote ? h('div.pdf-empty',
+    h('div', { text: paper.endnote.pdfName ? '找不到 EndNote 附件：' + paper.endnote.pdfName : 'EndNote 题录尚未附上 PDF。' }),
+    h('div.hint', '在 EndNote 中确认附件位置后，回到设置同步该库。')) : h('div.pdf-empty',
     h('div', { text: paper.pdfFile ? '关联的 PDF 文件不见了：' + paper.pdfFile : '这条文献还没有关联 PDF。' }),
     h('div', { style: { fontSize: '13px', color: 'var(--faint)', maxWidth: '560px' } },
       '上传后文件会复制到数据目录的 papers/ 文件夹，之后无论原文件挪到哪里都能继续打开。也可以在编辑页填写「PDF 文件名」来关联 papers/ 目录里已有的文件。'),

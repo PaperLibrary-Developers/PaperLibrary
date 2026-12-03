@@ -5,6 +5,7 @@ import { api } from '../api.mjs'
 import { getState } from '../state/store.mjs'
 import { applyQueryFromUrl, effectiveQuery, filterByTag, go, queryToParams, refreshMeta, rememberTitles, setHash } from '../shell/app-api.mjs'
 import * as foldersUi from '../folders.mjs'
+import { collectionHeader, refreshCollections } from '../endnote.mjs'
 
   const { h, toast, confirmDialog } = util
   const { paperCard, paperRow } = components
@@ -246,7 +247,7 @@ import * as foldersUi from '../folders.mjs'
     function hasAnyFilter (q) {
       const query = q || state.query
       return !!(query.q || (query.tags || []).length || (query.extraTags || []).length ||
-        (query.type && query.type !== 'all') || query.starred || query.folder != null)
+        (query.type && query.type !== 'all') || query.starred || query.folder != null || query.collection)
     }
 
     /** 除文件夹本身之外的额外筛选条件 */
@@ -263,11 +264,12 @@ import * as foldersUi from '../folders.mjs'
     }
 
     const folderBar = h('div', { id: 'list-folder', hidden: true })
+    const collectionBar = h('div')
     const childrenBox = h('section.fld-children', { hidden: true, 'aria-label': '子文件夹' })
     const bar = h('div', { id: 'list-bar', style: { marginBottom: '14px', display: 'grid', gap: '10px' } })
     const results = h('div', { id: 'list-results' })
     const pager = h('div', { id: 'list-pager' })
-    const content = h('div.content', folderBar, childrenBox, bar, results, pager)
+    const content = h('div.content', collectionBar, folderBar, childrenBox, bar, results, pager)
     outlet.replaceChildren(content)
 
     let items = []
@@ -358,13 +360,21 @@ import * as foldersUi from '../folders.mjs'
         ...Object.entries(util.TYPE_LABELS).map(([key, label]) =>
           h('option', { value: key, selected: q.type === key }, label))
       )
+      const collectionQuery = q.collection ? h('input.input', {
+        type: 'search', 'aria-label': '在此列表中检索', placeholder: '在此列表中检索', value: q.qRaw || ''
+      }) : null
+      const collectionSearch = collectionQuery ? h('form.endnote-form', { onsubmit: event => {
+        event.preventDefault()
+        const next = queryToParams()
+        setHash(listRoute, { ...next, q: collectionQuery.value, page: '' })
+      } }, collectionQuery, h('button.btn.sm', { type: 'submit' }, '检索')) : null
       const starToggle = h('button.btn.sm' + (q.starred ? '.primary' : ''), {
         type: 'button',
         title: q.starred ? '取消只看收藏' : '只看我收藏的',
         onclick: () => {
           state.query.starred = !state.query.starred
           state.query.page = 1
-          const nextRoute = state.query.starred ? 'starred' : (state.query.folder != null ? '' : 'all')
+          const nextRoute = q.collection ? 'all' : (state.query.starred ? 'starred' : (state.query.folder != null ? '' : 'all'))
           setHash(nextRoute, queryToParams())
         }
       }, (q.starred ? '★' : '☆') + ' 收藏')
@@ -384,13 +394,13 @@ import * as foldersUi from '../folders.mjs'
       if (!info) {
         summary.push('正在读取…')
       } else if (showCount) {
-        if (ctx.path === '/all' && !hasExtraFilter(q)) summary.push(`全部文献 · 共 ${info.total} 条`)
+        if (ctx.path === '/all' && !q.collection && !hasExtraFilter(q)) summary.push(`全部文献 · 共 ${info.total} 条`)
         else summary.push(`${info.total} 条结果`)
         if (q.q) summary.push(`关键词「${q.q}」`)
         if (info.pageCount > 1) summary.push(`第 ${info.page} / ${info.pageCount} 页`)
       }
 
-      const showReset = state.query.folder != null ? hasExtraFilter(q) : hasAnyFilter(q)
+      const showReset = state.query.folder != null || q.collection ? hasExtraFilter(q) : hasAnyFilter(q)
       const resetBtn = showReset
         ? h('button.btn.sm.ghost', {
           type: 'button',
@@ -400,7 +410,7 @@ import * as foldersUi from '../folders.mjs'
             state.query = {
               q: '', qRaw: '', tags: [], extraTags: [], type: 'all', starred: false,
               sort: state.query.sort, page: 1,
-              folder: keepFolder, deep: keepDeep
+              folder: keepFolder, deep: keepDeep, collection: q.collection
             }
             const nextRoute = keepFolder != null ? '' : (ctx.path === '/all' || ctx.path === '/starred' ? 'all' : '')
             setHash(nextRoute, queryToParams())
@@ -415,6 +425,7 @@ import * as foldersUi from '../folders.mjs'
       }
       bar.style.display = ''
       util.replace(bar,
+        collectionSearch,
         h('div.list-bar',
           h('span.list-summary', { text: summary.join(' · ') }),
           h('span', { style: { flex: '1 1 auto' } }),
@@ -468,6 +479,10 @@ import * as foldersUi from '../folders.mjs'
             return
           }
         }
+        if (q.collection && !hasExtraFilter(q)) {
+          results.replaceChildren(h('div.empty', h('div.big', '这个分组里还没有文献')))
+          return
+        }
         results.replaceChildren(h('div.empty',
           h('div.big', q.folder != null && !hasExtraFilter(q) ? '这个文件夹里还没有文献' : '没有匹配的文献'),
           h('p', { text: q.folder != null && !hasExtraFilter(q) ? '可以新增文献导入到这里，或把其他文献移动到此文件夹。' : '试试换个关键词，或清空筛选条件。' }),
@@ -480,7 +495,7 @@ import * as foldersUi from '../folders.mjs'
                 const keepDeep = state.query.deep
                 state.query = {
                   q: '', qRaw: '', tags: [], extraTags: [], type: 'all', starred: false,
-                  sort: state.query.sort, page: 1, folder: keepFolder, deep: keepDeep
+                  sort: state.query.sort, page: 1, folder: keepFolder, deep: keepDeep, collection: q.collection
                 }
                 setHash(keepFolder != null ? '' : (ctx.path === '/all' || ctx.path === '/starred' ? 'all' : ''), queryToParams())
               }
@@ -746,6 +761,18 @@ import * as foldersUi from '../folders.mjs'
     const onFoldersChanged = () => {
       if (isStale() || state.query.folder == null) return
       load().catch(() => {})
+    }
+    if (state.query.collection) {
+      const updateCollection = () => {
+        if (isStale()) return
+        const header = collectionHeader(state.query.collection)
+        collectionBar.replaceChildren(...(header ? [header] : []))
+      }
+      document.addEventListener('collections:changed', () => {
+        updateCollection()
+        if (!isStale()) load().catch(() => {})
+      }, { signal })
+      refreshCollections().then(updateCollection).catch(() => {})
     }
     document.addEventListener('folders:changed', onFoldersChanged, { signal })
 

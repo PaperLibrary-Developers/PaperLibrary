@@ -27,6 +27,7 @@ import { copilotSideEntry, mountCopilotDock } from './copilot.mjs'
 import { copilotHandler } from './views/copilot.mjs'
 // 文件夹分类：侧栏树、导入选目录、管理器共用的组件
 import * as foldersUi from './folders.mjs'
+import { collectionSidebar } from './endnote.mjs'
 import { autoCheckEnabled, autoDownloadEnabled, createAutoChecker } from './update-auto.mjs'
 import { maybeShowStartupNotice } from './notice.mjs'
 import { maybePromptApiKey } from './api-key-hint.mjs'
@@ -87,7 +88,7 @@ const { h, toast, debounce } = util
 
   function bindGlassHover () {
     const tracking = window.matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)')
-    const selector = 'button, a:is(.btn, .lv-pdf-btn, .more-item, .att-download, .notice-promo-link), [role="button"], .fld-row'
+    const selector = 'button, a:is(.btn, .lv-pdf-btn, .more-item, .att-download, .notice-promo-link, .endnote-link), [role="button"], .fld-row'
     const moveHighlight = ev => {
       if (ev.pointerType !== 'mouse' || !tracking.matches || document.documentElement.dataset.skin !== 'glass') return
       const control = ev.target.closest(selector)
@@ -502,6 +503,7 @@ const { h, toast, debounce } = util
         ),
         h('div.side-folders-body', { id: 'side-folders-body' }, folderTree.el)
       ),
+      collectionSidebar(),
       // 底部区块：文档入口 + 统计/提示。用 margin-top:auto 整体贴底，
       // 这样入口正好落在「共 N 条 · N 个标签」上方那一块，而不是挤在功能导航里
       h('div.side-bottom',
@@ -753,6 +755,7 @@ const { h, toast, debounce } = util
 
   function bindShortcuts () {
     document.addEventListener('keydown', ev => {
+      if (document.querySelector('.endnote-dialog[open], .endnote-picker-lock[open]')) return
       const tag = (ev.target.tagName || '').toLowerCase()
       const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target.isContentEditable
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
@@ -948,6 +951,7 @@ const { h, toast, debounce } = util
         : foldersUi.load()
       pending.then(updateFolderHomeCount).catch(() => {})
     })
+    document.addEventListener('collections:changed', () => refreshMeta())
     document.addEventListener('library:imported', () => {
       refreshMeta()
       foldersUi.notifyChanged()

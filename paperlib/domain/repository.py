@@ -215,6 +215,8 @@ def normalize_paper(input_data, existing=None):
     arxiv_id = _clean(src.get("arxivId") if src.get("arxivId") is not None else base.get("arxivId"), 100).strip()
     if arxiv_id:
         paper["arxivId"] = arxiv_id
+    if base.get("endnote"):
+        paper["endnote"] = base["endnote"]
     if not paper["title"]:
         paper["title"] = "（未命名文献）"
     if not paper["bibtexKey"]:
@@ -275,7 +277,7 @@ class Repository:
                 return False
             self.index.remove(paper.get("id"))
             pdf_file = paper.get("pdfFile")
-            if pdf_file and not any(p.get("pdfFile") == pdf_file for p in self.db.list_papers()):
+            if pdf_file and not paper.get("endnote") and not any(p.get("pdfFile") == pdf_file for p in self.db.list_papers()):
                 abs_path = self.db.path_for_paper_file(pdf_file)
                 if abs_path and os.path.isfile(abs_path):
                     try:

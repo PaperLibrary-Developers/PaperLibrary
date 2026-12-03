@@ -204,7 +204,7 @@ export function buildSummaryAndAi ({
     if (!text) {
       aiBody.replaceChildren(h('div', { style: { color: 'var(--muted)' } },
         h('p', '还没有生成总结。'),
-        h('p', { text: paper.pdfFile
+        h('p', { text: (paper.pdfFile || paper.endnote?.pdfName)
           ? '点下面的按钮，模型会完整读取这篇的正文与全部补充材料（SI），生成结构化中文总结并保存在本地。'
           : '先在右侧上传 PDF 原文，总结质量会好很多；也可以只用题录与摘要生成。' })))
       return
@@ -276,7 +276,7 @@ export function buildSummaryAndAi ({
   }
 
   function paintFtCaret () {
-    ftCaret.disabled = ftBusy || !paper.pdfFile
+    ftCaret.disabled = ftBusy || !(paper.pdfFile || paper.endnote?.pdfName)
     ftCaret.replaceChildren(ftBusy ? h('span.spin') : '▾')
   }
 
@@ -292,7 +292,7 @@ export function buildSummaryAndAi ({
   const ftStatus = h('div.hint', '')
 
   function renderFtState () {
-    const hasPdf = !!paper.pdfFile
+    const hasPdf = !!(paper.pdfFile || paper.endnote?.pdfName)
     extractItem.hidden = !hasPdf
     ocrItem.hidden = !hasPdf
     extractItem.textContent = ftReady ? '⟳ 重新提取全文' : '⟳ 提取全文'
