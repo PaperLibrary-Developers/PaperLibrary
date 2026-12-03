@@ -60,10 +60,12 @@ html[data-skin="glass"] {
   --glass-hover-light: #ffffffe0;
   --glass-hover-fill: #f4fbff55;
   --glass-hover-edge: #ffffffa3;
-  --glass-sidebar-ambient:
-    radial-gradient(ellipse at 7% 9%, #76d1dfa8, transparent 59%),
-    radial-gradient(ellipse at 13% 78%, #9ab4efa6, transparent 58%);
-  --glass-ambient:
+  --glass-page-ambient:
+    radial-gradient(ellipse 84% 76% at 3% 6%, #76d1df91, transparent 77%),
+    radial-gradient(ellipse 82% 73% at 97% 0%, #b0b2f29c, transparent 78%),
+    radial-gradient(ellipse 77% 76% at 9% 100%, #9ab4ef9e, transparent 82%),
+    radial-gradient(ellipse 68% 75% at 98% 98%, #8edcdea0, transparent 80%);
+  --glass-reader-ambient:
     radial-gradient(ellipse at 5% 0, #c8e5ef 0, transparent 54%),
     radial-gradient(ellipse at 94% 0, #dce1fa 0, transparent 57%);
 }
@@ -118,10 +120,12 @@ html[data-skin="glass"][data-theme="night"] {
   --glass-hover-light: #c7e6ff66;
   --glass-hover-fill: #92c0fc24;
   --glass-hover-edge: #d2ecff57;
-  --glass-sidebar-ambient:
-    radial-gradient(ellipse at 7% 9%, #35819ab8, transparent 59%),
-    radial-gradient(ellipse at 13% 78%, #6364a7bd, transparent 58%);
-  --glass-ambient:
+  --glass-page-ambient:
+    radial-gradient(ellipse 84% 76% at 3% 6%, #35819aab, transparent 77%),
+    radial-gradient(ellipse 82% 73% at 97% 0%, #6466ad86, transparent 78%),
+    radial-gradient(ellipse 77% 76% at 9% 100%, #6364a791, transparent 82%),
+    radial-gradient(ellipse 68% 75% at 98% 98%, #2e798287, transparent 80%);
+  --glass-reader-ambient:
     radial-gradient(ellipse at 5% 0, #203f53 0, transparent 54%),
     radial-gradient(ellipse at 94% 0, #2d3255 0, transparent 57%);
 }
@@ -132,13 +136,13 @@ html[data-skin="glass"] {
 
 html[data-skin="glass"] body { background: transparent; }
 
+/* 抽屉和主区共用一层固定背景，折叠侧栏或滚动长页面时光晕保持连贯。 */
 html[data-skin="glass"] body::before {
   content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 460px;
+  position: fixed;
+  inset: 0;
   z-index: -1;
-  background: var(--glass-ambient);
+  background: var(--glass-page-ambient);
   pointer-events: none;
 }
 
@@ -182,19 +186,6 @@ html[data-skin="glass"] .sidebar-scroll {
   html[data-skin="glass"] .sidebar {
     background-color: var(--glass-sidebar-tint);
     backdrop-filter: blur(22px) saturate(150%);
-  }
-
-  /* The docked drawer sits beside the document, so it needs its own backdrop to pick up color. */
-  @media (min-width: 1025px) {
-    html[data-skin="glass"] body:not(.side-collapsed)::after {
-      content: "";
-      position: fixed;
-      inset: 0 auto 0 0;
-      width: calc(var(--sidebar-w) + 110px);
-      z-index: -1;
-      pointer-events: none;
-      background: var(--glass-sidebar-ambient);
-    }
   }
 }
 
@@ -568,7 +559,7 @@ html[data-skin="glass"] #pdf-panel { scroll-margin-top: 86px; }
 html[data-skin="glass"] .pdf-doc-tab { border-radius: 50px; }
 html[data-skin="glass"] .translate-split > .split-main { flex: 1 1 auto; min-width: 0; }
 html[data-skin="glass"] .lv-pdf-viewer {
-  background: var(--glass-ambient) 0 0 / 100% 170px no-repeat, var(--surface-2);
+  background: var(--glass-reader-ambient) 0 0 / 100% 170px no-repeat, var(--surface-2);
   border: 0;
   border-radius: 0;
 }
@@ -668,8 +659,7 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
     background: var(--accent-soft);
   }
 
-  html[data-skin="glass"] body::before,
-  html[data-skin="glass"] body:not(.side-collapsed)::after { display: none; }
+  html[data-skin="glass"] body::before { display: none; }
   html[data-skin="glass"] .lv-pdf-viewer { background-image: none; }
 }
 
