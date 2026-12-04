@@ -42,6 +42,30 @@
       "skipped": true
     },
     {
+      "id": "endnote-sources",
+      "skipped": true
+    },
+    {
+      "id": "endnote-connect",
+      "skipped": true
+    },
+    {
+      "id": "endnote-pick",
+      "skipped": true
+    },
+    {
+      "id": "endnote-create",
+      "skipped": true
+    },
+    {
+      "id": "endnote-update",
+      "skipped": true
+    },
+    {
+      "id": "export-endnote",
+      "skipped": true
+    },
+    {
       "id": "update-status",
       "method": "GET",
       "path": "/api/update/status",

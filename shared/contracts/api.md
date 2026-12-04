@@ -1,7 +1,7 @@
 # Sci-lib HTTP API 契约
 
 > 状态：P5 契约固化。**这份文档是行为事实的规格化**，不是新设计。
-> 机器可校验的版本是 `api-snapshot.json`（78 条响应形状快照）；
+> 机器可校验的版本是 `api-snapshot.json`（84 条响应形状快照）；
 > 本文补上快照里没有的东西：入参、错误码、SSE 帧、上传与 Range 语义。
 > 接口改动需同步修订本文件与快照，可运行 `python tools/contract_check.py` 校验。
 
@@ -118,7 +118,7 @@ data: {"type":"done", ...}
 
 `ai` 与 `chat` 拆开、`files` 与 `papers` 拆开，是为了让每个文件都 ≤450 行且各自只做一类事；**路由表（server/routes.js）才是端点的唯一事实来源**，域文件只是它的实现落点。
 
-## 3. 端点清单（78 条，与 `api-snapshot.json` 逐条对齐）
+## 3. 端点清单（84 条，与 `api-snapshot.json` 逐条对齐）
 
 快照 id 与本文行一一对应；`network=true` 的端点只做状态类别比较（外部网络波动）。
 
@@ -261,6 +261,19 @@ data: {"type":"done", ...}
 | GET | `/api/export/markdown` | `ids?` | `text/markdown`，`attachment; filename="library-<date>.md"` |
 
 > 实现上是**一条路由** `GET /api/export/:kind`（`kind ∈ json|bibtex|markdown`），未知 kind 返回 404 `不支持的导出格式`；`ids` 为逗号分隔的文献 id，缺省=全库。
+
+### 3.9 EndNote 文献库（6）
+
+EndNote 端点只接受本机回环地址（非回环 403）；依赖本机 `.enl` 文件与 Windows 文件选择器，契约快照标 `skipped`（不重放）。
+
+| 方法 | 路径 | 入参 | 出参 | 错误 |
+|---|---|---|---|---|
+| GET | `/api/endnote` | — | `{ok, sources:{<id>:{id, name, path, connected, ...}}}` | 403（非本机） |
+| POST | `/api/endnote` | `{path}` 或 `{paths:[...]}`（.enl 文件/文件夹） | `{ok, id, added[], duplicates[], failed[], sources}` | 400；403 |
+| POST | `/api/endnote/pick` | `{multiple?, save?}`（布尔，不能同时为 true） | `{ok, path, paths[]}` | 400；403；500（对话框打不开）；501（非 Windows） |
+| POST | `/api/endnote/create` | `{path, ids[]}`（新建带 PDF 的 .enl） | 201 `{ok, missing, id, name, count, sources}` | 400；403；404 |
+| POST | `/api/endnote/:id` | `{action, ...options}` | `{ok, sources}` | 400；403 |
+| POST | `/api/export/endnote` | `{ids[]}` | `{ok, content, filename, count, missing}`（`.enw` 文本） | 400；404 |
 
 ## 4. 查询语法（布尔 + 字段限定）
 
