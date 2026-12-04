@@ -75,6 +75,41 @@ class EndNoteIntegrationTest(unittest.TestCase):
     def source_action(self, source_id, action, **extra):
         return self.call("POST", f"/api/endnote/{source_id}", dict(action=action, **extra))
 
+    def test_export_and_recognize_a_round_tripped_nexus_reference(self):
+        original = self.call("POST", "/api/papers", {
+            "title": "中文题录 & catalyst", "authors": ["张, 三", "Smith, A."],
+            "year": 2026, "venue": "Demo Journal", "doi": "10.1000/roundtrip", "folder": "阅读",
+            "notes": "Private reading note", "summary": "First line\n%0 Book",
+        })["paper"]
+        pid = original["id"]
+        exported = self.call("POST", "/api/export/endnote", {"ids": [pid, "removed", pid]})
+        self.assertEqual((exported["count"], exported["missing"]), (1, 1))
+        self.assertTrue(exported["filename"].endswith(".enw"))
+        self.assertEqual(exported["content"].splitlines(), [
+            "%0 Journal Article", "%T 中文题录 & catalyst", "%A 张, 三", "%A Smith, A.", "%D 2026",
+            "%J Demo Journal", "%R 10.1000/roundtrip", "%X First line %0 Book", f"%F PaperLibrary Nexus:{pid}",
+        ])
+        self.assertEqual(self.fx.json("POST", "/api/export/endnote", {"ids": []})[0], 400)
+        self.assertEqual(self.fx.json("POST", "/api/export/endnote", {"ids": ["removed"]})[0], 404)
+
+        second_library = self.root / "Other.enl"
+        write_library(second_library, "second-roundtrip-library", "")
+        for lib in (self.lib, second_library):
+            with closing(sqlite3.connect(lib)) as db, db:
+                db.execute("ALTER TABLE refs ADD COLUMN label TEXT")
+                db.execute("UPDATE refs SET label=?, title='Edited in EndNote' WHERE id=1", (f"PaperLibrary Nexus:{pid}",))
+                db.execute("INSERT INTO refs (id, title, label) VALUES (3, 'Imported again', ?)",
+                           (f"PaperLibrary Nexus:{pid}",))
+                db.execute("UPDATE groups SET members=? WHERE group_id=2", (members(1, 3),))
+            source = self.connect(lib)
+            self.assertEqual([paper["id"] for paper in self.items(source + ":fund")], [pid])
+            self.source_action(source, "sync")
+            self.assertEqual([paper["id"] for paper in self.items(source + ":fund")], [pid])
+        card = self.call("GET", f"/api/papers/{pid}")["paper"]
+        self.assertEqual((card["title"], card["folder"], card["notes"]),
+                         (original["title"], "阅读", "Private reading note"))
+        self.assertNotIn("endnote", card)
+
     def test_shared_original_and_existing_legacy_copy(self):
         source_hash = self.lib.read_bytes()
         source = self.connect(self.lib)

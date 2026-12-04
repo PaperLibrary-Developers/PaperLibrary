@@ -5,6 +5,7 @@ import { api } from '../../api.mjs'
 import { getState } from '../../state/store.mjs'
 import { filterByTag, go, refreshMeta, render } from '../../shell/app-api.mjs'
 import * as foldersUi from '../../folders.mjs'
+import { endnoteExportButton } from '../../endnote.mjs'
 
 const { h, typeLabel, authorsText, relTime, formatDate } = util
 const { starsNode, folderGlyph } = components
@@ -340,6 +341,7 @@ export function buildDetailHeaderAndMeta ({
     links.length ? h('div', { style: { display: 'flex', gap: '14px', flexWrap: 'wrap', fontSize: '13.5px' } }, links) : null,
     h('div.detail-actions',
       h('button.btn.sm.primary', { type: 'button', onclick: openCiteDialog, title: '查看并复制各种引用格式' }, '" 引用'),
+      endnoteExportButton([paper.id]),
       originalName ? h('button.btn.sm', {
         type: 'button',
         onclick: () => {

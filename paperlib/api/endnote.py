@@ -1,4 +1,4 @@
-"""Local EndNote connection endpoints."""
+"""EndNote connections and selected-reference export."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,8 @@ import os
 import subprocess
 from ipaddress import ip_address
 
-from paperlib.adapters.endnote import EndNoteReadError
+from paperlib.adapters.endnote import EndNoteReadError, format_endnote
+from paperlib.util import now_iso
 
 
 def _local(ctx):
@@ -19,6 +20,21 @@ def _local(ctx):
 def sources(ctx):
     if _local(ctx):
         return ctx.json(200, {"ok": True, **ctx.services.endnote.list()})
+
+
+def export_refs(ctx):
+    body = ctx.read_json(limit=1024 * 1024)
+    ids = body.get("ids") if isinstance(body, dict) else None
+    if not isinstance(ids, list) or not ids or not all(isinstance(pid, str) and pid for pid in ids):
+        return ctx.fail(400, "请选择要导出的文献")
+    wanted = list(dict.fromkeys(ids))
+    store = ctx.services.db
+    papers = [paper for pid in wanted if (paper := store.find_paper(pid)) is not None]
+    if not papers:
+        return ctx.fail(404, "找不到要导出的文献")
+    return ctx.json(200, {"ok": True, "content": format_endnote(papers),
+                          "filename": f"Nexus-EndNote-{now_iso()[:10]}.enw",
+                          "count": len(papers), "missing": len(wanted) - len(papers)})
 
 
 def connect(ctx):

@@ -5,16 +5,16 @@ import { api } from '../api.mjs'
 import { getState } from '../state/store.mjs'
 import { applyQueryFromUrl, effectiveQuery, filterByTag, go, queryToParams, refreshMeta, rememberTitles, setHash } from '../shell/app-api.mjs'
 import * as foldersUi from '../folders.mjs'
-import { collectionHeader, refreshCollections } from '../endnote.mjs'
+import { collectionHeader, endnoteExportButton, refreshCollections } from '../endnote.mjs'
 
   const { h, toast, confirmDialog } = util
   const { paperCard, paperRow } = components
 
   /**
-   * 批量选择状态（在批量模式里选了哪几条）。
+   * 文献勾选状态。
    * 放在模块级：切视图、改筛选、翻页都不会清，只在真的离开书库面板时由 resetListBatch 清空。
    */
-  let batch = { selectMode: false, selected: new Set() }
+  let selectedPapers = new Set()
 
   /** 大号文件夹 / 未分类 SVG 图标（用于文件夹主页卡片） */
   function bigFolderSvg (kind) {
@@ -88,7 +88,7 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
 
   /** 离开列表页时清掉（app.js 里的页面切换会调），免得勾选跟着跑到别的页面 */
   function resetListBatch () {
-    batch = { selectMode: false, selected: new Set() }
+    selectedPapers = new Set()
   }
 
   /** 新建文件夹弹窗（可指定父目录） */
@@ -158,7 +158,7 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
 
       const cards = nodes.map(node => {
         const kids = node.children || []
-        const previewKids = kids.slice(0, 4).map(k => h('span.fld-home-kid', k.name))
+        const previewKids = kids.slice(0, 4).map(k => h('span.fld-home-kid', { title: k.name }, k.name))
         if (kids.length > 4) previewKids.push(h('span.fld-home-kid.is-more', `+${kids.length - 4}`))
         return h('button.fld-home-card', {
           type: 'button',
@@ -267,17 +267,28 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
     const collectionBar = h('div')
     const childrenBox = h('section.fld-children', { hidden: true, 'aria-label': '子文件夹' })
     const bar = h('div', { id: 'list-bar', style: { marginBottom: '14px', display: 'grid', gap: '10px' } })
+    const selectionBar = h('div.bulkbar', { role: 'group', 'aria-label': '文献选择' })
     const results = h('div', { id: 'list-results' })
     const pager = h('div', { id: 'list-pager' })
-    const content = h('div.content', collectionBar, folderBar, childrenBox, bar, results, pager)
+    const content = h('div.content', collectionBar, folderBar, childrenBox, bar, selectionBar, results, pager)
     outlet.replaceChildren(content)
 
     let items = []
     let loading = false
     let folderNode = null
-    const batchState = batch
-    const selected = batchState.selected
-    const isSelectMode = () => batchState.selectMode
+    const selected = selectedPapers
+    const selectAll = h('button.seg-part', { type: 'button', disabled: true, onclick: () => {
+      for (const item of items) selected.add(item.id)
+      updateSelection()
+    } }, '全选')
+    const clearSelection = h('button.seg-part', { type: 'button', title: '取消所有已勾选文献', disabled: true, onclick: () => {
+      selected.clear()
+      updateSelection()
+    } }, '全不选')
+    const selectionStatus = h('span.bulk-count', { role: 'status' })
+    const selectionActions = h('div.bulk-actions')
+    selectionBar.replaceChildren(h('div.seg-btn', { role: 'group', 'aria-label': '全选或全不选' }, selectAll, clearSelection),
+      selectionStatus, selectionActions)
 
     function renderFolderChrome () {
       const current = state.query.folder
@@ -290,10 +301,10 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
       segments.forEach((name, idx) => {
         crumbs.push(h('span.fld-crumb-sep', '/'))
         if (idx === segments.length - 1) {
-          crumbs.push(h('span.fld-crumb.current', { 'aria-current': 'location' }, name))
+          crumbs.push(h('span.fld-crumb.current', { 'aria-current': 'location', title: name }, name))
         } else {
           const path = segments.slice(0, idx + 1).join('/')
-          crumbs.push(h('button.fld-crumb', { type: 'button', onclick: () => foldersUi.navTo(path) }, name))
+          crumbs.push(h('button.fld-crumb', { type: 'button', title: name, onclick: () => foldersUi.navTo(path) }, name))
         }
       })
 
@@ -315,7 +326,7 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
           title: '在当前目录下新建子文件夹',
           onclick: () => promptCreateFolder(current)
         }, '＋ 新建子文件夹')
-        : h('span.fld-crumbs-tip', '提示：点下方「批量」可将未分类文献移入文件夹')
+        : h('span.fld-crumbs-tip', '勾选下方文献后可批量移入文件夹')
 
       folderBar.hidden = false
       folderBar.replaceChildren(h('div.fld-crumbs',
@@ -429,19 +440,7 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
         h('div.list-bar',
           h('span.list-summary', { text: summary.join(' · ') }),
           h('span', { style: { flex: '1 1 auto' } }),
-          h('div.list-controls', typeSelect, starToggle,
-            h('button.btn.sm' + (isSelectMode() ? '.primary' : ''), {
-              type: 'button',
-              title: '进入批量操作模式',
-              onclick: () => {
-                batchState.selectMode = !batchState.selectMode
-                if (!batchState.selectMode) selected.clear()
-                renderBar(info)
-                renderResults()
-              }
-            }, isSelectMode() ? `批量中（${selected.size}）` : '批量'),
-            resetBtn
-          )
+          h('div.list-controls', typeSelect, starToggle, resetBtn)
         ),
         tagChips.length ? h('div', { style: { display: 'flex', gap: '5px', flexWrap: 'wrap', alignItems: 'center' } },
           h('span', { style: { fontSize: '12.5px', color: 'var(--faint)' } }, '标签筛选：'), tagChips) : null
@@ -451,6 +450,7 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
     /* ---------- 结果区 ---------- */
 
     function renderResults () {
+      renderBulkBar()
       if (loading) {
         results.replaceChildren(h('div.empty', h('div.big', '正在检索…')))
         return
@@ -465,8 +465,10 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
         if (q.folder && !q.deep && !hasExtraFilter(q)) {
           const curNode = folderNode
           if (curNode && curNode.countDeep > 0) {
-            results.replaceChildren(h('div.empty',
-              h('div.big', `「${curNode.name}」当前目录暂无直属文献`),
+            results.replaceChildren(h('div.empty.fld-empty-result',
+              h('div.big.fld-empty-heading',
+                h('span.fld-name', { title: curNode.name }, `「${curNode.name}」`),
+                h('span', '当前目录暂无直属文献')),
               h('p', { text: `它的子文件夹中共有 ${curNode.countDeep} 篇文献，可点上方子文件夹卡片查看，或展开当前目录的全部文献。` }),
               h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' } },
                 h('button.btn.primary', {
@@ -505,8 +507,6 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
         return
       }
       const common = {
-        selectable: isSelectMode(),
-        selected: false,
         onTag: tag => {
           if (filterByTag) filterByTag(tag, { resetType: true, resetStarred: true })
         },
@@ -514,9 +514,7 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
         onSelect: (id, checked) => {
           if (checked) selected.add(id)
           else selected.delete(id)
-          renderBar(lastInfo)
-          renderBulkBar()
-          renderResults()
+          updateSelection()
         }
       }
       if (state.prefs.view === 'rows') {
@@ -526,7 +524,6 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
         results.replaceChildren(h('div.cards', items.map(item =>
           paperCard(item, Object.assign({}, common, { selected: selected.has(item.id) })))))
       }
-      renderBulkBar()
     }
 
     function changeFolder (paper) {
@@ -584,55 +581,34 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
       })
     }
 
-    let bulkBar = null
+    function updateSelection () {
+      for (const checkbox of results.querySelectorAll('input[data-paper-check]')) {
+        checkbox.checked = selected.has(checkbox.dataset.paperCheck)
+        checkbox.closest('.card, .row-item').classList.toggle('selected', checkbox.checked)
+      }
+      renderBulkBar()
+    }
+
     function renderBulkBar () {
-      if (bulkBar) { bulkBar.remove(); bulkBar = null }
-      if (!isSelectMode()) return
-      const pageIds = items.map(i => i.id)
-      const allSelected = pageIds.length > 0 && pageIds.every(id => selected.has(id))
-      const hiddenCount = pageIds.filter(id => selected.has(id)).length
-      const offPage = Math.max(0, selected.size - hiddenCount)
-      const none = selected.size === 0
-      const refresh = () => { renderBar(lastInfo); renderResults() }
+      const pageIds = loading ? [] : items.map(i => i.id)
+      const offPage = selected.size - pageIds.filter(id => selected.has(id)).length
+      selectAll.disabled = pageIds.every(id => selected.has(id))
+      selectAll.title = pageIds.length ? `全选本页 ${pageIds.length} 条` : '本页没有文献'
+      clearSelection.disabled = !selected.size
+      selectionStatus.textContent = selected.size
+        ? `已选 ${selected.size} 条` + (offPage ? `（${offPage} 条不在本页）` : '') : ''
+      if (!selected.size) {
+        selectionActions.replaceChildren()
+        return
+      }
       const action = (label, opts) => h('button.btn.sm' + (opts.danger ? '.danger' : ''), {
         type: 'button',
         title: opts.title || label,
-        disabled: none,
         onclick: opts.run
       }, label)
 
-      bulkBar = h('div.bulkbar',
-        h('span', none ? (items.length ? '勾选文献或点「全选」' : '本页没有文献')
-          : `已选 ${selected.size} 条` + (offPage ? `（其中 ${offPage} 条不在本页）` : '')),
-        h('button.btn.sm.ghost', {
-          type: 'button',
-          title: '清空已勾选的文献（不影响文献本身）',
-          disabled: none,
-          onclick: () => {
-            selected.clear()
-            refresh()
-          }
-        }, '清空选择'),
-        h('div.seg-btn', { role: 'group', 'aria-label': '全选或全不选' },
-          h('button.seg-part', {
-            type: 'button',
-            title: items.length ? `全选本页 ${items.length} 条` : '本页没有文献',
-            disabled: allSelected || !items.length,
-            onclick: () => {
-              pageIds.forEach(id => selected.add(id))
-              refresh()
-            }
-          }, '全选'),
-          h('button.seg-part', {
-            type: 'button',
-            title: '取消本页全部选择',
-            disabled: none,
-            onclick: () => {
-              selected.clear()
-              refresh()
-            }
-          }, '全不选')
-        ),
+      selectionActions.replaceChildren(
+        endnoteExportButton([...selected]),
         action('加标签', {
           title: '给选中的文献批量添加标签',
           run: async () => {
@@ -650,7 +626,8 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
           title: '把选中的文献加入收藏（再点一次可取消）',
           run: async () => {
             try {
-              const allStarred = items.filter(i => selected.has(i.id)).every(i => i.starred)
+              const onPage = items.filter(i => selected.has(i.id))
+              const allStarred = onPage.length === selected.size && onPage.every(i => i.starred)
               await api.bulk([...selected], { starred: !allStarred })
               toast(allStarred ? '已取消收藏' : '已加入收藏')
               selected.clear()
@@ -688,7 +665,6 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
               for (const id of [...selected]) await api.deletePaper(id)
               toast('已删除 ' + selected.size + ' 条')
               selected.clear()
-              batchState.selectMode = false
               foldersUi.notifyChanged()
               load()
               refreshMeta()
@@ -696,7 +672,6 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
           }
         })
       )
-      content.appendChild(bulkBar)
     }
 
     /* ---------- 分页 ---------- */
@@ -748,6 +723,7 @@ import { collectionHeader, refreshCollections } from '../endnote.mjs'
         bar.replaceChildren()
         pager.replaceChildren()
         loading = false
+        renderBulkBar()
         return
       }
       loading = false

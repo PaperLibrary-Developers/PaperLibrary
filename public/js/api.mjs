@@ -388,6 +388,7 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     fetchTitle: (title, limit) => request('POST', '/api/fetch/title', { body: { title, limit: limit || 6 } }),
 
     exportUrl: (kind, ids) => '/api/export/' + kind + qs({ ids }),
+    exportEndNote: ids => request('POST', '/api/export/endnote', { body: { ids } }),
 
     /* ---------- 文件夹分类（库内，类似资源管理器） ---------- */
     /** 扁平列表 + 计数；前端自己拼树 */

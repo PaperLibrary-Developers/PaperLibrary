@@ -137,16 +137,24 @@ class EndNote:
         source_id = source["id"]
         records = snapshot["records"]
         hidden = set(source["hidden"])
-        mapped = {rid: self._paper_id(source_id, rid) for rid in records if rid not in hidden}
+        mapped = {}
         files = dict(source["files"])
         available = []
         changes = []
         with self.store.paper_writes():
-            for rid, pid in mapped.items():
-                item = records[rid]
+            for rid, item in records.items():
+                if rid in hidden:
+                    continue
+                pid = self._paper_id(source_id, rid)
+                old = self.store.find_paper(pid)
+                native = self.store.find_paper(item["nexusId"]) if item.get("nexusId") else None
+                if old is None and native and not native.get("endnote"):
+                    # A round-tripped record adds group membership to the existing Nexus card.
+                    mapped[rid] = native["id"]
+                    continue
+                mapped[rid] = pid
                 paths = item["paths"]
                 files[pid] = paths
-                old = self.store.find_paper(pid)
                 details = {"sourceId": source_id, "recordId": rid, "library": source["name"],
                            "notes": item["notes"], "pdfName": Path(paths[0]).name if paths else ""}
                 patch = dict(normalize_paper(dict(item["paper"], id=pid), old), endnote=details)
@@ -161,9 +169,10 @@ class EndNote:
 
             sets = [{"id": gs["id"], "name": gs["name"], "groups": [
                 {"id": group["id"], "name": group["name"], "total": len(group["records"]),
-                 "papers": [mapped[r] for r in group["records"] if r in mapped]}
+                 "papers": list(dict.fromkeys(mapped[r] for r in group["records"] if r in mapped))}
                 for group in gs["groups"]]} for gs in snapshot["sets"]]
-            updated = dict(source, identity=snapshot["identity"], files=files, active=list(mapped.values()), available=available,
+            updated = dict(source, identity=snapshot["identity"], files=files,
+                           active=list(dict.fromkeys(mapped.values())), available=available,
                            total=len(records), hiddenCount=len(records.keys() & hidden),
                            sets=sets, error="", lastSyncedAt=source.get("lastSyncedAt") or now_iso())
             if changes or updated != self.state["sources"].get(source_id):

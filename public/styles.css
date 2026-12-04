@@ -355,6 +355,9 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 .side-folders .fld-tree { max-height: 32vh; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
 .fld-nodes { display: grid; gap: 1px; }
 .fld-kids { display: grid; gap: 1px; }
+.side-folders, .side-folders-body, .fld-tree, .fld-nodes, .fld-kids {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 /* ---------- 侧栏里的树：跟上方导航项同一套排版 ----------
    同样的行高、字号、圆角和计数位置，图标落在 18px 那一列，
@@ -478,6 +481,7 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
 .fld-crumbs-ico { font-size: 13px; margin-right: 1px; }
 .fld-crumb {
   border: 0; background: none; color: var(--accent-text); font-size: 13px; padding: 2px 4px; border-radius: 5px;
+  min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .fld-crumb:hover { background: var(--accent-soft); }
 .fld-crumb.current { color: var(--text); font-weight: 600; cursor: default; }
@@ -1733,6 +1737,8 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .card:hover .card-title { color: var(--accent-text); }
+.card-title-row { display: flex; align-items: flex-start; gap: 6px; }
+.card-title-row .card-title { min-width: 0; }
 .card-meta { font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .card-summary {
   font-size: 14px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3;
@@ -1786,10 +1792,11 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 /* 列表（表格）视图 */
 .rows { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .row-item {
-  /* 第一列：星标 + 改分类（22+4+22），其余列不变 */
-  display: grid; grid-template-columns: 48px minmax(0, 1fr) 92px 108px 76px; gap: 12px; align-items: center;
+  --row-lead-width: 48px;
+  display: grid; grid-template-columns: var(--row-lead-width) minmax(0, 1fr) 92px 108px 76px; gap: 12px; align-items: center;
   padding: 11px 15px; border-bottom: 1px solid var(--border); font-size: 13.5px;
 }
+.row-item.has-selection { --row-lead-width: 76px; }
 .row-lead { display: flex; align-items: center; gap: 4px; }
 .row-star { display: flex; justify-content: center; }
 /* 行首的「改分类」：图标按钮，已分类时染上主色，一眼能看出这篇归过档 */
@@ -2279,6 +2286,8 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 /* ---------- 空状态 ---------- */
 .empty { text-align: center; padding: 54px 20px; color: var(--muted); display: grid; gap: 10px; justify-items: center; }
 .empty .big { font-family: var(--font-serif); font-size: 19px; color: var(--text); }
+.fld-empty-result { grid-template-columns: minmax(0, 1fr); }
+.fld-empty-heading { display: flex; align-items: baseline; max-width: 100%; }
 
 /* ---------- 空库起步板（列表页 0 条时）----------
    一张面板 + 三张可点的路径卡：把「能做什么、要去哪个页面」一次说清，
@@ -2768,28 +2777,17 @@ html[data-theme="night"] .notice-actions .btn.primary {
   .notice-actions { justify-content: flex-end; }
 }
 
-/* ---------- 浮动批量条 ---------- */
+/* ---------- 文献选择与批量操作 ---------- */
 .bulkbar {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: 20px; z-index: 40;
-  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 999px;
-  box-shadow: var(--shadow-2); padding: 8px 14px; display: flex; gap: 10px; align-items: center; font-size: 13.5px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px;
 }
+.bulk-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.bulk-actions:empty, .bulk-count:empty { display: none; }
+.bulk-count { color: var(--muted); font-size: 13px; }
 .check { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.paper-select { flex: none; display: grid; place-items: center; width: 26px; min-height: 26px; cursor: pointer; }
+.paper-select .check { margin: 0; }
 .card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-.card-check { position: absolute; top: 10px; right: 10px; opacity: 0; transition: opacity .15s; }
-.card:hover .card-check, .card.selected .card-check { opacity: 1; }
-
-/* ---------- 批量模式（点了「批量」之后）----------
-   整张卡片 / 整行都是勾选热区：以前只有右上角那个小勾选框算，
-   点卡片别的地方会直接跳进详情页，很容易误点（用户反馈）。
-   勾选框常显并加大点击范围，不用先靠悬停才找到它。 */
-.card.selectable .card-check { opacity: 1; padding: 4px 4px 6px 6px; border-radius: 7px; }
-.card.selectable .card-check:hover { background: var(--surface-3); }
-.card.selectable, .row-item.selectable { cursor: pointer; }
-/* 批量模式下星标退化成装饰（pointer-events:none），点击穿透到卡片/行上变成勾选，
-   免得勾选时误点星标把收藏状态改了 */
-.star-btn.static { pointer-events: none; }
-.row-check { display: flex; justify-content: center; }
 .row-item.selected, .row-item.selected:hover {
   background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent);
 }
@@ -3741,15 +3739,9 @@ html[data-theme="night"] .notice-actions .btn.primary {
   .content { padding: 18px 16px 60px; }
   .topbar { padding: 10px 14px; }
   .cards { grid-template-columns: 1fr; }
-  .row-item { grid-template-columns: 48px minmax(0, 1fr) auto; }
+  .row-item { grid-template-columns: var(--row-lead-width) minmax(0, 1fr) auto; }
+  .bulk-actions:not(:empty) { flex-basis: 100%; }
   .row-item .row-hide { display: none; }
-  /* 批量条按钮多（清空/全选/加标签/收藏/移动/引用/删除），窄屏一行放不下会溢出到屏幕外：
-     改成左右贴边 + 允许换行 */
-  .bulkbar {
-    left: 12px; right: 12px; transform: none; max-width: none;
-    flex-wrap: wrap; justify-content: center; row-gap: 6px;
-    padding: 10px 12px; border-radius: 18px;
-  }
   .tl-year { grid-template-columns: 58px minmax(0, 1fr); gap: 10px; }
 }
 

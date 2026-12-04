@@ -25,6 +25,28 @@ function button (text, onclick, extra = {}) {
   return h('button.btn.sm', { type: 'button', onclick, ...extra }, text)
 }
 
+export function endnoteExportButton (ids) {
+  const action = button('发送到 EndNote', async () => {
+    action.disabled = true
+    try {
+      const { filename, content, count, missing } = await api.exportEndNote(ids)
+      const url = URL.createObjectURL(new Blob([content], { type: 'application/octet-stream' }))
+      const link = h('a', { href: url, download: filename, hidden: true })
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 30_000)
+      const skipped = missing ? `，跳过 ${missing} 条已移除的文献` : ''
+      toast(`已生成 ${count} 条题录的 .enw 文件${skipped}。请在目标库用 EndNote Import 导入。`)
+    } catch (err) {
+      toast(err.message, 'error')
+    } finally {
+      action.disabled = false
+    }
+  }, { title: '下载 .enw 题录，在 EndNote 的目标库用 EndNote Import 导入' })
+  return action
+}
+
 function collectionLink (id, text, count) {
   const label = h('span.fld-name', text)
   const link = h('a.endnote-link', {

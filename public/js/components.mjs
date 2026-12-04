@@ -99,14 +99,6 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
       'aria-label': paper.starred ? '取消收藏' : '加入收藏',
       'aria-pressed': paper.starred ? 'true' : 'false'
     }, h('span.star-glyph-off', '☆'), h('span.star-glyph-on', '★'))
-    // 批量模式下星标退化成纯装饰：不响应点击（CSS .static { pointer-events:none }），
-    // 也不再是可聚焦控件，点击会穿透到卡片/行上变成「勾选」
-    if (opts.inert) {
-      btn.classList.add('static')
-      btn.setAttribute('tabindex', '-1')
-      btn.setAttribute('aria-hidden', 'true')
-      return btn
-    }
     btn.addEventListener('click', async ev => {
       ev.stopPropagation()
       ev.preventDefault()
@@ -132,64 +124,38 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
     return btn
   }
 
-  /**
-   * 批量模式下的选中逻辑，卡片和紧凑行共用。
-   * 关键点：批量模式下整张卡片/整行都是勾选热区——以前只有右上角那个小勾选框算，
-   * 点到卡片其它地方会直接跳进详情页，很容易误点（用户的反馈）。
-   */
-  function selectHelpers (paper, opts) {
-    const selectable = !!opts.selectable
-    const selected = !!opts.selected
-    const toggle = () => { if (selectable && opts.onSelect) opts.onSelect(paper.id, !selected) }
+  function paperLink (paper) {
     const goDetail = () => { go('#/paper/' + encodeURIComponent(paper.id)) }
     return {
-      selectable,
-      selected,
-      toggle,
-      /** 整块区域的点击：命中按钮/链接/输入框/标签时让它们自己处理，其余一律勾选 */
-      onClick: ev => {
-        const target = ev.target
-        if (target && typeof target.closest === 'function' && target.closest('button, a, input, label')) return
-        if (selectable) toggle()
-        else goDetail()
+      role: 'link',
+      tabindex: '0',
+      onclick: ev => {
+        if (!ev.target.closest('button, a, input, label')) goDetail()
       },
-      onKeydown: ev => {
-        if (ev.key !== 'Enter' && !(selectable && ev.key === ' ')) return
-        if (ev.preventDefault) ev.preventDefault()
-        if (selectable) toggle()
-        else goDetail()
+      onkeydown: ev => {
+        if (ev.target !== ev.currentTarget || ev.key !== 'Enter') return
+        ev.preventDefault()
+        goDetail()
       }
     }
+  }
+
+  function paperCheckbox (paper, opts) {
+    return h('label.paper-select', { title: '选择文献' },
+      h('input.check', {
+        type: 'checkbox', checked: opts.selected,
+        'data-paper-check': paper.id,
+        'aria-label': `选择《${paper.title}》`,
+        onchange: ev => opts.onSelect(paper.id, ev.target.checked)
+      }))
   }
 
   /** 卡片视图里的单条文献 */
   function paperCard (paper, options) {
     const opts = options || {}
-    const s = selectHelpers(paper, opts)
-    const selected = s.selected
-    const card = h('article.card' + (s.selectable ? '.selectable' : '') + (selected ? '.selected' : ''), {
-      tabindex: '0',
-      role: s.selectable ? 'checkbox' : 'link',
-      'aria-checked': s.selectable ? (selected ? 'true' : 'false') : null,
-      onclick: s.onClick,
-      onkeydown: s.onKeydown
-    })
-
-    if (s.selectable) {
-      card.appendChild(h('label.card-check', { title: '选中以批量操作' },
-        h('input.check', {
-          type: 'checkbox',
-          checked: selected,
-          'aria-label': '选中《' + (paper.title || '') + '》',
-          onclick: ev => {
-            ev.stopPropagation()
-            s.toggle()
-          }
-        })
-      ))
-    }
-
-    card.appendChild(h('h3.card-title', { text: paper.title }))
+    const card = h('article.card' + (opts.selected ? '.selected' : ''), paperLink(paper))
+    const title = h('h3.card-title', { text: paper.title })
+    card.appendChild(opts.onSelect ? h('div.card-title-row', paperCheckbox(paper, opts), title) : title)
     card.appendChild(h('div.card-meta',
       h('span', { text: authorsText(paper.authors, 3) }),
       paper.year ? h('span', '·') : null,
@@ -202,9 +168,7 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
     if ((paper.tags || []).length) card.appendChild(h('div.card-tags', tagNodes(paper.tags, { onTag: opts.onTag })))
 
     card.appendChild(h('div.card-foot',
-      // 批量模式下星标只做展示（.static 让它不响应点击），整张卡片都是勾选热区，
-      // 免得在勾选时误点到星标把收藏状态改了
-      starButton(paper, { inert: s.selectable }),
+      starButton(paper),
       h('span.badge.type', { text: typeLabel(paper.type) }),
       paper.hasPdf ? h('span.badge.pdf', { text: 'PDF' }) : null,
       paper.endnote ? h('span.badge', { title: '来源：' + paper.endnote }, 'EndNote') : null,
@@ -221,26 +185,10 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
   /** 表格/紧凑视图里的一行 */
   function paperRow (paper, options) {
     const opts = options || {}
-    const s = selectHelpers(paper, opts)
-    return h('div.row-item' + (s.selectable ? '.selectable' : '') + (s.selected ? '.selected' : ''), {
-      role: s.selectable ? 'checkbox' : 'link',
-      tabindex: '0',
-      'aria-checked': s.selectable ? (s.selected ? 'true' : 'false') : null,
-      onclick: s.onClick,
-      onkeydown: s.onKeydown
-    },
-      // 第一格：星标（批量模式下换成勾选框）+ 「改分类」按钮。
-      // 以前分类只能进详情页改，列表上完全看不到入口（用户反馈「不知道在哪改」）。
+    return h('div.row-item' + (opts.onSelect ? '.has-selection' : '') + (opts.selected ? '.selected' : ''), paperLink(paper),
       h('div.row-lead',
-        s.selectable
-          ? h('input.check', {
-            type: 'checkbox',
-            checked: s.selected,
-            title: '选中以批量操作',
-            'aria-label': '选中《' + (paper.title || '') + '》',
-            onclick: ev => { ev.stopPropagation(); s.toggle() }
-          })
-          : starButton(paper),
+        opts.onSelect ? paperCheckbox(paper, opts) : null,
+        starButton(paper),
         opts.onFolder ? folderButton(paper, opts.onFolder, 'row') : null
       ),
       h('div', { style: { minWidth: 0 } },

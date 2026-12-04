@@ -1,4 +1,4 @@
-"""Read a Windows EndNote library snapshot through SQLite's read-only connection."""
+"""Read EndNote library snapshots and format tagged EndNote import files."""
 from __future__ import annotations
 
 import re
@@ -15,6 +15,38 @@ from paperlib.assets import asset_path
 
 class EndNoteReadError(ValueError):
     pass
+
+
+NEXUS_LABEL = "PaperLibrary Nexus:"
+ENDNOTE_TYPES = {
+    "journal": "Journal Article", "conference": "Conference Paper", "preprint": "Unpublished Work",
+    "book": "Book", "thesis": "Thesis", "report": "Report", "web": "Web Page", "other": "Generic",
+}
+
+
+def format_endnote(papers):
+    records = []
+    for paper in papers:
+        kind = paper.get("type")
+        fields = [("0", ENDNOTE_TYPES.get(kind, "Generic")), ("T", paper.get("title"))]
+        fields.extend(("A", author) for author in paper.get("authors", []))
+        fields.extend((tag, paper.get(key)) for tag, key in (
+            ("D", "year"), ("J" if kind == "journal" else "B", "venue"), ("V", "volume"),
+            ("N", "issue"), ("P", "pages"), ("I", "publisher"), ("R", "doi"), ("U", "url"), ("X", "summary"),
+        ))
+        fields.extend(("K", keyword) for keyword in paper.get("keywords", []))
+        if kind == "preprint":
+            fields.append(("9", "Preprint"))
+        if not paper.get("endnote"):
+            fields.append(("F", NEXUS_LABEL + paper["id"]))
+        # A newline could become a second tag or a separate record in the import filter.
+        lines = []
+        for tag, value in fields:
+            cleaned = " ".join(str(value or "").replace("\0", "").splitlines()).strip()
+            if cleaned:
+                lines.append(f"%{tag} {cleaned}")
+        records.append("\r\n".join(lines))
+    return "\r\n\r\n".join(records) + "\r\n"
 
 
 def _attachment(folder, value):
@@ -75,8 +107,10 @@ def _records(db, folder):
             paths.setdefault(str(row["refs_id"]), []).append(path)
 
     records = {}
-    query = """SELECT id, title, author, year, secondary_title, volume, number, pages, publisher,
-                      electronic_resource_number, url, keywords, abstract, research_notes
+    columns = {row[1] for row in db.execute("PRAGMA table_info(refs)")}
+    label = "label" if "label" in columns else "NULL"
+    query = f"""SELECT id, title, author, year, secondary_title, volume, number, pages, publisher,
+                      electronic_resource_number, url, keywords, abstract, research_notes, {label} AS label
                FROM refs WHERE trash_state = 0 ORDER BY id"""
     for row in db.execute(query):
         rid = str(row["id"])
@@ -86,7 +120,10 @@ def _records(db, folder):
                       "venue": row["secondary_title"] or "", "issue": row["number"] or "",
                       "doi": row["electronic_resource_number"] or "", "url": (row["url"] or "").split("\n")[0],
                       "keywords": (row["keywords"] or "").splitlines(), "summary": row["abstract"] or ""})
-        records[rid] = {"paper": paper, "notes": str(row["research_notes"] or ""), "paths": paths.get(rid, [])}
+        label_value = str(row["label"] or "")
+        nexus_id = label_value.removeprefix(NEXUS_LABEL) if label_value.startswith(NEXUS_LABEL) else ""
+        records[rid] = {"paper": paper, "notes": str(row["research_notes"] or ""),
+                        "paths": paths.get(rid, []), "nexusId": nexus_id}
     return records
 
 

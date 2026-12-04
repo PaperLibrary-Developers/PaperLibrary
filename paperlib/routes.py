@@ -137,6 +137,7 @@ ROUTES = [
     {"name": "import-json", "methods": ("POST",), "pattern": "/api/import/json", "handler": import_.json_import},
 
     # ---------------- 导出 ----------------
+    {"name": "export-endnote", "methods": ("POST",), "pattern": "/api/export/endnote", "handler": endnote.export_refs},
     {"name": "export-obsidian", "methods": ("GET",), "pattern": "/api/export/obsidian", "handler": export_extra.export_obsidian},
     {"name": "export", "methods": ("GET",), "pattern": "/api/export/:kind", "handler": papers.export_by_kind},
 
