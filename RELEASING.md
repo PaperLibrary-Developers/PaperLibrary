@@ -99,8 +99,22 @@ SHA-256、zip 无 `data/`、含 `PaperLibrary.exe` 与匹配的 `version.json`�
 
 任一 FAIL 即判定发布失败；WARN 需人工确认（例如历史资产没有 version.json）。
 
-## 5. 当前状态（2026-11-29）
+## 5. 当前状态（2026-12-05）
 
+- **v2.2 已发布**（2026-12-05，版本 `2.2.0`；tag `v2.2`（annotated `b8464d33`）→ **`4cf2f04`**，Liquid Glass 界面重做、EndNote 文献库接入、框选译文保存为旁注、批量选择与反馈入口）：
+  - zip `PaperLibrary.v2.2.HELIX.zip` 59,525,288 字节，sha256 `233268814692efb07f459a9642b3edfb451b8c1e05cf98e684d7fe1ed02a3d55`；
+  - 资产：zip、`update-manifest.json`（keyId=e777a2f6、minWindows 10.0.17763）、`SHA256SUMS`、`release-v2.2.json`；
+  - 发布后校验：9 PASS / 0 FAIL / 0 WARN（latest 清单一致、匿名下载、字节数与 SHA-256、zip 无 `data/`、含 `PaperLibrary.exe`）；
+  - 发布前验证：Python 全量 **888 项 / 1 跳过 / 0 失败**；Node **69**；API 契约 **65 通过 / 0 失败 / 19 跳过（共 84）**；
+    `tools/check_windows.ps1` 完整模式通过（1404 文件 / 115.5 MB → zip 56.8 MB，解包后包内解释器复跑契约 65 / 0 / 19）；
+    打 tag 后 `test_update_publish` **8 项全通过、0 跳过**。
+  - 本版包含 v2.1.1 之后 **36 个提交**：34 个功能/修复（Liquid Glass 界面 15、EndNote 接入 9、框选译文与写回 3、列表/设置/反馈 7），
+    外加契约登记 `e356979`（EndNote 6 个端点补进快照，78 → 84 行）与 v2.1.1 簿记。清单见 Release 正文与 `HANDOFF.md` §0。
+  - **已知偶发**：全量首轮曾出现 `test_update_helper_health.test_single_success_is_not_enough` 偶发失败
+    （`free_port()` 先取端口再交给 helper，全量并发时可能撞车，报 `rollback-failed`）；单独重跑与第二轮全量均通过。
+    后续可给该用例加进程锁或端口占用重试。
+  - 兼容性：新增 6 个 EndNote 端点；`prefs` 新增 `skin`（默认 `glass`）、主题默认 `paper`——**升级后默认界面为 Liquid Glass 浅色**，
+    可在设置切「经典」；`library.db` 新增 meta 键 `endnote`，文献卡片新增可空 `endnote` 字段，旧库无需迁移。
 - **v2.1.1 已发布**（2026-11-29，版本 `2.1.1`；tag `v2.1.1`（annotated `e5eea7d8`）→ **`437dd85`**，翻译并发上限放宽到 200、未配密钥的启动提示、跨栏图注与旧译文框选写回修复）：
   - zip `PaperLibrary.v2.1.1.HELIX.zip` 59,483,909 字节，sha256 `38f2fbcc78c44ebd56193cc0daa432e00410b37e8359f4311402c52f7931855e`；
   - 资产：zip、`update-manifest.json`（keyId=e777a2f6、minWindows 10.0.17763）、`SHA256SUMS`、`release-v2.1.1.json`；
