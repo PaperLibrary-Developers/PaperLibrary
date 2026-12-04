@@ -31,6 +31,7 @@ import { collectionSidebar } from './endnote.mjs'
 import { autoCheckEnabled, autoDownloadEnabled, createAutoChecker } from './update-auto.mjs'
 import { maybeShowStartupNotice } from './notice.mjs'
 import { maybePromptApiKey } from './api-key-hint.mjs'
+import { openFeedback } from './feedback.mjs'
 
 const { h, toast, debounce } = util
 
@@ -524,6 +525,13 @@ const { h, toast, debounce } = util
           icoSpan('📖'),
           h('span', '使用文档')
         ),
+        h('button.side-doc', {
+          type: 'button', 'aria-haspopup': 'dialog', 'aria-label': '反馈',
+          onclick: () => {
+            closeDrawer()
+            openFeedback()
+          }
+        }, icoSpan('✎'), h('span', '反馈')),
         h('div.side-foot',
           footStats,
           footMissing,

@@ -3872,3 +3872,36 @@ html[data-theme="night"] .notice-actions .btn.primary {
 .endnote-research-notes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 2px; }
 .endnote-view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0; }
 .endnote-view-head h1 { font-size: 20px; margin: 0; }
+
+/* 反馈入口和表单 */
+.feedback-dialog {
+  width: min(380px, calc(100% - 24px)); max-height: calc(100dvh - 24px);
+  padding: 0; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-2);
+}
+.feedback-dialog::backdrop { background: rgb(0 0 0 / 46%); }
+.feedback-dialog--form { width: min(600px, calc(100% - 24px)); }
+.feedback-dialog .fld-title { margin: 0; }
+.feedback-body { padding: 16px; }
+.feedback-options, .feedback-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.feedback-options > .btn { flex: 1 1 auto; }
+.feedback-github, .feedback-icon { display: inline-flex; flex: none; }
+html[data-theme="night"] .feedback-github { filter: invert(1); }
+.feedback-fields { display: grid; min-width: 0; gap: 8px; padding: 0; margin: 0; border: 0; }
+.feedback-label { font-size: 14px; font-weight: 600; }
+.feedback-fields > .input { margin-bottom: 6px; }
+.feedback-editor { min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.feedback-modes { display: flex; gap: 6px; margin-bottom: 8px; }
+.feedback-modes [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
+.feedback-editor .textarea { display: block; resize: vertical; }
+.feedback-editor .textarea, .feedback-preview { min-height: 184px; }
+.feedback-editor [hidden] { display: none; }
+.feedback-preview {
+  padding: 8px 11px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); max-height: 45dvh; overflow: auto;
+}
+.feedback-footer { justify-content: space-between; margin-top: 4px; }
+.feedback-footer .hint { flex: 1 1 220px; margin: 0; }
+.feedback-footer > .btn { margin-left: auto; }
+.feedback-status { font-size: 13px; color: var(--text); }
+.feedback-status:not(:empty) { margin-top: 10px; }
