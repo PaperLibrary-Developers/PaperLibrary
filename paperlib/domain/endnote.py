@@ -7,7 +7,6 @@ import json
 import os
 import stat
 import threading
-import time
 from pathlib import Path
 
 from paperlib.adapters.endnote import EndNoteReadError, read_library
@@ -27,6 +26,7 @@ class EndNote:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._worker = None
+        self._index_worker = None
 
     def _save_source(self, source, *, cards=()):
         sources = dict(self.state["sources"], **{source["id"]: source})
@@ -52,7 +52,8 @@ class EndNote:
             entry = {key: source[key] for key in ("id", "path", "name", "connected", "lastSyncedAt", "error")}
             count = len(source.get("active", []))
             hidden = source.get("hiddenCount", len(source.get("hidden", [])))
-            sources.append(dict(entry, sets=groups, count=count, total=source.get("total", count + hidden), hidden=hidden))
+            sources.append(dict(entry, sets=groups, count=count, total=source.get("total", count + hidden),
+                                hidden=hidden, revision=source.get("revision", 0)))
         return {"sources": sources}
 
     @staticmethod
@@ -175,7 +176,11 @@ class EndNote:
                            active=list(dict.fromkeys(mapped.values())), available=available,
                            total=len(records), hiddenCount=len(records.keys() & hidden),
                            sets=sets, error="", lastSyncedAt=source.get("lastSyncedAt") or now_iso())
-            if changes or updated != self.state["sources"].get(source_id):
+            previous = self.state["sources"].get(source_id, {})
+            content_fields = ("active", "available", "files", "sets", "total", "hiddenCount")
+            if changes or any(updated[key] != previous.get(key) for key in content_fields):
+                updated["revision"] = previous.get("revision", 0) + 1
+            if changes or updated != previous:
                 updated["lastSyncedAt"] = now_iso()
                 self._save_source(updated, cards=changes)
             for paper in changes:
@@ -227,6 +232,7 @@ class EndNote:
                 for group_set in source["sets"]:
                     for group in group_set["groups"]:
                         group["papers"] = [value for value in group["papers"] if value != pid]
+                source["revision"] = source.get("revision", 0) + 1
                 self._save_source(source)
 
     def collection_ids(self, value):
@@ -256,31 +262,47 @@ class EndNote:
             stamp = self._file_stamp(Path(path))
             if stamp and stamp != self._index_attempts.get(pid):
                 self._index_attempts[pid] = stamp
-                self.services.extract_paper_fulltext(paper)
+                try:
+                    self.services.extract_paper_fulltext(paper)
+                except Exception as exc:
+                    print("[endnote] PDF 索引失败：" + str(exc))
 
     def start(self):
         if self._worker is None:
             self._worker = threading.Thread(target=self._run, name="endnote-sync", daemon=True)
+            self._index_worker = threading.Thread(target=self._run_index, name="endnote-index", daemon=True)
             self._worker.start()
+            self._index_worker.start()
 
     def stop(self):
         self._stop.set()
         self._wake.set()
-        if self._worker and self._worker is not threading.current_thread():
-            self._worker.join(timeout=2)
+        for worker in (self._worker, self._index_worker):
+            if worker and worker is not threading.current_thread():
+                worker.join(timeout=2)
 
     def _run(self):
-        next_refresh = 0.0
         while not self._stop.is_set():
-            try:
-                if time.monotonic() >= next_refresh:
-                    next_refresh = time.monotonic() + self.interval
+            for source_id in self.state["sources"]:
+                if self._stop.is_set():
+                    return
+                try:
                     with self._lock:
-                        for source in self.state["sources"].values():
-                            if source["connected"]:
-                                self._refresh(source)
-                self.run_pending()
-            except Exception as exc:  # Keep the worker available after an unexpected local storage error.
-                print("[endnote] " + str(exc))
-            self._wake.wait(min(2, self.interval))
+                        source = self.get_source(source_id)
+                        if source["connected"]:
+                            self._refresh(source)
+                except Exception as exc:
+                    print("[endnote] 同步文献库失败：" + str(exc))
+            self._stop.wait(self.interval)
+
+    def _run_index(self):
+        while not self._stop.is_set():
+            self._wake.wait()
             self._wake.clear()
+            try:
+                self.run_pending()
+            except Exception as exc:
+                print("[endnote] PDF 索引失败：" + str(exc))
+            with self._lock:
+                if self._index:
+                    self._wake.set()

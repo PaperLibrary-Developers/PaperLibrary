@@ -951,7 +951,11 @@ const { h, toast, debounce } = util
         : foldersUi.load()
       pending.then(updateFolderHomeCount).catch(() => {})
     })
-    document.addEventListener('collections:changed', () => refreshMeta())
+    document.addEventListener('collections:changed', ev => {
+      if (!ev.detail?.papersChanged) return
+      refreshMeta()
+      foldersUi.notifyChanged({ fromEndNote: true })
+    })
     document.addEventListener('library:imported', () => {
       refreshMeta()
       foldersUi.notifyChanged()

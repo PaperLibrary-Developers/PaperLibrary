@@ -696,10 +696,12 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
 
     let lastInfo = null
     let latestLoad = 0
-    async function load () {
+    async function load ({ background = false } = {}) {
       const request = ++latestLoad
-      loading = true
-      renderResults()
+      if (!background) {
+        loading = true
+        renderResults()
+      }
       const queryParams = effectiveQuery()
       try {
         const [res, folderData] = await Promise.all([
@@ -715,6 +717,8 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
         rememberTitles(items)
       } catch (err) {
         if (isStale() || request !== latestLoad) return
+        loading = false
+        if (background && lastInfo) return
         items = []
         results.replaceChildren(h('div.empty',
           h('div.big', '读取失败'),
@@ -722,7 +726,6 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
           h('button.btn', { type: 'button', onclick: load }, '重试')))
         bar.replaceChildren()
         pager.replaceChildren()
-        loading = false
         renderBulkBar()
         return
       }
@@ -734,22 +737,20 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
     }
 
     // 文件夹增删改（如在当前目录新建子文件夹、侧栏改名等）时同步刷新子文件夹卡片与列表
-    const onFoldersChanged = () => {
-      if (isStale() || state.query.folder == null) return
+    const onFoldersChanged = ev => {
+      if (isStale() || state.query.folder == null || ev.detail?.fromEndNote) return
       load().catch(() => {})
     }
-    if (state.query.collection) {
-      const updateCollection = () => {
-        if (isStale()) return
-        const header = collectionHeader(state.query.collection)
-        collectionBar.replaceChildren(...(header ? [header] : []))
-      }
-      document.addEventListener('collections:changed', () => {
-        updateCollection()
-        if (!isStale()) load().catch(() => {})
-      }, { signal })
-      refreshCollections().then(updateCollection).catch(() => {})
+    const updateCollection = () => {
+      if (isStale() || !state.query.collection) return
+      const header = collectionHeader(state.query.collection)
+      collectionBar.replaceChildren(...(header ? [header] : []))
     }
+    document.addEventListener('collections:changed', ev => {
+      updateCollection()
+      if (!isStale() && ev.detail?.papersChanged) load({ background: true }).catch(() => {})
+    }, { signal })
+    if (state.query.collection) refreshCollections().then(updateCollection).catch(() => {})
     document.addEventListener('folders:changed', onFoldersChanged, { signal })
 
     load().catch(err => {

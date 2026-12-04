@@ -12,8 +12,11 @@ export function refreshCollections (afterWrite = false) {
     inflight = api.listEndNote().then(next => {
       const updated = { sources: next.sources || [] }
       if (JSON.stringify(updated) !== JSON.stringify(state)) {
+        const previous = new Map(state.sources.map(source => [source.id, source.revision]))
+        const papersChanged = updated.sources.length !== previous.size ||
+          updated.sources.some(source => !previous.has(source.id) || previous.get(source.id) !== source.revision)
         state = updated
-        document.dispatchEvent(new Event('collections:changed'))
+        document.dispatchEvent(new CustomEvent('collections:changed', { detail: { papersChanged } }))
       }
       return state
     }).finally(() => { inflight = null })
@@ -103,7 +106,9 @@ export function collectionSidebar () {
   }
   if (!pollStarted) {
     pollStarted = true
-    window.setInterval(() => { if (!document.hidden) refreshCollections().catch(() => {}) }, 5000)
+    const poll = () => { if (!document.hidden) refreshCollections().catch(() => {}) }
+    window.setInterval(poll, 5000)
+    document.addEventListener('visibilitychange', poll)
   }
   document.addEventListener('collections:changed', render)
   window.addEventListener('hashchange', markActive)

@@ -4,6 +4,7 @@ import os
 import shutil
 import sqlite3
 import struct
+import threading
 import time
 import unittest
 from contextlib import closing
@@ -321,6 +322,36 @@ class EndNoteIntegrationTest(unittest.TestCase):
         self.assertIn(pid, reloaded.collection_ids(source + ":fund"))
         self.assertTrue(reloaded.list()["sources"][0]["connected"])
         self.assertEqual(self.fx.store.original_pdf_path(self.fx.store.find_paper(pid)), str(new_pdf))
+
+    def test_metadata_sync_continues_while_pdf_indexing_is_busy(self):
+        source = self.connect(self.lib)
+        services = self.fx.services
+        indexing = threading.Event()
+        release_index = threading.Event()
+
+        def extract(_paper):
+            indexing.set()
+            release_index.wait(5)
+
+        services.extract_paper_fulltext = extract
+        services.endnote.interval = 0.05
+        services.endnote.start()
+        self.addCleanup(services.endnote.stop)
+        self.addCleanup(release_index.set)
+        self.assertTrue(indexing.wait(5))
+        previous = services.endnote.list()["sources"][0]["revision"]
+        with closing(sqlite3.connect(self.lib)) as db, db:
+            db.execute("UPDATE refs SET title='Retitled in EndNote' WHERE id=1")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            current = services.endnote.list()["sources"][0]
+            if current["revision"] > previous:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("metadata polling was held up by PDF indexing")
+        self.assertEqual(current["count"], 2)
+        self.assertEqual(self.items(source + ":fund")[0]["title"], "Retitled in EndNote")
 
     def test_installed_endnote_sample(self):
         sample = Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Documents/EndNote/Examples/Sample_Library_2025.enlx"
