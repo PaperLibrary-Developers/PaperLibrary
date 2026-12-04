@@ -44,14 +44,36 @@ test('a regular browser or older launcher can still browse using the local servi
   t.after(() => { delete globalThis.chrome })
   assert.deepEqual(await api.pickEndNote(), { ok: true, path: '' })
   assert.deepEqual(await api.pickEndNote(true), { ok: true, path: '' })
+  assert.deepEqual(await api.pickEndNote(false, true), { ok: true, path: '' })
 
   assert.equal(host.postMessage.mock.callCount(), 0)
-  assert.equal(fetch.mock.callCount(), 3)
+  assert.equal(fetch.mock.callCount(), 4)
   for (const [index, { arguments: [url, init] }] of fetch.mock.calls.entries()) {
     assert.equal(url, '/api/endnote/pick')
     assert.equal(init.method, 'POST')
-    assert.equal(init.body, index === 2 ? '{"multiple":true}' : '{}')
+    assert.equal(init.body, ['{}', '{}', '{"multiple":true}', '{"save":true}'][index])
   }
+})
+
+test('new launchers ask Windows for an EndNote save location', async t => {
+  const host = new EventTarget()
+  const path = 'D:\\资料\\新库.enl'
+  host.postMessage = request => {
+    assert.equal(request.type, 'paperlibrary:endnote-picker.request')
+    assert.equal(request.save, true)
+    assert.deepEqual(Object.keys(request).sort(), ['requestId', 'save', 'type'])
+    host.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'paperlibrary:endnote-picker.result', requestId: request.requestId, ok: true, path
+    } }))
+  }
+  globalThis.chrome = { webview: host }
+  globalThis.paperlibraryNativeEndNotePicker = globalThis.paperlibraryEndNoteSave = true
+  t.after(() => {
+    delete globalThis.chrome
+    delete globalThis.paperlibraryNativeEndNotePicker
+    delete globalThis.paperlibraryEndNoteSave
+  })
+  assert.equal((await api.pickEndNote(false, true)).path, path)
 })
 
 test('desktop EndNote picker requests multiselect and passes dropped native files as additional objects', async t => {

@@ -236,7 +236,8 @@ class Launcher
             core.ProcessFailed += OnProcessFailed;
             core.WebMessageReceived += OnWebMessage;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                "globalThis.paperlibraryNativeEndNotePicker = true; globalThis.paperlibraryEndNoteBatch = true;");
+                "globalThis.paperlibraryNativeEndNotePicker = true; globalThis.paperlibraryEndNoteBatch = true;" +
+                "globalThis.paperlibraryEndNoteSave = true;");
             if (closing) return;
             Log("webview ready; loading " + Url);
             core.Navigate(Url);
@@ -916,12 +917,15 @@ class Launcher
         if (type == LauncherCore.EndNotePickerRequestType)
         {
             string requestId = LauncherCore.JsonString(payload, "requestId");
-            object value;
-            bool hasMultiple = payload.TryGetValue("multiple", out value);
-            bool multiple = value is bool && (bool)value;
+            object multipleValue, saveValue;
+            bool hasMultiple = payload.TryGetValue("multiple", out multipleValue);
+            bool hasSave = payload.TryGetValue("save", out saveValue);
+            bool multiple = multipleValue is bool && (bool)multipleValue;
+            bool save = saveValue is bool && (bool)saveValue;
             if (LauncherCore.IsValidRequestId(requestId) &&
-                (payload.Count == 2 || (payload.Count == 3 && hasMultiple && value is bool)))
-                form.BeginInvoke(new Action(() => OpenEndNotePicker(requestId, multiple)));
+                (payload.Count == 2 || (payload.Count == 3 &&
+                ((hasMultiple && multipleValue is bool) || (hasSave && saveValue is bool)))))
+                form.BeginInvoke(new Action(() => OpenEndNotePicker(requestId, multiple, save)));
             return;
         }
         if (type == LauncherCore.EndNoteDropRequestType)
@@ -1009,7 +1013,7 @@ class Launcher
             "无法读取拖入文件的原始路径，请粘贴路径或使用「浏览」");
     }
 
-    static void OpenEndNotePicker(string requestId, bool multiple)
+    static void OpenEndNotePicker(string requestId, bool multiple, bool save)
     {
         const string resultType = LauncherCore.EndNotePickerResultType;
         if (endNotePickerOpen || closing || installStarted)
@@ -1022,27 +1026,35 @@ class Launcher
         try
         {
             // Run after WebMessageReceived returns. The native modal owns a nested message loop.
-            string[] paths = SelectEndNoteFiles(form, multiple);
+            string[] paths = SelectEndNoteFiles(form, multiple, save);
             PostWebMessageResult(resultType, requestId, true, "", "", paths.Length > 0 ? paths[0] : "", paths);
         }
         catch (Exception ex)
         {
             Log("open EndNote picker failed: " + ex.Message);
             PostWebMessageResult(resultType, requestId, false, "picker-failed",
-                "无法打开文件选择窗口，请填写 .enl 文件的完整路径");
+                save ? "无法打开保存位置选择窗口" : "无法打开文件选择窗口，请填写 .enl 文件的完整路径");
         }
         finally { endNotePickerOpen = false; }
     }
 
-    internal static string[] SelectEndNoteFiles(Form owner, bool multiple)
+    internal static string[] SelectEndNoteFiles(Form owner, bool multiple, bool save = false)
     {
-        using (OpenFileDialog picker = new OpenFileDialog())
+        using (FileDialog picker = save ? (FileDialog)new SaveFileDialog() : new OpenFileDialog())
         using (System.Windows.Forms.Timer promote = new System.Windows.Forms.Timer())
         {
-            picker.Title = "选择 EndNote 文献库";
+            picker.Title = save ? "新建 EndNote 文献库" : "选择 EndNote 文献库";
             picker.Filter = "EndNote 文献库 (*.enl)|*.enl";
             picker.RestoreDirectory = true;
-            picker.Multiselect = multiple;
+            if (save)
+            {
+                var destination = (SaveFileDialog)picker;
+                destination.FileName = "Nexus-EndNote.enl";
+                destination.DefaultExt = "enl";
+                destination.OverwritePrompt = false;
+                destination.CheckPathExists = true;
+            }
+            else ((OpenFileDialog)picker).Multiselect = multiple;
             promote.Interval = 50;
             promote.Tick += delegate
             {
@@ -1051,10 +1063,14 @@ class Launcher
                 IntPtr popup = GetWindow(owner.Handle, GW_ENABLEDPOPUP);
                 if (popup == IntPtr.Zero || popup == owner.Handle || !IsWindowVisible(popup)) return;
                 if (SetWindowPos(popup, new IntPtr(-1), 0, 0, 0, 0, SWP_KEEP_RECT_NO_ACTIVATE))
+                {
+                    SetForegroundWindowNative(popup);
                     promote.Stop();
+                }
             };
             promote.Start();
-            return picker.ShowDialog(owner) == DialogResult.OK ? picker.FileNames : new string[0];
+            if (picker.ShowDialog(owner) != DialogResult.OK) return new string[0];
+            return save ? new[] { picker.FileName } : ((OpenFileDialog)picker).FileNames;
         }
     }
 

@@ -308,14 +308,16 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
 
     listPapers: params => request('GET', '/api/papers' + qs(params)),
     listEndNote: () => request('GET', '/api/endnote'),
-    pickEndNote: (multiple = false) => {
+    pickEndNote: (multiple = false, save = false) => {
+      const options = save ? { save } : multiple ? { multiple } : {}
       if (!isWebViewHost() || !globalThis.paperlibraryNativeEndNotePicker ||
+          (save && !globalThis.paperlibraryEndNoteSave) ||
           (multiple && !globalThis.paperlibraryEndNoteBatch)) {
-        return request('POST', '/api/endnote/pick', { body: multiple ? { multiple } : {} })
+        return request('POST', '/api/endnote/pick', { body: options })
       }
       const failureMessage = '无法打开文件选择窗口，请填写 .enl 文件的完整路径'
       return requestWebView({
-        type: 'paperlibrary:endnote-picker.request', requestId: createRequestId(), ...(multiple ? { multiple } : {})
+        type: 'paperlibrary:endnote-picker.request', requestId: createRequestId(), ...options
       }, 'paperlibrary:endnote-picker.result', {
         timeoutMs: null,
         failureCode: 'picker-failed',
@@ -324,6 +326,7 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
         noHostMessage: failureMessage
       })
     },
+    createEndNote: (path, ids) => request('POST', '/api/endnote/create', { body: { path, ids } }),
     endNoteDropPaths: async files => {
       const noHostMessage = '拖入文件需使用 Nexus 桌面版；当前可粘贴路径或点「浏览」'
       if (!globalThis.paperlibraryEndNoteBatch ||

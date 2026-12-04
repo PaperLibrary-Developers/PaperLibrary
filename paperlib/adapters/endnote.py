@@ -22,6 +22,10 @@ ENDNOTE_TYPES = {
     "journal": "Journal Article", "conference": "Conference Paper", "preprint": "Unpublished Work",
     "book": "Book", "thesis": "Thesis", "report": "Report", "web": "Web Page", "other": "Generic",
 }
+XML_TYPES = {"journal": 17, "conference": 47, "preprint": 34, "book": 6,
+             "thesis": 32, "report": 27, "web": 12, "other": 13}
+LIBRARY_TYPES = {0: "journal", 33: "conference", 37: "preprint", 1: "book",
+                 2: "thesis", 10: "report", 16: "web"}
 
 
 def format_endnote(papers):
@@ -47,6 +51,54 @@ def format_endnote(papers):
                 lines.append(f"%{tag} {cleaned}")
         records.append("\r\n".join(lines))
     return "\r\n\r\n".join(records) + "\r\n"
+
+
+def write_library_import(destination, papers, pdfs):
+    """Write the EndNote XML import used by the Windows desktop application."""
+    def field(parent, tag, value):
+        if value:
+            clean = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", str(value))
+            if clean:
+                ET.SubElement(parent, tag).text = clean
+
+    root = ET.Element("xml")
+    records = ET.SubElement(root, "records")
+    for index, paper in enumerate(papers):
+        record = ET.SubElement(records, "record")
+        kind = paper.get("type")
+        ET.SubElement(record, "ref-type", name=ENDNOTE_TYPES.get(kind, "Generic")).text = str(XML_TYPES.get(kind, 13))
+        if paper.get("authors"):
+            authors = ET.SubElement(ET.SubElement(record, "contributors"), "authors")
+            for author in paper["authors"]:
+                field(authors, "author", author)
+        titles = ET.SubElement(record, "titles")
+        field(titles, "title", paper["title"])
+        field(titles, "secondary-title", paper.get("venue"))
+        if kind == "journal" and paper.get("venue"):
+            field(ET.SubElement(record, "periodical"), "full-title", paper["venue"])
+        for tag, key in (("pages", "pages"), ("volume", "volume"), ("number", "issue")):
+            field(record, tag, paper.get(key))
+        if paper.get("keywords"):
+            keywords = ET.SubElement(record, "keywords")
+            for keyword in paper["keywords"]:
+                field(keywords, "keyword", keyword)
+        if paper.get("year"):
+            field(ET.SubElement(record, "dates"), "year", paper["year"])
+        field(record, "publisher", paper.get("publisher"))
+        field(record, "abstract", paper.get("summary"))
+        field(record, "label", NEXUS_LABEL + paper["id"])
+        if kind == "preprint":
+            field(record, "work-type", "Preprint")
+        path = pdfs.get(paper["id"])
+        if paper.get("url") or path:
+            urls = ET.SubElement(record, "urls")
+            if paper.get("url"):
+                field(ET.SubElement(urls, "web-urls"), "url", paper["url"])
+            if path:
+                # Let EndNote allocate the final managed path in the new library.
+                field(ET.SubElement(urls, "pdf-urls"), "url", f"internal-pdf://nexus-import-{index}/{path.name}")
+        field(record, "electronic-resource-num", paper.get("doi"))
+    ET.ElementTree(root).write(destination, encoding="utf-8", xml_declaration=True)
 
 
 def _attachment(folder, value):
@@ -109,13 +161,17 @@ def _records(db, folder):
     records = {}
     columns = {row[1] for row in db.execute("PRAGMA table_info(refs)")}
     label = "label" if "label" in columns else "NULL"
+    ref_type = "reference_type" if "reference_type" in columns else "NULL"
     query = f"""SELECT id, title, author, year, secondary_title, volume, number, pages, publisher,
-                      electronic_resource_number, url, keywords, abstract, research_notes, {label} AS label
+                      electronic_resource_number, url, keywords, abstract, research_notes, {label} AS label,
+                      {ref_type} AS reference_type
                FROM refs WHERE trash_state = 0 ORDER BY id"""
     for row in db.execute(query):
         rid = str(row["id"])
         year = re.search(r"\b[12][0-9]{3}\b", str(row["year"] or ""))
         paper = {key: row[key] or "" for key in ("title", "volume", "pages", "publisher")}
+        if row["reference_type"] is not None:
+            paper["type"] = LIBRARY_TYPES.get(row["reference_type"], "other")
         paper.update({"authors": (row["author"] or "").splitlines(), "year": year[0] if year else "",
                       "venue": row["secondary_title"] or "", "issue": row["number"] or "",
                       "doi": row["electronic_resource_number"] or "", "url": (row["url"] or "").split("\n")[0],

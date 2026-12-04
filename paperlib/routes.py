@@ -56,6 +56,7 @@ ROUTES = [
     {"name": "endnote-sources", "methods": ("GET",), "pattern": "/api/endnote", "handler": endnote.sources},
     {"name": "endnote-connect", "methods": ("POST",), "pattern": "/api/endnote", "handler": endnote.connect},
     {"name": "endnote-pick", "methods": ("POST",), "pattern": "/api/endnote/pick", "handler": endnote.pick},
+    {"name": "endnote-create", "methods": ("POST",), "pattern": "/api/endnote/create", "handler": endnote.create},
     {"name": "endnote-update", "methods": ("POST",), "pattern": "/api/endnote/:id", "handler": endnote.update},
 
     # 全库智能问答助手：概览（非流式）+ 提问（SSE）

@@ -22,19 +22,48 @@ def sources(ctx):
         return ctx.json(200, {"ok": True, **ctx.services.endnote.list()})
 
 
-def export_refs(ctx):
-    body = ctx.read_json(limit=1024 * 1024)
-    ids = body.get("ids") if isinstance(body, dict) else None
+def _selection(ctx, ids):
     if not isinstance(ids, list) or not ids or not all(isinstance(pid, str) and pid for pid in ids):
-        return ctx.fail(400, "请选择要导出的文献")
+        ctx.fail(400, "请选择要导出的文献")
+        return None
     wanted = list(dict.fromkeys(ids))
     store = ctx.services.db
     papers = [paper for pid in wanted if (paper := store.find_paper(pid)) is not None]
     if not papers:
-        return ctx.fail(404, "找不到要导出的文献")
+        ctx.fail(404, "找不到要导出的文献")
+        return None
+    return papers, len(wanted) - len(papers)
+
+
+def export_refs(ctx):
+    body = ctx.read_json(limit=1024 * 1024)
+    selected = _selection(ctx, body.get("ids") if isinstance(body, dict) else None)
+    if selected is None:
+        return None
+    papers, missing = selected
     return ctx.json(200, {"ok": True, "content": format_endnote(papers),
                           "filename": f"Nexus-EndNote-{now_iso()[:10]}.enw",
-                          "count": len(papers), "missing": len(wanted) - len(papers)})
+                          "count": len(papers), "missing": missing})
+
+
+def create(ctx):
+    if not _local(ctx):
+        return None
+    body = ctx.read_json(limit=1024 * 1024)
+    if not isinstance(body, dict) or set(body) != {"path", "ids"}:
+        return ctx.fail(400, "请提供保存路径和要入库的文献")
+    path = body["path"]
+    if not isinstance(path, str) or not path or len(path) > 32767 or "\0" in path:
+        return ctx.fail(400, "请选择有效的 EndNote .enl 保存位置")
+    selected = _selection(ctx, body["ids"])
+    if selected is None:
+        return None
+    papers, missing = selected
+    try:
+        result = ctx.services.endnote.create_library(path, papers)
+    except (EndNoteReadError, OSError, RuntimeError, ValueError) as exc:
+        return ctx.fail(400, str(exc))
+    return ctx.json(201, {"ok": True, "missing": missing, **result, **ctx.services.endnote.list()})
 
 
 def connect(ctx):
@@ -71,10 +100,29 @@ def pick(ctx):
     if not _local(ctx):
         return None
     body = ctx.read_json(limit=4096)
-    if not isinstance(body, dict) or set(body) - {"multiple"} or type(body.get("multiple", False)) is not bool:
+    if (not isinstance(body, dict) or set(body) - {"multiple", "save"} or
+            any(type(value) is not bool for value in body.values()) or (body.get("multiple") and body.get("save"))):
         return ctx.fail(400, "文件选择参数不正确")
     if os.name != "nt":
         return ctx.fail(501, "请填写 .enl 文件的完整路径")
+    selection = """
+$dialog = [Windows.Forms.OpenFileDialog]::new()
+$dialog.Title = 'EndNote (.enl)'
+$dialog.Multiselect = $false
+$accept = { $dialog.FileNames }
+"""
+    if body.get("save"):
+        selection = """
+$dialog = [Windows.Forms.SaveFileDialog]::new()
+$dialog.Title = 'Create EndNote library'
+$dialog.FileName = 'Nexus-EndNote.enl'
+$dialog.DefaultExt = 'enl'
+$dialog.OverwritePrompt = $false
+$dialog.CheckPathExists = $true
+$accept = { $dialog.FileName }
+"""
+    elif body.get("multiple"):
+        selection = selection.replace("$false", "$true")
     script = """
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -106,11 +154,9 @@ public static class EndNotePickerWindow
 $owner = [Windows.Forms.Form]::new()
 $owner.ShowInTaskbar = $false
 $owner.Opacity = 0
-$dialog = [Windows.Forms.OpenFileDialog]::new()
-$dialog.Title = 'EndNote (.enl)'
+""" + selection + """
 $dialog.Filter = 'EndNote library (*.enl)|*.enl'
 $dialog.RestoreDirectory = $true
-$dialog.Multiselect = $false
 $paths = @()
 $timer = [Windows.Forms.Timer]::new()
 $timer.Interval = 50
@@ -118,12 +164,10 @@ $timer.add_Tick({ if ([EndNotePickerWindow]::Raise($owner.Handle)) { $timer.Stop
 try {
     $owner.Show()
     $timer.Start()
-    if ($dialog.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) { $paths = $dialog.FileNames }
+    if ($dialog.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) { $paths = @(& $accept) }
 } finally { $timer.Dispose(); $dialog.Dispose(); $owner.Dispose() }
 ConvertTo-Json -InputObject $paths -Compress
 """
-    if body.get("multiple"):
-        script = script.replace("$dialog.Multiselect = $false", "$dialog.Multiselect = $true")
     try:
         completed = subprocess.run(["powershell.exe", "-NoProfile", "-STA", "-Command", script],
                                    capture_output=True, check=True, timeout=120,

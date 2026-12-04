@@ -29,8 +29,10 @@ function button (text, onclick, extra = {}) {
 }
 
 export function endnoteExportButton (ids) {
-  const action = button('发送到 EndNote', async () => {
-    action.disabled = true
+  const localWindows = ['localhost', '127.0.0.1', '[::1]'].includes(globalThis.location?.hostname) &&
+    /Windows/i.test(globalThis.navigator?.userAgent || '')
+  const download = button(localWindows ? '下载 .enw' : '发送到 EndNote', async () => {
+    download.disabled = true
     try {
       const { filename, content, count, missing } = await api.exportEndNote(ids)
       const url = URL.createObjectURL(new Blob([content], { type: 'application/octet-stream' }))
@@ -44,10 +46,39 @@ export function endnoteExportButton (ids) {
     } catch (err) {
       toast(err.message, 'error')
     } finally {
-      action.disabled = false
+      download.disabled = false
     }
   }, { title: '下载 .enw 题录，在 EndNote 的目标库用 EndNote Import 导入' })
-  return action
+  if (!localWindows) return download
+
+  const action = button('发送到 EndNote', async () => {
+    let lock
+    action.disabled = true
+    try {
+      lock = h('dialog.modal.endnote-create-dialog', {
+        'aria-label': '新建 EndNote 文献库', oncancel: event => event.preventDefault()
+      },
+        h('h3', '新建 EndNote 文献库'), h('p', '请在文件选择器中选择保存位置和库名。'))
+      document.body.appendChild(lock)
+      lock.showModal()
+      const { path } = await api.pickEndNote(false, true)
+      if (!path) return
+      lock.querySelector('p').textContent = '正在写入题录和 PDF，完成后会自动连接。'
+      const { name, count, attachments, missing, missingPdfs } = await api.createEndNote(path, ids)
+      const skipped = [
+        missing ? `跳过 ${missing} 条已移除的文献` : '',
+        missingPdfs.length ? `${missingPdfs.length} 篇原 PDF 找不到，已仅导入题录` : ''
+      ].filter(Boolean)
+      toast([`已连接「${name}」，入库 ${count} 条题录、${attachments} 份 PDF`, ...skipped].join('，'))
+      refreshCollections(true).catch(() => {})
+    } catch (err) {
+      toast(err.message, 'error')
+    } finally {
+      lock?.remove()
+      action.disabled = false
+    }
+  }, { title: '新建 EndNote 文献库，复制 PDF 并自动连接到 Nexus' })
+  return h('span.endnote-export-actions', action, download)
 }
 
 function collectionLink (id, text, count) {

@@ -7,8 +7,10 @@ import struct
 import threading
 import time
 import unittest
+import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlencode
 from zipfile import ZipFile
 
@@ -110,6 +112,47 @@ class EndNoteIntegrationTest(unittest.TestCase):
         self.assertEqual((card["title"], card["folder"], card["notes"]),
                          (original["title"], "阅读", "Private reading note"))
         self.assertNotIn("endnote", card)
+
+    @unittest.skipUnless(os.name == "nt", "Windows EndNote library creation")
+    def test_create_library_publishes_verified_attachments_and_reuses_cards(self):
+        pdf = self.fx.store.papers_dir / "原文 & 空格.pdf"
+        pdf.write_bytes(PDF)
+        papers = [self.call("POST", "/api/papers", {"title": title, "notes": "保留笔记"})["paper"]
+                  for title in ("有原文", "只有题录", "附件丢失")]
+        pids = [paper["id"] for paper in papers]
+        self.fx.store.patch_paper(pids[0], {"pdfFile": pdf.name})
+        self.fx.store.patch_paper(pids[2], {"pdfFile": "missing.pdf"})
+        home = self.root / "新建库"
+        home.mkdir()
+        target = home / "带附件的库.enl"
+
+        def emulate_endnote(path, xml, expected):
+            self.assertEqual(expected, 3)
+            records = ET.parse(xml).findall("./records/record")
+            self.assertEqual([node.findtext("urls/pdf-urls/url") for node in records],
+                             ["internal-pdf://nexus-import-0/" + pdf.name, None, None])
+            write_library(path, "fresh-identity", "01/copy.pdf")
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("DELETE FROM refs")
+                db.execute("ALTER TABLE refs ADD COLUMN label TEXT")
+                db.executemany("INSERT INTO refs(id,title,label) VALUES (?,?,?)", (
+                    (i, record.findtext("titles/title"), record.findtext("label"))
+                    for i, record in enumerate(records, 1)))
+
+        with patch("paperlib.domain.endnote.create_native_library", side_effect=emulate_endnote) as create:
+            result = self.call("POST", "/api/endnote/create", {"path": str(target), "ids": [*pids, pids[0], "old"]})
+            self.assertEqual(result["count"], 3)
+            self.assertEqual(result["attachments"], 1)
+            self.assertEqual(result["missing"], 1)
+            self.assertEqual(result["missingPdfs"], ["附件丢失"])
+            self.assertEqual({paper["id"] for paper in self.items(result["id"] + ":all")}, set(pids))
+            for pid in pids:
+                self.assertEqual(self.call("GET", f"/api/papers/{pid}")["paper"]["notes"], "保留笔记")
+            self.assertEqual((target.with_suffix(".Data") / "PDF" / "01" / "copy.pdf").read_bytes(), PDF)
+            self.assertEqual(pdf.read_bytes(), PDF)
+            self.assertEqual(self.fx.json("POST", "/api/endnote/create", {"path": str(target), "ids": pids})[0], 400)
+            self.assertEqual(create.call_count, 1)
+        self.assertEqual(set(home.iterdir()), {target, target.with_suffix(".Data")})
 
     def test_shared_original_and_existing_legacy_copy(self):
         source_hash = self.lib.read_bytes()

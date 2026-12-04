@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import copy
+from filecmp import cmp
 import hashlib
 import json
 import os
+import shutil
 import stat
+import tempfile
 import threading
 from pathlib import Path
 
-from paperlib.adapters.endnote import EndNoteReadError, read_library
+from paperlib.adapters.endnote import EndNoteReadError, read_library, write_library_import
+from paperlib.adapters.endnote_windows import create_native_library
 from paperlib.domain.repository import normalize_paper
 from paperlib.util import now_iso, uid
 
@@ -21,6 +25,7 @@ class EndNote:
         self.state = json.loads(self.store.repo.meta_get("endnote", '{"sources":{}}'))
         self.interval = interval
         self._lock = threading.RLock()
+        self._create_lock = threading.Lock()
         self._index = {}
         self._index_attempts = {}
         self._stop = threading.Event()
@@ -108,6 +113,82 @@ class EndNote:
                     known_ids.add(identity)
         return {"id": added[0] if added else None, "added": added, "duplicates": duplicates, "failed": failed}
 
+    def create_library(self, value, papers):
+        if os.name != "nt":
+            raise EndNoteReadError("请在装有 EndNote 2025 的 Windows 本机创建文献库")
+        target = Path(value)
+        if not target.is_absolute() or target.suffix.lower() != ".enl" or not target.parent.is_dir():
+            raise EndNoteReadError("请选择有效的 EndNote .enl 保存位置")
+        target = target.parent.resolve() / target.name
+        sidecar = target.with_suffix(".Data")
+        if not self._create_lock.acquire(blocking=False):
+            raise EndNoteReadError("已有 EndNote 新建库任务，请稍后重试")
+        try:
+            return self._create_library(target, sidecar, papers)
+        finally:
+            self._create_lock.release()
+
+    def _create_library(self, target, sidecar, papers):
+        if os.path.lexists(target) or os.path.lexists(sidecar):
+            raise EndNoteReadError("保存位置已有同名 .enl 文件或 .Data 文件夹，请换一个库名")
+        if any(os.path.normcase(source["path"]) == os.path.normcase(str(target))
+               for source in self.state["sources"].values()):
+            raise EndNoteReadError("该路径已在 Nexus 登记，请换一个库名")
+
+        pdfs, missing_pdfs = {}, []
+        for paper in papers:
+            path = self.store.original_pdf_path(paper)
+            path = Path(path) if path else None
+            if path and self._file_stamp(path):
+                pdfs[paper["id"]] = path.resolve()
+            elif paper.get("pdfFile") or (paper.get("endnote") or {}).get("pdfName"):
+                missing_pdfs.append(paper["title"])
+
+        with tempfile.TemporaryDirectory(prefix=".nexus-endnote-", dir=target.parent,
+                                         ignore_cleanup_errors=True) as work:
+            staged = Path(work) / target.name
+            data = staged.with_suffix(".Data")
+            xml = Path(work) / "references.xml"
+            write_library_import(xml, papers, pdfs)
+            create_native_library(staged, xml, len(papers))
+            snapshot = read_library(staged)
+            records = {item["nexusId"]: item for item in snapshot["records"].values()}
+            if len(snapshot["records"]) != len(papers) or records.keys() != {paper["id"] for paper in papers}:
+                raise EndNoteReadError("EndNote 入库核对失败，生成的题录没有完整对应到 Nexus 文献")
+            for pid, original in pdfs.items():
+                attachments = [Path(path) for path in records[pid]["paths"]]
+                if len(attachments) != 1 or not attachments[0].is_relative_to(data / "PDF"):
+                    raise EndNoteReadError(f"EndNote 未生成库内附件路径：{records[pid]['paper']['title']}")
+                attachment = attachments[0]
+                attachment.parent.mkdir(parents=True, exist_ok=True)
+                # EndNote writes the attachment entry. Fill only that reserved path in the new library.
+                with original.open("rb") as source, attachment.open("xb") as destination:
+                    shutil.copyfileobj(source, destination)
+                if not cmp(attachment, original, shallow=False):
+                    raise EndNoteReadError(f"EndNote 未保存 PDF 附件：{records[pid]['paper']['title']}")
+
+            # Windows rename refuses an existing destination. Publish the main file last so
+            # a library scan can only see it after its attachment directory is in place.
+            with self._lock:
+                if any(os.path.normcase(source["path"]) == os.path.normcase(str(target))
+                       for source in self.state["sources"].values()):
+                    raise EndNoteReadError("该路径已在 Nexus 登记，请换一个库名")
+                data.rename(sidecar)
+                try:
+                    staged.rename(target)
+                except OSError:
+                    sidecar.rename(data)
+                    raise
+                try:
+                    connection = self.connect(path=str(target))
+                    if not connection["id"]:
+                        raise EndNoteReadError("此库已登记，请在 EndNote 管理中查看")
+                except (EndNoteReadError, OSError, RuntimeError, ValueError) as exc:
+                    raise EndNoteReadError(f"EndNote 已保存新库，请手动连接 {target}。{exc}") from exc
+
+        return {"id": connection["id"], "name": target.stem, "count": len(papers),
+                "attachments": len(pdfs), "missingPdfs": missing_pdfs}
+
     def action(self, source_id, action, **options):
         with self._lock:
             source = self.get_source(source_id)
@@ -148,10 +229,10 @@ class EndNote:
                     continue
                 pid = self._paper_id(source_id, rid)
                 old = self.store.find_paper(pid)
-                native = self.store.find_paper(item["nexusId"]) if item.get("nexusId") else None
-                if old is None and native and not native.get("endnote"):
+                original = self.store.find_paper(item["nexusId"]) if item.get("nexusId") else None
+                if old is None and original and original["id"] != pid:
                     # A round-tripped record adds group membership to the existing Nexus card.
-                    mapped[rid] = native["id"]
+                    mapped[rid] = original["id"]
                     continue
                 mapped[rid] = pid
                 paths = item["paths"]

@@ -2360,6 +2360,9 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 }
 .modal h3 { font-family: var(--font-serif); font-size: 18px; }
 .modal .actions { display: flex; gap: 9px; justify-content: flex-end; }
+.modal.endnote-create-dialog { width: min(460px, calc(100vw - 40px)); color: var(--text); }
+.endnote-create-dialog::backdrop { background: rgba(20, 18, 12, .42); backdrop-filter: blur(2px); }
+.endnote-export-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 
 /* ---------- 开屏公告小弹窗（方案 A：本地 notice.json） ---------- */
 .notice-modal-back {

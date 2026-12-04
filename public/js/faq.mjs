@@ -124,7 +124,7 @@ export const FAQ_GROUPS = [
       },
       {
         q: '怎么导出 BibTeX 或 GB/T 7714 引用？',
-        a: '打开文献详情页，引用面板里可以复制或导出 GB/T 7714、BibTeX 等格式。点详情页或列表选择栏的「发送到 EndNote」下载 .enw，在 EndNote 的目标库用 EndNote Import 导入。整库导出在「设置 → 资产与备份 → 导出与备份」。',
+        a: '打开文献详情页，引用面板里可以复制或导出 GB/T 7714、BibTeX 等格式。在装有 EndNote 2025 的 Windows 本机，点「发送到 EndNote」可新建文献库、复制 PDF 并自动连接。已有库可用「下载 .enw」导出题录，再在 EndNote 中选择 EndNote Import 导入。整库导出在「设置 → 资产与备份 → 导出与备份」。',
         keywords: ['导出', 'bibtex', '引用', 'gbt', '文献格式', 'citation'],
         links: [{ label: '回文献库', hash: '#/' }, { label: '去设置', hash: '#/settings' }]
       }
