@@ -143,11 +143,17 @@ class QueryEngine:
         self.db = db
         self.index = index
         self.fulltext = fulltext
+        self.excluded_paper_ids = set
+
+    def display_papers(self):
+        papers = self.db.list_papers()
+        excluded = self.excluded_paper_ids()
+        return [paper for paper in papers if paper["id"] not in excluded] if excluded else papers
 
     # ------------------------------------------------------------------ 联想
     def tags(self):
         counter = {}
-        for paper in self.db.list_papers():
+        for paper in self.display_papers():
             for tag in paper.get("tags") or []:
                 counter[tag] = counter.get(tag, 0) + 1
         items = [{"name": name, "count": count} for name, count in counter.items()]
@@ -157,7 +163,7 @@ class QueryEngine:
     def authors(self, limit=None):
         """汇总所有作者（按出现次数），供高级搜索联想。"""
         counter = {}
-        for paper in self.db.list_papers():
+        for paper in self.display_papers():
             for author in paper.get("authors") or []:
                 name = str(author).strip()
                 if not name:
@@ -170,7 +176,7 @@ class QueryEngine:
     def venues(self, limit=None):
         """汇总所有期刊 / 会议名，供高级搜索联想。"""
         counter = {}
-        for paper in self.db.list_papers():
+        for paper in self.display_papers():
             venue = str(paper.get("venue") or "").strip()
             if not venue:
                 continue
@@ -180,11 +186,11 @@ class QueryEngine:
         return items[: _limit_of(limit, 300)]
 
     def years(self):
-        return _year_items(Counter(p["year"] for p in self.db.list_papers() if p.get("year")))
+        return _year_items(Counter(p["year"] for p in self.display_papers() if p.get("year")))
 
     # ------------------------------------------------------------------ 统计
     def stats(self):
-        papers = self.db.list_papers()
+        papers = self.display_papers()
         by_year = {}
         by_type = {}
         by_status = {}
@@ -420,7 +426,7 @@ class QueryEngine:
         exact_body = bool(parsed and (scope in ("fulltext", "all") or mentions_fulltext(ast)))
         terms = parsed["terms"] if parsed else []
         index_query = (" ".join(terms) if parsed else raw_q) if scope != "fulltext" else ""
-        papers = self.db.list_papers()
+        papers = self.display_papers()
         rows, scored = papers, None
         extra = set(to_string_array(opts.get("fulltextIds")))
 

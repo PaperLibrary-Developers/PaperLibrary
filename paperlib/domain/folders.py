@@ -51,13 +51,14 @@ class FolderError(ValueError):
 class Folders:
     def __init__(self, store):
         self.db = store
+        self.display_papers = store.list_papers
 
     # ---------------- 读 ----------------
     def list(self):
         """返回扁平列表 + 直属/含子级计数，前端自己拼树。"""
         with self.db.paper_writes():
             paths = [path for path, _ in walk_assets(self.db.papers_dir) if path]
-            papers = self.db.list_papers()
+            papers = self.display_papers()
             order = self.db.repo.folder_order()
         direct = Counter(p.get("folder") or "" for p in papers)
         deep = direct.copy()

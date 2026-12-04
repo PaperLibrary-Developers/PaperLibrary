@@ -31,7 +31,7 @@ function button (text, onclick, extra = {}) {
 export function endnoteExportButton (ids) {
   const localWindows = ['localhost', '127.0.0.1', '[::1]'].includes(globalThis.location?.hostname) &&
     /Windows/i.test(globalThis.navigator?.userAgent || '')
-  const download = button(localWindows ? '下载 .enw' : '发送到 EndNote', async () => {
+  const download = button('导出 EndNote 题录', async () => {
     download.disabled = true
     try {
       const { filename, content, count, missing } = await api.exportEndNote(ids)
@@ -42,16 +42,16 @@ export function endnoteExportButton (ids) {
       link.remove()
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
       const skipped = missing ? `，跳过 ${missing} 条已移除的文献` : ''
-      toast(`已生成 ${count} 条题录的 .enw 文件${skipped}。请在目标库用 EndNote Import 导入。`)
+      toast(`已导出 ${count} 条题录${skipped}。导入已有库时，请选 EndNote Import 和 Discard Duplicates。`)
     } catch (err) {
       toast(err.message, 'error')
     } finally {
       download.disabled = false
     }
-  }, { title: '下载 .enw 题录，在 EndNote 的目标库用 EndNote Import 导入' })
+  }, { title: '下载仅含题录的 .enw 文件，用于导入已有库' })
   if (!localWindows) return download
 
-  const action = button('发送到 EndNote', async () => {
+  const action = button('新建 EndNote 库', async () => {
     let lock
     action.disabled = true
     try {
@@ -69,7 +69,7 @@ export function endnoteExportButton (ids) {
         missing ? `跳过 ${missing} 条已移除的文献` : '',
         missingPdfs.length ? `${missingPdfs.length} 篇原 PDF 找不到，已仅导入题录` : ''
       ].filter(Boolean)
-      toast([`已连接「${name}」，入库 ${count} 条题录、${attachments} 份 PDF`, ...skipped].join('，'))
+      toast([`已建库并连接「${name}」，入库 ${count} 条题录、${attachments} 份 PDF`, ...skipped].join('，'))
       refreshCollections(true).catch(() => {})
     } catch (err) {
       toast(err.message, 'error')
@@ -308,7 +308,9 @@ export function endNoteSettings (signal) {
     return h('section.endnote-source',
       h('div.endnote-source-title', h('strong', source.name), h('span.badge', source.connected ? '已连接' : '已断开')),
       h('div.hint.endnote-path', source.path),
-      h('div.hint', `EndNote 共 ${source.total} 条题录` + (source.hidden ? ` · Nexus 显示 ${source.count} 条，隐藏 ${source.hidden} 条` : '') +
+      h('div.hint', `EndNote 共 ${source.total} 条题录` + (source.hidden || source.duplicates ? ` · Nexus 显示 ${source.count} 条` : '') +
+        (source.duplicates ? ` · 合并显示 ${source.duplicates} 条重复题录` : '') +
+        (source.hidden ? ` · 隐藏 ${source.hidden} 条` : '') +
         (source.lastSyncedAt ? ` · 最近同步 ${new Date(source.lastSyncedAt).toLocaleString()}` : '')),
       source.error ? h('div.hint', { role: 'status' }, source.error) : null,
       h('div.endnote-actions',

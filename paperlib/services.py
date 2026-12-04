@@ -191,4 +191,6 @@ def create_services(config, store):
     services.translator = Translator(services)
     services.endnote = EndNote(services)
     store.external_pdf_path = services.endnote.pdf_path
+    library.query_engine.excluded_paper_ids = services.endnote.duplicate_card_ids
+    folders.display_papers = library.query_engine.display_papers
     return services

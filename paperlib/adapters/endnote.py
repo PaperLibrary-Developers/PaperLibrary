@@ -41,8 +41,7 @@ def format_endnote(papers):
         fields.extend(("K", keyword) for keyword in paper.get("keywords", []))
         if kind == "preprint":
             fields.append(("9", "Preprint"))
-        if not paper.get("endnote"):
-            fields.append(("F", NEXUS_LABEL + paper["id"]))
+        fields.append(("F", NEXUS_LABEL + paper["id"]))
         # A newline could become a second tag or a separate record in the import filter.
         lines = []
         for tag, value in fields:
@@ -153,18 +152,23 @@ def _groups(db, active_ids):
 
 def _records(db, folder):
     paths = {}
+    has_attachments = set()
     for row in db.execute("SELECT refs_id, file_path FROM file_res ORDER BY refs_id, file_pos"):
+        rid = str(row["refs_id"])
+        if row["file_path"]:
+            has_attachments.add(rid)
         path = _attachment(folder, row["file_path"])
         if path:
-            paths.setdefault(str(row["refs_id"]), []).append(path)
+            paths.setdefault(rid, []).append(path)
 
     records = {}
     columns = {row[1] for row in db.execute("PRAGMA table_info(refs)")}
     label = "label" if "label" in columns else "NULL"
+    notes = "notes" if "notes" in columns else "NULL"
     ref_type = "reference_type" if "reference_type" in columns else "NULL"
     query = f"""SELECT id, title, author, year, secondary_title, volume, number, pages, publisher,
                       electronic_resource_number, url, keywords, abstract, research_notes, {label} AS label,
-                      {ref_type} AS reference_type
+                      {ref_type} AS reference_type, {notes} AS notes
                FROM refs WHERE trash_state = 0 ORDER BY id"""
     for row in db.execute(query):
         rid = str(row["id"])
@@ -178,8 +182,10 @@ def _records(db, folder):
                       "keywords": (row["keywords"] or "").splitlines(), "summary": row["abstract"] or ""})
         label_value = str(row["label"] or "")
         nexus_id = label_value.removeprefix(NEXUS_LABEL) if label_value.startswith(NEXUS_LABEL) else ""
-        records[rid] = {"paper": paper, "notes": str(row["research_notes"] or ""),
-                        "paths": paths.get(rid, []), "nexusId": nexus_id}
+        research_notes = str(row["research_notes"] or "")
+        attachments = paths.get(rid, [])
+        records[rid] = {"paper": paper, "notes": research_notes, "paths": attachments, "nexusId": nexus_id,
+                        "plain": not (label_value or row["notes"] or research_notes or rid in has_attachments)}
     return records
 
 

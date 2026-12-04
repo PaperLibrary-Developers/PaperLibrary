@@ -113,6 +113,47 @@ class EndNoteIntegrationTest(unittest.TestCase):
                          (original["title"], "阅读", "Private reading note"))
         self.assertNotIn("endnote", card)
 
+    def test_old_endnote_export_does_not_show_a_second_card_after_sync(self):
+        original_source = self.connect(self.lib)
+        original = next(paper for paper in self.items(original_source + ":all") if paper["hasPdf"])
+        pid = original["id"]
+        export = self.call("POST", "/api/export/endnote", {"ids": [pid]})
+        self.assertIn(f"%F PaperLibrary Nexus:{pid}", export["content"])
+        target = self.root / "Roundtrip.enl"
+        write_library(target, "roundtrip", "01/copy.pdf")
+        attachment = target.with_suffix(".Data") / "PDF" / "01" / "copy.pdf"
+        attachment.parent.mkdir(parents=True)
+        attachment.write_bytes(PDF)
+        with closing(sqlite3.connect(target)) as db, db:
+            db.execute("ALTER TABLE refs ADD COLUMN label TEXT")
+            db.execute("UPDATE refs SET label=? WHERE id=1", (f"PaperLibrary Nexus:{pid}",))
+            db.executemany("INSERT INTO refs(id,title,year,electronic_resource_number,research_notes) VALUES (?,?,?,?,?)", (
+                (3, original["title"], "2025", original["doi"], ""),
+                (4, original["title"], "2025", original["doi"], "Keep my distinct research note"),
+            ))
+            db.execute("UPDATE groups SET members=? WHERE group_id=2", (members(3),))
+        with patch.object(self.fx.services.endnote, "_legacy_export_ids", return_value={}):
+            target_id = self.connect(target)
+        copies = self.items(target_id + ":fund")
+        self.assertEqual(len(copies), 1)
+        copy_id = copies[0]["id"]
+        self.assertNotEqual(copy_id, pid)
+        before = target.read_bytes()
+
+        result = self.source_action(target_id, "sync")
+        source = next(source for source in result["sources"] if source["id"] == target_id)
+        self.assertEqual((source["total"], source["count"], source["duplicates"]), (4, 3, 1))
+        self.assertEqual([paper["id"] for paper in self.items(target_id + ":fund")], [pid])
+        listing = self.call("GET", "/api/papers")
+        self.assertNotIn(copy_id, {paper["id"] for paper in listing["items"]})
+        self.assertEqual(self.call("GET", "/api/folders")["rootCount"], listing["total"])
+        self.assertEqual(self.call("GET", f"/api/papers/{copy_id}")["paper"]["id"], copy_id)
+        cards = [self.call("GET", f"/api/papers/{p['id']}")["paper"] for p in self.items(target_id + ":all")]
+        self.assertIn("Keep my distinct research note", [p.get("endnote", {}).get("notes") for p in cards])
+        self.pdf.rename(self.pdf.with_suffix(".moved"))
+        self.assertEqual(self.fx.call("GET", f"/api/papers/{pid}/pdf")[2], PDF)
+        self.assertEqual(target.read_bytes(), before)
+
     @unittest.skipUnless(os.name == "nt", "Windows EndNote library creation")
     def test_create_library_publishes_verified_attachments_and_reuses_cards(self):
         pdf = self.fx.store.papers_dir / "原文 & 空格.pdf"

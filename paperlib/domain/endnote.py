@@ -58,8 +58,12 @@ class EndNote:
             count = len(source.get("active", []))
             hidden = source.get("hiddenCount", len(source.get("hidden", [])))
             sources.append(dict(entry, sets=groups, count=count, total=source.get("total", count + hidden),
-                                hidden=hidden, revision=source.get("revision", 0)))
+                                hidden=hidden, duplicates=source.get("duplicates", 0),
+                                revision=source.get("revision", 0)))
         return {"sources": sources}
+
+    def duplicate_card_ids(self):
+        return {pid for source in self.state["sources"].values() for pid in source.get("duplicateCards", ())}
 
     @staticmethod
     def _absolute_path(value, hint="请填写 .enl 文件的完整路径"):
@@ -215,30 +219,64 @@ class EndNote:
     def _paper_id(source_id, record_id):
         return hashlib.sha256(f"{source_id}:{record_id}".encode()).hexdigest()[:32]
 
+    def _legacy_export_ids(self, records, hidden):
+        # Old .enw exports of EndNote cards omitted the Nexus label. Match only the
+        # same bibliography in this library against an identifiable PDF-bearing export.
+        anchors = {}
+        for rid, item in records.items():
+            pid = item["nexusId"]
+            if pid and item["paths"] and rid not in hidden and self.store.find_paper(pid):
+                key = json.dumps(item["paper"], sort_keys=True, ensure_ascii=False)
+                anchors.setdefault(key, set()).add(pid)
+        if not anchors:
+            return {}
+        aliases = {}
+        for rid, item in records.items():
+            if item["plain"]:
+                key = json.dumps(item["paper"], sort_keys=True, ensure_ascii=False)
+                candidates = anchors.get(key, ())
+                if len(candidates) == 1:
+                    aliases[rid] = next(iter(candidates))
+        return aliases
+
     def _apply(self, source, snapshot):
         source_id = source["id"]
         records = snapshot["records"]
         hidden = set(source["hidden"])
         mapped = {}
         files = dict(source["files"])
+        linked_files = {}
+        duplicate_cards = []
         available = []
         changes = []
         with self.store.paper_writes():
+            legacy_ids = self._legacy_export_ids(records, hidden)
             for rid, item in records.items():
                 if rid in hidden:
                     continue
                 pid = self._paper_id(source_id, rid)
                 old = self.store.find_paper(pid)
-                original = self.store.find_paper(item["nexusId"]) if item.get("nexusId") else None
-                if old is None and original and original["id"] != pid:
-                    # A round-tripped record adds group membership to the existing Nexus card.
-                    mapped[rid] = original["id"]
-                    continue
-                mapped[rid] = pid
                 paths = item["paths"]
-                files[pid] = paths
                 details = {"sourceId": source_id, "recordId": rid, "library": source["name"],
                            "notes": item["notes"], "pdfName": Path(paths[0]).name if paths else ""}
+                reference = item["nexusId"] or legacy_ids.get(rid)
+                original = self.store.find_paper(reference) if reference else None
+                if original and original["id"] != pid:
+                    unedited = old is None
+                    if old is not None and item["plain"]:
+                        baseline = normalize_paper(dict(item["paper"], id=pid, addedAt=old["addedAt"]))
+                        unedited = (all(old.get(key) == value for key, value in baseline.items()
+                                        if key != "updatedAt") and old.get("endnote") == details
+                                    and not (old.get("folder") or old.get("arxivId")))
+                    if unedited:
+                        mapped[rid] = original["id"]
+                        if old is not None:
+                            duplicate_cards.append(pid)
+                        if paths:
+                            linked_files.setdefault(original["id"], []).append(paths[0])
+                        continue
+                mapped[rid] = pid
+                files[pid] = paths
                 patch = dict(normalize_paper(dict(item["paper"], id=pid), old), endnote=details)
                 if old is None or any(patch.get(key) != old.get(key) for key in patch if key != "updatedAt"):
                     changes.append(patch)
@@ -254,11 +292,13 @@ class EndNote:
                  "papers": list(dict.fromkeys(mapped[r] for r in group["records"] if r in mapped))}
                 for group in gs["groups"]]} for gs in snapshot["sets"]]
             updated = dict(source, identity=snapshot["identity"], files=files,
-                           active=list(dict.fromkeys(mapped.values())), available=available,
+                           active=list(dict.fromkeys(mapped.values())), available=available, linkedFiles=linked_files,
+                           duplicates=len(mapped) - len(set(mapped.values())), duplicateCards=duplicate_cards,
                            total=len(records), hiddenCount=len(records.keys() & hidden),
                            sets=sets, error="", lastSyncedAt=source.get("lastSyncedAt") or now_iso())
             previous = self.state["sources"].get(source_id, {})
-            content_fields = ("active", "available", "files", "sets", "total", "hiddenCount")
+            content_fields = ("active", "available", "files", "linkedFiles", "duplicateCards", "duplicates",
+                              "sets", "total", "hiddenCount")
             if changes or any(updated[key] != previous.get(key) for key in content_fields):
                 updated["revision"] = previous.get("revision", 0) + 1
             if changes or updated != previous:
@@ -279,11 +319,17 @@ class EndNote:
             self._save_source(dict(source, error=str(exc)))
 
     def pdf_path(self, paper):
+        pid = paper["id"]
         source_id = (paper.get("endnote") or {}).get("sourceId")
         source = self.state["sources"].get(source_id) or {}
-        paths = source.get("files", {}).get(paper["id"], [])
+        paths = source.get("files", {}).get(pid, [])
         if paths and self._file_stamp(Path(paths[0])):
             return paths[0]
+        for linked in self.state["sources"].values():
+            if linked["connected"]:
+                for path in linked.get("linkedFiles", {}).get(pid, ()):
+                    if self._file_stamp(Path(path)):
+                        return path
         return None
 
     @staticmethod
