@@ -1069,10 +1069,9 @@ a.external-title:hover { color: var(--accent-text); }
   gap: 8px 10px;
   padding: 9px 12px;
   container-type: inline-size;
-  /* container-type 会生成独立的层叠上下文：不提升层级，⋮ 菜单和推理提示会被下面
-     PDF 阅读区盖住。头部本来就不与正文重叠，这里只影响绘制顺序。 */
+  /* 面板头的菜单要盖过 PDF 阅读区，滚动时整个面板头位于全局顶栏（20）下方。 */
   position: relative;
-  z-index: 20;
+  z-index: 15;
 }
 .pdf-doc-tabs {
   display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%;
