@@ -178,11 +178,10 @@ export function setShellHooks (hooks) {
 
   /**
    * 「面板」是按用户感知分的，不是按地址分的：
-   * #/、#/all 与 #/starred 都是同一个书库面板，
-   * 在它们之间走一趟不该算「离开书库」。别的路由各自算一个面板。
+   * 从列表打开文献详情再返回时，沿用同一个书库面板的勾选状态。
    */
   function panelOf (path) {
-    return (path === '/starred' || path === '/all') ? '/' : path
+    return (path === '/starred' || path === '/all' || /^\/paper\/[^/]+$/.test(path)) ? '/' : path
   }
 
   async function render (options) {
@@ -194,7 +193,7 @@ export function setShellHooks (hooks) {
     if (activeRender) activeRender.abort()
     const scope = new AbortController()
     activeRender = scope
-    // 真的离开了书库面板（不是切视图/改筛选/切收藏那些原地重绘）才清批量勾选，
+    // 真的离开书库面板时才清批量勾选，
     // 否则用户勾好的文献会被一起带出去
     const panel = panelOf(path)
     if (lastPanel !== null && lastPanel !== panel && typeof onPanelLeaveHook === 'function') onPanelLeaveHook()
