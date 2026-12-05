@@ -302,6 +302,59 @@ class TranslationFramesTest(unittest.TestCase):
         translate_blocks(llm, [block])
         self.assertEqual(block["translation"], "")
 
+    def test_molarity_guard_retries_wrong_number_or_unit(self):
+        expected = "浓度分别为 30 µM 和 2 mM。"
+        block = {"id": "mixed", "source": "The concentrations were 30 μM and 2 mM."}
+        llm = Mock()
+        llm.chat.side_effect = [
+            {"text": "浓度分别为 30 mM 和 2 mM。"},
+            {"text": "浓度分别为 300 μM 和 2 mM。"},
+            {"text": expected},
+        ]
+
+        translate_blocks(llm, [block])
+
+        self.assertEqual(block["translation"], expected)
+        self.assertNotIn("translation_issue", block)
+        self.assertEqual(llm.chat.call_count, 3)
+        self.assertIn("不要换算", llm.chat.call_args_list[1].args[0][-1]["content"])
+
+    def test_molarity_guard_preserves_original_after_repeated_changes(self):
+        for bad in ("浓度分别为 30 mM 和 2 μM。", "只有 2 mM。", "分别为 30 μM、2 mM、9 μM。"):
+            with self.subTest(bad=bad):
+                block = {"id": "mixed", "source": "The concentrations were 30 µM and 2 mM."}
+                llm = Mock()
+                llm.chat.return_value = {"text": bad}
+
+                translate_blocks(llm, [block])
+
+                self.assertEqual(block["translation"], "")
+                self.assertEqual(block["translation_issue"], "concentration_mismatch")
+                self.assertEqual(llm.chat.call_count, 3)
+
+    def test_molarity_guard_accepts_equivalent_notation_and_true_millimolar(self):
+        for source, translated in (
+            ("The range was 30–40 μM; the control was 1,000 mM.", "范围为30至40 µM，对照为1000 mM。"),
+            ("The concentration was 30 ± 2 μM.", "浓度为 30.0 ± 2 μmol/L。"),
+            ("The value was 3 × 10<sup>−2</sup> mM.", "该值为3 × 10⟦T1⟧ mM。"),
+            (r"The concentration was ⟦30\,\mu\mathrm{M}⟧.", "浓度为⟦T1⟧。"),
+        ):
+            with self.subTest(source=source):
+                llm = Mock()
+                llm.chat.return_value = {"text": translated}
+                block = {"id": "q", "source": source}
+
+                translate_blocks(llm, [block])
+
+                self.assertTrue(block["translation"])
+                self.assertEqual(llm.chat.call_count, 1)
+
+    def test_molarity_comparison_distinguishes_scientific_exponents(self):
+        quantities = pdf_translate._molarity_quantities
+        self.assertEqual(quantities("3 × 10<sup>−2</sup> mM"), quantities("3e-2 mM"))
+        self.assertNotEqual(quantities("3 × 10<sup>−2</sup> mM"), quantities("3e-3 mM"))
+        self.assertNotEqual(quantities("30 μM"), quantities("30 mM"))
+
     def test_severe_truncation_is_retried_then_reported(self):
         llm = Mock()
         llm.chat.return_value = {"text": "实验结果。"}
@@ -479,6 +532,55 @@ class TranslationFramesTest(unittest.TestCase):
 
 
 class TranslationRenderTest(unittest.TestCase):
+    def test_native_molarity_conflict_is_not_overwritten_but_true_mm_translates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source.pdf"
+            captions = (
+                ("bad", "Figure 1. The binding concentration was 30 mM.", "30 μM"),
+                ("control", "Figure 2. The control concentration was 2 mM.", "2 mM"),
+            )
+            blocks = []
+            with fitz.open() as doc:
+                page = doc.new_page(width=440, height=240)
+                for n, (key, native, ocr) in enumerate(captions):
+                    page.insert_text((40, 50 + n * 70), native, fontsize=10)
+                    blocks.append({"id": key, "page": 1, "type": "caption",
+                                   "source": native.replace("30 mM", ocr), "bbox": list(page.search_for(native)[0])})
+                doc.save(source)
+            repair_sources(blocks, source)
+            self.assertTrue(blocks[0]["source_concentration_conflict"])
+            self.assertIn("30 μM", blocks[0]["source"])
+            self.assertNotIn("source_concentration_conflict", blocks[1])
+            self.assertIn("2 mM", blocks[1]["source"])
+
+            llm = Mock()
+            llm.chat.return_value = {"text": "对照浓度为2 mM。"}
+            translate_blocks(llm, blocks)
+            self.assertEqual(llm.chat.call_count, 1)
+            self.assertEqual(blocks[0]["translation_issue"], "source_concentration_conflict")
+
+            # Even a stale, already-filled translation cannot overwrite an unresolved caption.
+            blocks[0]["translation"] = "浓度为30 μM。"
+            services = SimpleNamespace(runtime=SimpleNamespace(data_dir=Path(folder)), llm=llm)
+            translator = Translator(services)
+            paper = {"id": "paper", "pdfFile": source.name}
+            with patch("paperlib.domain.translate._font_dir", return_value=(None, None)):
+                translator._render(paper, source, sha256_file(source), None, blocks,
+                                   {"normalization": {}, "warning": "", "stageSeconds": {"parse": 0}}, time.time(), 0)
+            output, _, snapshot = translator._review_snapshot(paper)
+            pages = snapshot["report"]["pages"]
+            self.assertEqual(translator.state(paper)["concentrationReview"], {
+                "source_concentration_conflict": [1], "concentration_mismatch": [],
+            })
+            self.assertFalse(next(frame for frame in snapshot["frames"]["1"] if frame["id"] == "bad")["retryable"])
+            self.assertEqual(pages[0]["replaced"], 1)
+            self.assertEqual(pages[0]["preserved_original"], 1)
+            self.assertEqual(pages[0]["issues"][0]["reason"], "source_concentration_conflict")
+            with fitz.open(output) as doc:
+                contents = doc[0].get_text()
+            self.assertIn(captions[0][1], contents)
+            self.assertIn("2 mM", contents)
+
     def test_region_replaces_only_verified_native_lines_inside_a_shared_ocr_box(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)

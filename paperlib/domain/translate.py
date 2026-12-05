@@ -50,13 +50,18 @@ from paperlib.adapters.pdf_translate import (
 from paperlib.assets import asset_path, paper_pdf_reference, sha256_file
 from paperlib.util import read_json, sanitize_file_name, write_json_atomic
 
-LAYOUT_ONLY_ISSUES = {"overlapping_graphic", "missing_native_text_frame", "overlapping_frames", "missing_source"}
+NON_RETRYABLE_ISSUES = {
+    "overlapping_graphic", "missing_native_text_frame", "overlapping_frames", "missing_source",
+    "source_concentration_conflict",
+}
 REGION_FIT_MESSAGES = {
     "overlapping_graphic": "选区与图表或图片重叠，无法安全写回。",
     "overlapping_frames": "选区与其他文本块重叠，无法安全写回。",
     "missing_native_text_frame": "无法核对选区的原文坐标，无法安全写回。",
     "draw_failed": "PDF 无法绘制这段译文，无法安全写回。",
     "no_safe_fit": "新译文无法安全放入原版式。",
+    "source_concentration_conflict": "原 PDF 文字层与识别结果的浓度数据不一致，已保留原文。",
+    "concentration_mismatch": "模型未能保留原文浓度数值或单位，已保留原文。",
 }
 
 
@@ -291,7 +296,7 @@ class Translator:
                 target.unlink(missing_ok=True)
             self._write_state(paper_id, state="idle", stage="", progress=0, total=0,
                               pages=0, pagesDone=0, error="", translated=0, preservedOriginal=0, renderedCaptions=0,
-                              uncoveredCaptions=0, uncoveredCaptionPages=[],
+                              uncoveredCaptions=0, uncoveredCaptionPages=[], concentrationReview={},
                               warning="", seconds=0, outputSource=None, outputRevision="", retryBlock=None,
                               reasoning=False)
             self._clear_review(paper_id)
@@ -868,6 +873,12 @@ class Translator:
                          if issue["reason"] == "caption_not_queued"]
             preserved = (sum(page["preserved_original"] for page in pages)
                          + len(normalization.get("emptySourceIds", ())) + len(uncovered))
+            concentration_pages = {
+                reason: sorted({
+                    page["page"] for page in pages if any(issue["reason"] == reason for issue in page["issues"])
+                })
+                for reason in ("source_concentration_conflict", "concentration_mismatch")
+            }
             report = {
                 "blocks": len(blocks),
                 "translated": sum(1 for block in blocks if block.get("translation")),
@@ -881,13 +892,14 @@ class Translator:
                 "renderedCaptions": sum(page["caption_replaced"] for page in pages),
                 "uncoveredCaptions": len(uncovered),
                 "uncoveredCaptionPages": sorted(set(uncovered)),
+                "concentrationReview": concentration_pages,
                 "warning": previous["warning"],
                 "reasoning": bool(previous.get("reasoning")),
                 "seconds": round(time.time() - started, 1),
             }
             retryable = {block["id"] for block in blocks if not block.get("protected_layout")}
             retryable.difference_update(issue["id"] for page in pages for issue in page["issues"]
-                                        if issue["reason"] in LAYOUT_ONLY_ISSUES)
+                                        if issue["reason"] in NON_RETRYABLE_ISSUES)
             # 渲染已完成，接下来是收尾：抽复核帧（逐页取图）、算哈希、原子替换文件。
             # 这一步在大文档上要几秒，之前状态一直停在「render + 满页数」，看起来像卡死。
             self._write_state(paper_id, stage="publish")
@@ -917,6 +929,7 @@ class Translator:
                     pages=len(pages), pagesDone=len(pages), translated=report["translated"], preservedOriginal=preserved,
                     renderedCaptions=report["renderedCaptions"], warning=report["warning"],
                     uncoveredCaptions=report["uncoveredCaptions"], uncoveredCaptionPages=report["uncoveredCaptionPages"],
+                    concentrationReview=concentration_pages,
                     reasoning=report["reasoning"],
                     seconds=report["seconds"], outputSource=paper_pdf_reference(paper), outputRevision=revision,
                 )

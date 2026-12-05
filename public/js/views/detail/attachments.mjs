@@ -273,6 +273,17 @@ export function buildPdfAndAttachments ({
     return state.uncoveredCaptions + ' 个图注块未进入翻译' + locations
   }
 
+  function concentrationReviewMessage (state) {
+    const review = state.concentrationReview || {}
+    const reasons = [
+      ['source_concentration_conflict', 'PDF 文字层与识别结果的浓度不一致'],
+      ['concentration_mismatch', '译文未能保留原文浓度数值或单位']
+    ]
+    return reasons.flatMap(([key, message]) => Array.isArray(review[key]) && review[key].length
+      ? ['第 ' + review[key].join('、') + ' 页：' + message + '，已保留相关原文']
+      : []).join('；')
+  }
+
   function paintLangSwitch () {
     const hasTrans = !!translationInfo.exists
     const translating = translationInfo.state === 'running'
@@ -305,7 +316,8 @@ export function buildPdfAndAttachments ({
       ? '正在翻译：点一下取消（已经花掉的模型调用不会退回）'
       : (translationInfo.state === 'failed' && translationInfo.error
           ? '上次失败：' + translationInfo.error
-          : uncoveredCaptionMessage(translationInfo) || '把原文就地翻译成中文并保留原版式，可随时切回原文')
+          : [concentrationReviewMessage(translationInfo), uncoveredCaptionMessage(translationInfo)].filter(Boolean).join('；') ||
+            '把原文就地翻译成中文并保留原版式，可随时切回原文')
   }
 
   /* 配置没配好时不再在按钮旁边挂红字：只在真正点下去的时候拦一次，用右下角 toast 说明原因。
@@ -449,8 +461,8 @@ export function buildPdfAndAttachments ({
     if (state.state === 'done') {
       const captions = state.renderedCaptions ? `，已翻译 ${state.renderedCaptions} 条图表题注` : ''
       const retained = state.preservedOriginal ? `，${state.preservedOriginal} 个文本块仍显示原文` : ''
-      const uncovered = uncoveredCaptionMessage(state)
-      toast('译文已生成' + captions + retained + (uncovered ? '，其中 ' + uncovered : ''), retained ? 'warn' : undefined)
+      const detail = [uncoveredCaptionMessage(state), concentrationReviewMessage(state)].filter(Boolean).join('；')
+      toast('译文已生成' + captions + retained + (detail ? '。' + detail : ''), retained ? 'warn' : undefined)
       switchLang('trans')
     } else if (state.state === 'failed') {
       toast('翻译失败：' + (state.error || '未知原因'), 'error')
