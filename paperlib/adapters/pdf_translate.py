@@ -1923,8 +1923,14 @@ def _translate_block(chat, block, timeout_ms, cancelled, reasoning, max_tokens):
 
 
 def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_block=None,
-                     workers=1, slots=None, reasoning=False, on_throttle=None, sleep=None):
-    """Translate blocks in place, sharing admission and bounding rate-limit retries."""
+                     workers=1, slots=None, reasoning=False, on_throttle=None, sleep=None,
+                     progress_interval=0):
+    """Translate in place. By default on_block reports every success in order.
+
+    With a positive progress_interval, the coordinator publishes coalesced counts
+    outside the worker lock and flushes the last actual count before returning.
+    """
+    coalesce = on_block is not None and progress_interval > 0
     total = len(blocks)
     pending = deque(blocks)
     lock = Lock()
@@ -1972,7 +1978,7 @@ def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_bl
                         if cancelled():
                             return
                         completed += 1
-                        if on_block:
+                        if on_block and not coalesce:
                             on_block(completed, total)
                     continue
 
@@ -1991,7 +1997,7 @@ def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_bl
                         continue
                     block.pop("translation_issue", None)
                     completed += 1
-                    if on_block:
+                    if on_block and not coalesce:
                         on_block(completed, total)
         except Exception as exc:  # noqa: BLE001
             stop.set()
@@ -2034,7 +2040,7 @@ def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_bl
         return None
 
     count = max(1, min(total, workers))
-    if count == 1:
+    if count == 1 and not coalesce:
         work()
     else:
         threads = []
@@ -2043,7 +2049,30 @@ def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_bl
                 thread = Thread(target=work, name="pdf-translation", daemon=True)
                 thread.start()
                 threads.append(thread)
-        except RuntimeError:
+            if coalesce:
+                reported = 0
+
+                def checkpoint():
+                    nonlocal reported
+                    with lock:
+                        done = completed
+                    if done != reported:
+                        on_block(done, total)
+                        reported = done
+
+                # Keep a single deadline across thread joins. Neither slow status
+                # storage nor the UI polling interval should gate the workers.
+                deadline = time.monotonic() + progress_interval
+                for thread in threads:
+                    while thread.is_alive():
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            checkpoint()
+                            deadline = time.monotonic() + progress_interval
+                        else:
+                            thread.join(remaining)
+                checkpoint()  # Includes partial success before a provider error.
+        except BaseException:
             stop.set()
             raise
         finally:

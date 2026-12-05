@@ -50,6 +50,8 @@ from paperlib.adapters.pdf_translate import (
 from paperlib.assets import asset_path, paper_pdf_reference, sha256_file
 from paperlib.util import read_json, sanitize_file_name, write_json_atomic
 
+PROGRESS_CHECKPOINT_SECONDS = 0.5
+
 NON_RETRYABLE_ISSUES = {
     "overlapping_graphic", "missing_native_text_frame", "overlapping_frames", "missing_source",
     "source_concentration_conflict",
@@ -798,6 +800,7 @@ class Translator:
                 should_cancel=lambda: self._should_cancel(paper_id),
                 on_block=lambda done, total: self._write_state(
                     paper_id, stage="translate", progress=done, total=total),
+                progress_interval=PROGRESS_CHECKPOINT_SECONDS,
                 workers=self._translation_limit(), slots=self._translation_slots,
                 reasoning=reasoning, on_throttle=lambda limit: self._note_throttle(paper_id, limit),
             )
