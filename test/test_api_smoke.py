@@ -202,6 +202,23 @@ class SmokeTest(unittest.TestCase):
         finally:
             llm.settings = saved
 
+    def test_translation_start_distinguishes_retranslation_from_reparse(self):
+        status, data = self.fx.json("POST", "/api/papers", {"title": "MinerU reparse contract"})
+        self.assertEqual(status, 201)
+        path = "/api/papers/" + data["paper"]["id"] + "/translation"
+        with patch.object(self.fx.services.translator, "start", return_value={"started": True}) as start:
+            for body, flags in (
+                ({}, {"force": False, "reparse": False}),
+                ({"force": True}, {"force": True, "reparse": False}),
+                ({"reparse": True}, {"force": False, "reparse": True}),
+            ):
+                with self.subTest(body=body):
+                    self.assertEqual(self.fx.json("POST", path, body), (200, {"ok": True, "started": True}))
+                    self.assertEqual(start.call_args.kwargs, flags)
+            start.reset_mock()
+            self.assertEqual(self.fx.json("POST", path, {"reparse": "false"})[0], 400)
+            start.assert_not_called()
+
     def test_translation_recovers_interrupted_job_and_cancel_preserves_pdf(self):
         import pymupdf
 

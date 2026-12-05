@@ -5,7 +5,7 @@
     report.json       块级报告（替换数、XObject 兜底数、未译块数）
     region.json       阅读器中尚未关闭或应用的框选重译草稿
     review/           与当前译文 PDF 指纹配对的分块与回填数据
-    mineru/           MinerU 原始解析 ZIP，便于复查
+    mineru/           按原文和解析选项指纹保留的 MinerU 原始 ZIP
 
 产物按文献存于 data/article/TranslatedPDF/<paper_id>/。
 同一篇文档同时只跑一个任务；取消通过内存标记 + 每页/每块轮询实现。
@@ -50,6 +50,7 @@ from paperlib.adapters.pdf_translate import (
 from paperlib.assets import asset_path, paper_pdf_reference, sha256_file
 from paperlib.util import read_json, sanitize_file_name, write_json_atomic
 
+MINERU_CACHE_LIMIT = 3
 PROGRESS_CHECKPOINT_SECONDS = 0.5
 
 NON_RETRYABLE_ISSUES = {
@@ -197,6 +198,8 @@ class Translator:
         warning = ""
         if mineru is not None and not mineru.ready():
             warning = "没有配置 MinerU APIKey（设置 → API服务 → MinerU API），降级为本地版面"
+        elif mineru is not None and not mineru.settings.get("enabled"):
+            warning = "MinerU 已关闭，降级为本地版面"
         return {"ok": not reason, "reason": reason, "warning": warning}
 
     # ---------------- 路径与状态 ----------------
@@ -261,6 +264,7 @@ class Translator:
         data.setdefault("reasoning", False)
         data.setdefault("modelName", "")
         data.setdefault("layoutEngine", "")
+        data.setdefault("mineruCacheHit", False)
         data.setdefault("throttledLimit", 0)
         data.setdefault("throttledNote", "")
         data["exists"] = has_pdf
@@ -310,21 +314,21 @@ class Translator:
 
     # ---------------- 启动 ----------------
 
-    def start(self, paper, *, force=False):
+    def start(self, paper, *, force=False, reparse=False):
         paper_id = str(paper.get("id"))
         with self._lock:
             state = self.state(paper)
             if paper_id in self._running:
                 return {"started": False, "reason": "running", "state": state}
-            if state.get("exists") and not force:
+            if state.get("exists") and not (force or reparse):
                 return {"started": False, "reason": "cached", "state": state}
-            return self._launch(paper, self._run)
+            return self._launch(paper, self._run, reparse)
 
     def _launch(self, paper, run, *args, block_id=None, region_token=None):
         paper_id = str(paper["id"])
         self._write_state(paper_id, state="running", stage="queued", progress=0, total=int(block_id is not None),
                           pages=0, pagesDone=0, error="", retryBlock=block_id, regionToken=region_token,
-                          throttledLimit=0, throttledNote="")
+                          throttledLimit=0, throttledNote="", mineruCacheHit=False)
         self._running.add(paper_id)
         try:
             Thread(target=run, args=(paper, *args), daemon=True).start()
@@ -712,7 +716,93 @@ class Translator:
 
     # ---------------- 管线 ----------------
 
-    def _run(self, paper):
+    @staticmethod
+    def _read_mineru_layout(zip_path):
+        layout, content_v2 = read_mineru_result(zip_path)
+        pages = layout.get("pdf_info")
+        if pages is not None and (not isinstance(pages, list) or not all(isinstance(page, dict) for page in pages)):
+            raise ValueError("MinerU 版面页数据格式错误")
+        if not pages and not content_v2:
+            raise ValueError("MinerU 版面缺少有效的页数据")
+
+        blocks = []
+        warning = ""
+        normalization = {"format": "native_pdf"}
+        if layout:
+            try:
+                layout, recovery = normalize_mineru_layout(layout)
+            except ValueError as exc:
+                warning = "MinerU 跨页归位失败，已使用备用分块：" + str(exc)
+            else:
+                blocks = blocks_from_layout(layout, physical_pages=True)
+                normalization = {"format": "middle", **recovery}
+        if content_v2:
+            page_sizes = [page.get("page_size") or [595.0, 841.0] for page in layout.get("pdf_info") or []]
+            physical_frames = blocks_from_content_list_v2(content_v2, page_sizes, layout)
+            if blocks:
+                blocks, supplemented = supplement_mineru_frames(blocks, physical_frames)
+                normalization["supplementedFrameIds"] = supplemented
+            else:
+                blocks = physical_frames
+                normalization = {"format": "content_list_v2"}
+        return layout, content_v2, blocks, normalization, warning
+
+    @staticmethod
+    def _prune_mineru_cache(current):
+        """Keep the latest successful parse and at most two older cache entries."""
+        try:
+            older = sorted((path for path in current.parent.glob("result-v1-*.zip") if path != current),
+                           key=lambda path: path.stat().st_mtime_ns, reverse=True)
+            for path in older[MINERU_CACHE_LIMIT - 1:]:
+                path.unlink(missing_ok=True)
+        except OSError as exc:
+            print("[translate] MinerU 缓存未能清理：%s" % exc)
+
+    def _mineru_layout(self, mineru, paper_id, pdf_path, source_hash, reparse):
+        options = mineru.parse_options()
+        cache_dir = self.dir_for(paper_id) / "mineru"
+        fingerprint = mineru.parse_fingerprint(source_hash, options)
+        cache_path = cache_dir / ("result-v1-" + fingerprint + ".zip")
+        if not reparse and cache_path.is_file():
+            try:
+                result = self._read_mineru_layout(cache_path)
+            except Exception as exc:  # Invalid or unreadable archives are cache misses.
+                print("[translate] MinerU 缓存不可用，将重新解析：%s" % exc)
+            else:
+                return result, True
+
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=".parse-", dir=cache_dir) as working:
+            working = Path(working)
+            # Pin the exact bytes sent to MinerU; an EndNote PDF can be replaced outside PaperLibrary.
+            source = working / "input" / Path(pdf_path).name
+            source.parent.mkdir()
+            copyfile(pdf_path, source)
+            if sha256_file(source) != source_hash:
+                raise TranslateError("关联原文已变更，已停止解析")
+            if self._should_cancel(paper_id):
+                return None, False
+            batch_id, upload_url = mineru.submit(str(source), data_id=paper_id, options=options)
+            if self._should_cancel(paper_id):
+                return None, False
+            mineru.upload(upload_url, str(source))
+            item = mineru.wait(batch_id, should_cancel=lambda: self._should_cancel(paper_id))
+            if self._should_cancel(paper_id):
+                return None, False
+            zip_path = mineru.download(item.get("full_zip_url"), working / "result.zip")
+            result = self._read_mineru_layout(zip_path)
+            with self._lock:
+                if self._should_cancel(paper_id):
+                    return None, False
+                try:
+                    zip_path.replace(cache_path)
+                except OSError as exc:
+                    print("[translate] MinerU 解析可用，但缓存未能保存：%s" % exc)
+                else:
+                    self._prune_mineru_cache(cache_path)
+            return result, False
+
+    def _run(self, paper, reparse=False):
         paper_id = str(paper.get("id"))
         started = time.time()
         mineru_warning = ""
@@ -727,48 +817,38 @@ class Translator:
             phase_started = time.monotonic()
             mineru = getattr(self.services, "mineru", None)
             use_mineru = bool(mineru and mineru.ready() and mineru.settings.get("enabled"))
-            # 前端要显示「等待 MinerU 返回 / 本地 PyMuPDF 分析」，得先知道走哪条路
+            if reparse and not use_mineru:
+                raise TranslateError("MinerU 未启用或未配置 API Key，无法重新解析")
             self._write_state(paper_id, stage="parse",
-                              layoutEngine="mineru" if use_mineru else "pymupdf")
+                              layoutEngine="mineru" if use_mineru else "pymupdf", mineruCacheHit=False)
             layout = None
             content_v2 = None
+            blocks = []
+            cache_hit = False
+            normalization = {"format": "native_pdf"}
+            if self._should_cancel(paper_id):
+                return
             if use_mineru:
                 try:
-                    work_dir = self.dir_for(paper_id) / "mineru"
-                    batch_id, upload_url = mineru.submit(str(pdf_path), data_id=paper_id)
-                    mineru.upload(upload_url, str(pdf_path))
-                    item = mineru.wait(batch_id, should_cancel=lambda: self._should_cancel(paper_id))
-                    zip_path = mineru.download(item.get("full_zip_url"),
-                                               work_dir / "result.zip")
-                    layout, content_v2 = read_mineru_result(zip_path)
-                except Exception as exc:  # noqa: BLE001 - 降级而不是整单失败
+                    result, cache_hit = self._mineru_layout(mineru, paper_id, pdf_path, source_hash, reparse)
+                    if result is None:  # Cancelled before the cache could be published.
+                        return
+                    layout, content_v2, blocks, normalization, mineru_warning = result
+                    if cache_hit:
+                        self._write_state(paper_id, mineruCacheHit=True)
+                except TranslateError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - 普通翻译降级而不是整单失败
                     if not self._should_cancel(paper_id):
+                        if reparse:
+                            raise TranslateError("MinerU 重新解析失败：" + str(exc)) from exc
+                        self._write_state(paper_id, layoutEngine="pymupdf")
                         mineru_warning = "MinerU 不可用，已改用本地版面：" + str(exc)
                         print("[translate] " + mineru_warning)
 
             if self._should_cancel(paper_id):
                 return
 
-            blocks = []
-            normalization = {"format": "native_pdf"}
-            if layout:
-                try:
-                    layout, recovery = normalize_mineru_layout(layout)
-                except ValueError as exc:
-                    mineru_warning = "MinerU 跨页归位失败，已使用备用分块：" + str(exc)
-                else:
-                    blocks = blocks_from_layout(layout, physical_pages=True)
-                    normalization = {"format": "middle", **recovery}
-            if content_v2:
-                page_sizes = [page.get("page_size") or [595.0, 841.0]
-                              for page in (layout or {}).get("pdf_info") or []]
-                physical_frames = blocks_from_content_list_v2(content_v2, page_sizes, layout)
-                if blocks:
-                    blocks, supplemented = supplement_mineru_frames(blocks, physical_frames)
-                    normalization["supplementedFrameIds"] = supplemented
-                else:
-                    blocks = physical_frames
-                    normalization = {"format": "content_list_v2"}
             if blocks:
                 source_frames = {block["id"]: {"id": block["id"], "page": block["page"], "bbox": block["bbox"]}
                                  for block in blocks}
@@ -776,7 +856,8 @@ class Translator:
                 missing = sorted(source_frames.keys() - {block["id"] for block in blocks})
                 normalization["emptySourceIds"] = missing
                 normalization["emptySourceFrames"] = [source_frames[key] for key in missing]
-                if normalization["format"] == "middle" and not content_v2 and not recovery.get("cross_page_recovered_block_count"):
+                if (normalization["format"] == "middle" and not content_v2
+                        and not normalization.get("cross_page_recovered_block_count")):
                     blocks = relocate_by_text(blocks, pdf_path)
                 blocks = prepare_caption_translations(dedupe_hierarchy(blocks, pdf_path))
             if not blocks:
@@ -812,7 +893,7 @@ class Translator:
 
             translate_seconds = round(time.monotonic() - phase_started, 2)
             self._render(paper, pdf_path, source_hash, layout, blocks, {
-                "normalization": normalization, "warning": mineru_warning,
+                "normalization": normalization, "warning": mineru_warning, "mineruCacheHit": cache_hit,
                 "stageSeconds": {"parse": parse_seconds}, "reasoning": reasoning,
             }, started, translate_seconds)
             if self._should_cancel(paper_id):
@@ -887,6 +968,7 @@ class Translator:
                 "translated": sum(1 for block in blocks if block.get("translation")),
                 "pages": pages,
                 "mineru": bool(layout),
+                "mineruCacheHit": bool(previous.get("mineruCacheHit")),
                 "preservedOriginal": preserved,
                 "normalization": normalization,
                 "stageSeconds": {"parse": 0 if retry else previous["stageSeconds"]["parse"],

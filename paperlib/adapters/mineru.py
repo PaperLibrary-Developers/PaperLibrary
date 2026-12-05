@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -129,15 +130,28 @@ class MinerU:
             raise MinerUError("MinerU 业务错误 %s：%s" % (code, payload.get("msg") or payload.get("message") or ""))
         return payload.get("data") or {}
 
-    def submit(self, pdf_path, data_id=""):
+    def parse_options(self):
+        """Effective wire options shared by the cache and the upload request."""
+        settings = dict(self.settings)
+        return {
+            "model_version": settings.get("modelVersion") or "pipeline",
+            "language": settings.get("language") or "en",
+            "is_ocr": bool(settings.get("isOcr")),
+            "enable_table": bool(settings.get("enableTable")),
+        }
+
+    @staticmethod
+    def parse_fingerprint(source_hash, options):
+        # File names, correlation IDs and credentials don't change PDF parsing.
+        identity = {"pdf": source_hash, "api": BASE, "options": options}
+        return hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def submit(self, pdf_path, data_id="", *, options=None):
         """申请上传地址；返回 (batch_id, upload_url)。"""
         name = Path(pdf_path).name
         body = {
             "files": [{"name": name, "data_id": data_id or name}],
-            "model_version": self.settings.get("modelVersion") or "pipeline",
-            "language": self.settings.get("language") or "en",
-            "is_ocr": bool(self.settings.get("isOcr")),
-            "enable_table": bool(self.settings.get("enableTable")),
+            **(self.parse_options() if options is None else options),
         }
         data = self._request("POST", "/file-urls/batch", body)
         batch_id = str(data.get("batch_id") or "")

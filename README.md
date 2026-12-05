@@ -371,6 +371,12 @@ cucurbituril AND (catalysis OR sensing)
 - `识图识别全文`（需配置支持图片的模型）：把扫描件的每一页渲染成图片交给模型抄录，**每页大约一次模型调用**；识别结果会存成这篇的正文，之后可全文检索、生成总结与问答。
 - `图表`：提取这篇的图与表，进入图表画廊按篇查看。
 
+### 9.5 全文重译与重新解析
+
+点「全文重译」会重新调用翻译模型。已有原始解析缓存且原文 PDF 内容、MinerU 模型版本、语言、OCR 和表格选项都没变时，会复用这篇文献的解析结果，不再次上传 PDF。修改翻译模型或推理档位不会让解析缓存失效。若要让 MinerU 重新解析，点翻译按钮旁的「⋮ → 重新解析并翻译」；这会重新上传原文。未启用 MinerU 或没有配置 API Key 时，普通翻译仍可使用本地版面分析。
+
+API：`POST /api/papers/:id/translation` 的 `{"force":true}` 重新生成译文但允许复用解析；`{"reparse":true}` 同时跳过已有译文和解析缓存。没有这两个选项时，已有译文仍直接返回。
+
 ---
 
 ## 10. 引用与导出
@@ -508,6 +514,7 @@ JSON 包含题录、标签、AI 总结与对话记录，但不含 PDF 原文。
 | `data\article\papers\` | PDF 原文，按分类目录存放 |
 | `data\article\attachments\` | 补充材料（SI） |
 | `data\fulltext\` | 正文提取缓存 |
+| `data\translations\<文献 ID>\mineru\` | MinerU 原始解析缓存（每篇至多保留最近 3 次不同配置或原文的成功解析），可能含正文与图像；可在应用退出后删除，不影响原文与译文 |
 | `data\images\` | 从 PDF 提取的图表 |
 | `data\prefs.json` | 界面偏好 |
 | `data\settings.json` | 大模型配置（含 API Key，明文） |
