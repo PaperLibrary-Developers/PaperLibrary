@@ -125,6 +125,10 @@ $file = Join-Path $temp 'native-write-probe'
     $packageContracts = Join-Path $extracted "tools/contract_check.py"
     Invoke-Checked $packagePython @("-X", "utf8", "-B", "-c", $assertTemp, $extracted, $scratch)
     Invoke-Checked $packagePython @("-X", "utf8", "-B", $packageContracts, "--json", (Join-Path $run "package-contracts.json"))
+    # The native launcher uses a fixed port and a single-instance mutex. Never steal a local desktop session.
+    if (-not $PackageOnly -and $env:GITHUB_ACTIONS -eq "true") {
+        Invoke-Checked "node" @("test/ui-smoke/packaged-launcher.mjs", $extracted)
+    }
     Copy-Item -LiteralPath $zip -Destination $run
     Write-Output "Verification artifacts: $run"
 }
