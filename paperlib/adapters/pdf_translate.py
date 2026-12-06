@@ -76,8 +76,9 @@ PROTECTED_TOKEN = re.compile(
 TAG_RE = re.compile(r"(</?(?:sup|sub|i|b|em|strong)>)")
 # Check high-confidence numeric concentrations, not every number in prose.
 _MOLARITY_NUMBER = (
-    r"[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+    r"(?:[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
     r"(?:[eE][+-]?[0-9]{1,4}|\s*[×x·]\s*10\s*\^\s*\{?[+-]?[0-9]{1,4}\}?)?"
+    r"|10\s*\^\s*\{?[+-]?[0-9]{1,4}\}?)"
 )
 _MOLARITY = re.compile(
     r"(?<![A-Za-z0-9_.^])"
@@ -215,14 +216,35 @@ def build_html(zh):
     return "".join(html)
 
 
+SUPERSCRIPT_DIGITS = {
+    "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4",
+    "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9",
+    "⁻": "-", "⁺": "+",
+}
+SUPERSCRIPT_POWER = re.compile(r"(10)\s*([⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
+
+
+def _caret_powers(text):
+    """把 10⁻³ 这类 Unicode 上标指数改写成 10^-3，供数值比对用。
+
+    NFKC 会把 ⁻³ 拆成「−3」，指数就没了，于是「5 × 10⁻³ M」会被读成区间旁的数字；
+    必须在 NFKC 之前先把指数转成 ^n。只动紧跟 10 的上标，不碰 m²、cm⁻¹ 这类单位。
+    """
+    def repl(match):
+        digits = "".join(SUPERSCRIPT_DIGITS.get(ch, "") for ch in match.group(2))
+        return match.group(1) + "^" + digits
+    return SUPERSCRIPT_POWER.sub(repl, str(text or ""))
+
+
 def _molarity_quantities(text):
     """Compare recognized values without changing the source or displayed unit."""
-    html = re.sub(r"<sup>([+−-]?[0-9]+)</sup>", r"^\1", build_html(text))
+    html = re.sub(r"<sup>([+−-]?[0-9]+)</sup>", r"^\1", build_html(_caret_powers(text)))
     plain = normalize("NFKC", unescape(re.sub(r"<[^>]+>", "", html))).replace("−", "-")
 
     def value(raw):
         raw = raw.replace(",", "")
         raw = re.sub(r"\s*[×x·]\s*10\s*\^\s*\{?([+-]?[0-9]+)\}?", r"e\1", raw)
+        raw = re.sub(r"^10\s*\^\s*\{?([+-]?[0-9]+)\}?$", r"1e\1", raw)
         return Decimal(raw)
 
     quantities = Counter()

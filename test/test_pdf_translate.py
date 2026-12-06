@@ -349,6 +349,17 @@ class TranslationFramesTest(unittest.TestCase):
                 self.assertTrue(block["translation"])
                 self.assertEqual(llm.chat.call_count, 1)
 
+    def test_unicode_superscript_exponent_compares_as_scientific_notation(self):
+        quantities = pdf_translate._molarity_quantities
+        # 5 × 10⁻³ M 只是 0.005 M，不是「5」或「10–3 M」
+        self.assertEqual(quantities("5 × 10⁻³ M"), quantities("5e-3 M"))
+        self.assertEqual(quantities("5 × 10⁻³ M"), quantities("0.005 M"))
+        self.assertNotEqual(quantities("5 × 10⁻³ M"), quantities("5 × 10⁻⁴ M"))
+        # 裸写的 10^-6 M 也要能识别
+        self.assertEqual(quantities("10^-6 M"), quantities("1e-6 M"))
+        # 单位里的平方不会被当成指数
+        self.assertEqual(quantities("面积 500 m² 时 1 mM"), quantities("1 mM"))
+
     def test_molarity_comparison_distinguishes_scientific_exponents(self):
         quantities = pdf_translate._molarity_quantities
         self.assertEqual(quantities("3 × 10<sup>−2</sup> mM"), quantities("3e-2 mM"))
