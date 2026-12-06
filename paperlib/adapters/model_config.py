@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 import json
 
@@ -484,6 +485,9 @@ def provider_from_legacy(settings):
 # ---------- 模型目录：从服务商 API 拉可用模型 ----------
 
 def _http_json(url, headers, timeout=20, data=None):
+    scheme = urllib.parse.urllib.parse.urlsplit(str(url or "")).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ValueError("接口地址必须以 http:// 或 https:// 开头：" + str(url or "")[:80])
     request = urllib.request.Request(url, headers=headers, method="POST" if data else "GET", data=data)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         raw = response.read().decode("utf-8", "replace")
@@ -506,7 +510,9 @@ def discover_models(provider):
         if key:
             headers["x-api-key"] = key
     elif protocol == "gemini":
-        url = base + "/models?pageSize=200" + ("&key=" + key if key else "")
+        url = base + "/models?pageSize=200"
+        if key:
+            headers["x-goog-api-key"] = key
     else:
         raise ValueError("不支持的协议：" + str(protocol))
     try:

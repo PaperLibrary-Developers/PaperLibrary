@@ -291,6 +291,68 @@ class LLMSettingsTests(AiTestBase):
                     self.assertTrue(llm.settings["apiKey"])
 
 
+class LLMHardeningTests(AiTestBase):
+    """密钥与地址的几处加固：换域名不沿用旧 key、Gemini key 走头、非 http 拒绝、测试调用限量。"""
+
+    ACME = {"id": "acme", "name": "ACME", "protocol": "openai-chat",
+            "baseURL": "https://a.example/v1", "apiKey": "sk-real-acme",
+            "models": [{"id": "acme-1"}]}
+
+    def test_masked_key_kept_on_same_domain(self):
+        llm = LLM(self.tmp)
+        llm.update({"providers": [dict(self.ACME)], "activeModel": {"provider": "acme", "model": "acme-1"}})
+        llm.update({"providers": [dict(self.ACME, apiKey="sk-…cme")]})
+        self.assertEqual(llm.settings["providers"][0]["apiKey"], "sk-real-acme")
+
+    def test_new_domain_does_not_inherit_old_key(self):
+        llm = LLM(self.tmp)
+        llm.update({"providers": [dict(self.ACME)], "activeModel": {"provider": "acme", "model": "acme-1"}})
+        moved = dict(self.ACME, baseURL="https://gateway.other/v1", apiKey="sk-…cme")
+        llm.update({"providers": [moved]})
+        self.assertEqual(llm.settings["providers"][0]["apiKey"], "")
+
+    def test_gemini_key_goes_in_header_not_url(self):
+        fake = FakeOpenAI()
+        try:
+            llm = LLM(self.tmp)
+            llm.update({"provider": "gemini", "baseURL": fake.base_url,
+                        "model": "gemini-test", "apiKey": "AIza-secret"})
+            fake.set({"sse": []})
+            try:
+                llm.stream(None, {"messages": [{"role": "user", "content": "hi"}]}, endpoint={
+                    "protocol": "gemini", "baseURL": fake.base_url, "apiKey": "AIza-secret",
+                    "model": "gemini-test", "maxOutput": 0, "temperature": 0.3,
+                })
+            except LLMError:
+                pass
+            path = fake.server.last_path
+            self.assertNotIn("key=", path or "")
+            self.assertEqual(fake.server.last_headers.get("x-goog-api-key"), "AIza-secret")
+        finally:
+            fake.close()
+
+    def test_non_http_base_url_is_rejected(self):
+        llm = LLM(self.tmp)
+        with self.assertRaises(LLMError):
+            llm.stream(None, {"messages": [{"role": "user", "content": "hi"}]}, endpoint={
+                "protocol": "openai-chat", "baseURL": "file:///C:/secret", "apiKey": "sk-x",
+                "model": "m", "maxOutput": 0, "temperature": 0.3,
+            })
+
+    def test_connection_probe_caps_output(self):
+        fake = FakeOpenAI()
+        try:
+            fake.set({"sse": [delta("连接正常")]})
+            llm = LLM(self.tmp)
+            llm.update({"provider": "deepseek", "baseURL": fake.base_url,
+                        "model": "deepseek-chat", "apiKey": "sk-test"})
+            result = llm.test()
+            self.assertTrue(result["ok"])
+            self.assertEqual(fake.server.last_body.get("max_tokens"), 32)
+        finally:
+            fake.close()
+
+
 class AnthropicProtocolTests(AiTestBase):
     """Claude 走的是 /v1/messages + x-api-key，不是 OpenAI 的 chat/completions。"""
 

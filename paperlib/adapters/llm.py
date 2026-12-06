@@ -225,6 +225,14 @@ def _is_http_url(value):
     return urlsplit(str(value or "").strip()).scheme.lower() in ("http", "https")
 
 
+def _require_http(url):
+    """接口地址只接受 http/https：file:// 之类会让 urllib 去读本地文件。"""
+    scheme = urlsplit(str(url or "").strip()).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise LLMError("接口地址必须以 http:// 或 https:// 开头：" + str(url or "")[:80])
+    return str(url)
+
+
 def _url_origin(url):
     """提取 (scheme, hostname, port)，用于判断 baseURL 是否切换了目标服务源。"""
     try:
@@ -572,8 +580,14 @@ class LLM:
         for index, raw in enumerate(incoming or []):
             provider = models_cfg.normalize_provider(raw, index)
             previous = old.get(provider["id"])
-            if previous and (not provider["apiKey"] or "…" in provider["apiKey"]):
-                provider["apiKey"] = str(previous.get("apiKey") or "")
+            if previous:
+                origin_changed = _url_origin(previous.get("baseURL")) != _url_origin(provider.get("baseURL"))
+                # 换了域名的服务商不能沿用旧密钥：那是发给旧地址的凭证，
+                # 前端只回传打码密钥时尤其危险（打码值恰好能过这里的空值判断）。
+                if origin_changed:
+                    provider["apiKey"] = "" if "…" in str(provider["apiKey"] or "") else provider["apiKey"]
+                elif not provider["apiKey"] or "…" in provider["apiKey"]:
+                    provider["apiKey"] = str(previous.get("apiKey") or "")
             merged.append(provider)
         if not merged:
             raise ValueError("至少要保留一个模型服务商")
@@ -894,9 +908,12 @@ class LLM:
                 headers["x-api-key"] = key
         elif protocol == "gemini":
             model = str(endpoint.get("model") or "")
-            action = "streamGenerateContent?alt=sse&" if stream else "generateContent?"
-            url = base + "/models/" + model + ":" + action + "key=" + key
+            action = "streamGenerateContent?alt=sse" if stream else "generateContent"
+            url = base + "/models/" + model + ":" + action
+            # 密钥放请求头而不是 URL：地址会进日志/报错文案，不该带明文 key
             headers = {"Content-Type": "application/json"}
+            if key:
+                headers["x-goog-api-key"] = key
         elif protocol == "openai-responses":
             url = base + "/responses"
             headers = {"Content-Type": "application/json"}
@@ -907,6 +924,7 @@ class LLM:
             headers = {"Content-Type": "application/json"}
             if key:
                 headers["Authorization"] = "Bearer " + key
+        _require_http(url)
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(url, data=data, headers=headers, method="POST")
         timeout = max(1.0, _num(timeout_ms, DEFAULT_TIMEOUT_MS) / 1000.0)
@@ -1035,7 +1053,8 @@ class LLM:
                     if chunk.get("usage"):
                         usage = chunk["usage"]
         except (socket.timeout, TimeoutError):
-            raise LLMError(TIMEOUT_MESSAGE) from None
+            # 读超时是暂时性的（网络抖动 / 长上下文慢）：标 retryable，调用方才会重试
+            raise LLMError(TIMEOUT_MESSAGE, retryable=True) from None
         finally:
             try:
                 response.close()
@@ -1099,7 +1118,8 @@ class LLM:
         try:
             raw = response.read()
         except (socket.timeout, TimeoutError):
-            raise LLMError(TIMEOUT_MESSAGE) from None
+            # 读超时是暂时性的（网络抖动 / 长上下文慢）：标 retryable，调用方才会重试
+            raise LLMError(TIMEOUT_MESSAGE, retryable=True) from None
         finally:
             try:
                 response.close()
@@ -1149,6 +1169,8 @@ class LLM:
                     {"role": "user", "content": "请回复：连接正常"},
                 ],
                 "timeoutMs": 30000,
+                # 连通性测试只要一句回复：不限制输出上限时，推理模型会白烧几十秒 tokens
+                "maxTokens": 32,
             }, endpoint=endpoint)
         except Exception as exc:  # noqa: BLE001 - reflect remote and transport errors in the probe result
             return {"ok": False, "message": str(exc), "ms": int((time.time() - started) * 1000)}
