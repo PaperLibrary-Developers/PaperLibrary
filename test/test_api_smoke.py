@@ -248,6 +248,7 @@ class SmokeTest(unittest.TestCase):
             self.fail(f"Expected {expected}, got {state}")
 
         with patch.object(self.fx.services.mineru, "ready", return_value=False), \
+                patch.object(self.fx.services.llm, "translate_problem", return_value=None), \
                 patch.object(self.fx.services.llm, "chat", return_value={"text": "这是用于验证的译文。"}) as chat:
             self.assertTrue(self.fx.json("POST", path, {})[1]["started"])
             completed = wait_for_state("done")

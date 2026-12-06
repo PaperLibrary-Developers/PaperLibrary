@@ -39,7 +39,11 @@ def start(ctx):
     reparse = body.get("reparse", False)
     if not isinstance(reparse, bool):
         return ctx.fail(400, "reparse 必须是布尔值")
-    result = ctx.services.translator.start(paper, force=bool(body.get("force")), reparse=reparse)
+    try:
+        result = ctx.services.translator.start(paper, force=bool(body.get("force")), reparse=reparse)
+    except TranslateError as exc:
+        # 没配模型 / 正忙 / 正在重译选区：都是「现在不能开始」，不是服务端故障
+        return ctx.fail(409, str(exc))
     return ctx.json(200, {"ok": True, **result})
 
 
