@@ -95,12 +95,19 @@ NATIVE_FORMULA = re.compile(
     r"|\b\d+(?:\.\d+)?°"
 )
 PDF_CONTROLS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+# 字体名常带 "ABCDEF+" 子集前缀，查表前先剥掉，否则同一字体换个子集就失效。
+_SUBSET_PREFIX = re.compile(r"^[A-Z]{6}\+")
 NATIVE_GLYPHS = {
     "AdvP4C4E74": str.maketrans({"\x84": "⊂", "¢": "−"}),
     "AdvPi1": str.maketrans({"8": "°"}),
     "AdvPS_GRTI": str.maketrans({"p": "π"}),
     "AdvPS_GRTU": str.maketrans({"p": "π"}),
 }
+
+
+def _native_glyphs(font):
+    """按字体名取字符映射表；子集前缀（"ABCDEF+"）不影响识别。"""
+    return NATIVE_GLYPHS.get(_SUBSET_PREFIX.sub("", str(font or "")))
 GREEK = {
     r"\Delta": "Δ", r"\delta": "δ", r"\gamma": "γ", r"\alpha": "α", r"\beta": "β",
     r"\lambda": "λ", r"\mu": "μ", r"\pi": "π", r"\sigma": "σ", r"\tau": "τ",
@@ -768,7 +775,7 @@ def _native_frame_text(lines):
         for span in sorted(spans, key=lambda span: span["origin"][0]):
             x, y = span["origin"]
             value = span["text"]
-            glyphs = NATIVE_GLYPHS.get(span["font"])
+            glyphs = _native_glyphs(span["font"])
             if glyphs:
                 value = value.translate(glyphs)
             if previous_right is not None and x - previous_right > size * 0.16:

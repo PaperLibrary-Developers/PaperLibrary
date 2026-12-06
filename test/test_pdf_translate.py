@@ -1457,6 +1457,14 @@ class TranslationRenderTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+    def test_subset_prefix_does_not_hide_the_glyph_table(self):
+        self.assertIsNotNone(pdf_translate._native_glyphs("AdvPi1"))
+        self.assertEqual(pdf_translate._native_glyphs("ABCDEF+AdvPi1"),
+                         pdf_translate._native_glyphs("AdvPi1"))
+        self.assertIsNone(pdf_translate._native_glyphs("Times-Roman"))
+        self.assertIsNone(pdf_translate._native_glyphs(None))
+
+
 
 class NativeGlyphFastPathTest(unittest.TestCase):
     """字体表里没有可修复字体的页不该跑逐字符校正。"""
