@@ -259,7 +259,7 @@ function deepHandler (ctx) {
           h('div.hint', '可以重试；如果是「文献不存在」，说明这条记录已经被删掉了。没有配置模型时不该出现失败——那属于缺陷。'),
           h('div', { style: { display: 'flex', gap: '8px' } },
             h('button.btn', { type: 'button', onclick: () => runAnalysis(!!force) }, '重试'),
-            h('button.btn.ghost', { type: 'button', onclick: () => go('settings') }, '去配置模型')
+            h('button.btn.ghost', { type: 'button', onclick: () => go('#/settings?panel=api-ai') }, '去配置模型')
           )
         )
       ))

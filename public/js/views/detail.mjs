@@ -95,6 +95,8 @@ async function detailHandler (ctx) {
   let summaryMod = null
   let chatMod = null
   let setReadMode = () => {}
+  // 附件列表是异步加载的：面板先建好、后拿到 SI 数量，所以用标记补一次刷新。
+  let attachLoaded = false
 
   const pdfMod = buildPdfAndAttachments({
     paper,
@@ -106,7 +108,11 @@ async function detailHandler (ctx) {
     confirm,
     isReadingOriginal: () => readingOriginal,
     syncHeight: () => syncHeight(),
-    onRegionSelected: (dataUrl, info) => chatMod?.openRegionAsk(dataUrl, info)
+    onRegionSelected: (dataUrl, info) => chatMod?.openRegionAsk(dataUrl, info),
+    onAttachmentsChange: () => {
+      attachLoaded = true
+      summaryMod?.refreshStrip()
+    }
   })
 
   chatMod = buildChatPanel({
@@ -117,7 +123,7 @@ async function detailHandler (ctx) {
     confirm,
     later,
     showOverlay,
-    onFulltextReady: () => summaryMod?.markFulltextReady(),
+    onFulltextReady: chars => summaryMod?.markFulltextReady(chars),
     onSwitchToChat: () => setReadMode('chat')
   })
 
@@ -136,6 +142,9 @@ async function detailHandler (ctx) {
     setReadingOriginal: value => { readingOriginal = !!value },
     refreshChat: () => chatMod.refreshChat()
   })
+
+  // 附件可能在总结面板建好之前就已经加载完，补一次胶囊条刷新。
+  if (attachLoaded) summaryMod.refreshStrip()
 
   const { header, tagRow, meta } = buildDetailHeaderAndMeta({
     paper,
@@ -274,9 +283,15 @@ async function detailHandler (ctx) {
   }, { signal })
 
   // 详情页快捷键：e 编辑，Esc 返回
+  // Copilot 面板开着时不接管：它自己会用 Esc 收起，否则一次 Esc 会「关面板 + 退回列表」两件事一起做。
+  const copilotOpen = () => {
+    const panel = document.getElementById('cw-panel')
+    return !!(panel && !panel.hidden)
+  }
   document.addEventListener('keydown', ev => {
     const tag = (ev.target.tagName || '').toLowerCase()
     if (ev.defaultPrevented || tag === 'input' || tag === 'textarea' || ev.target.isContentEditable) return
+    if (copilotOpen()) return
     if (ev.key === 'e') go('#/edit/' + encodeURIComponent(paper.id))
     if (ev.key === 'Escape') { if (history.length > 1) history.back(); else go('#/') }
   }, { signal })

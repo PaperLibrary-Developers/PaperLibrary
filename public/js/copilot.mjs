@@ -377,7 +377,7 @@ function buildDock () {
   const link = h('button.cw-link', {
     type: 'button',
     title: '配置 DeepSeek / Claude Key',
-    onclick: () => go('#/settings')
+    onclick: () => go('#/settings?panel=api-ai')
   }, '配置在线 →')
 
   const log = h('div.cw-log', { role: 'log', 'aria-live': 'polite', 'aria-label': '对话记录' })

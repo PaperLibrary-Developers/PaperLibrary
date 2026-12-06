@@ -201,9 +201,13 @@ export function noticeFromRelease (entry, base, options) {
   const entryUrl = safeExternalUrl(entry.url)
   const localAction = local.action && typeof local.action === 'object' ? local.action : null
   const localActionUrl = localAction ? safeExternalUrl(localAction.url) : ''
-  const action = (localAction && localAction.label && localActionUrl)
-    ? { label: localAction.label, url: localActionUrl }
-    : (entryUrl ? { label: '更新说明', url: entryUrl } : null)
+  // 每条 Release 自己的说明页优先：翻看历史版本时点「更新说明」应当跳到那一版，
+  // 而不是永远跳 notice.json 里写死的那个地址；本地 action 只作为缺省兜底。
+  const action = entryUrl
+    ? { label: (localAction && localAction.label) || '更新说明', url: entryUrl }
+    : ((localAction && localAction.label && localActionUrl)
+        ? { label: localAction.label, url: localActionUrl }
+        : null)
   return normalizeNotice({
     id,
     enabled: local.enabled !== false,
@@ -353,6 +357,8 @@ export function openNoticeModal (notice, options) {
   const versEl = browse ? h('div.notice-vers', versPrev, versText, versNext) : null
 
   function onKeyDown (ev) {
+    // 卡片如果被别的代码从 DOM 里摘掉（路由重建、热重载），监听器不能跟着泄漏在 window 上
+    if (!document.body.contains(back)) { close(); return }
     if (ev.key === 'Escape') {
       ev.preventDefault()
       ev.stopImmediatePropagation()

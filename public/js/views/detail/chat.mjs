@@ -275,7 +275,7 @@ export function buildChatPanel ({
                 ? `正在依据正文与 SI 全文回答${fr.missing && fr.missing.length ? `；⚠ ${fr.missing.length} 个 SI 未提取到文字` : ''}…`
                 : ('资料来源：' + ((info.sources || []).join('、') || '题录')))
           if (info.autoExtract && info.autoExtract.ok) {
-            onFulltextReady()
+            onFulltextReady(info.autoExtract.chars)
           }
         },
         onDelta: chunk => {

@@ -211,7 +211,15 @@ async function mount (container, options) {
   function goToPage (pageNumber) {
     try {
       if (state.destroyed || state.tornDown) return
-      jumpToPage(pageNumber)
+      const viewer = state.pdfViewer
+      const raw = Number(pageNumber)
+      if (!viewer || !viewer.pagesCount) {
+        // 文档还没 init 完就要跳页（点便签/批注链接时很常见）：先记下来，
+        // 等 pagesinit 再跳；否则会被 initialView 的复位悄悄覆盖掉。
+        if (isFinite(raw) && raw > 0) pendingPage = Math.round(raw)
+        return
+      }
+      jumpToPage(raw)
     } catch (err) {}
   }
 
@@ -422,6 +430,8 @@ async function mount (container, options) {
   if (signal) signal.addEventListener('abort', destroy, { once: true })
 
   /* ------------------------------ pdf.js 生命周期事件 ------------------------------ */
+  let pendingPage = 0
+
   function onPagesInit () {
     if (state.destroyed) return
     const viewer = state.pdfViewer
@@ -435,6 +445,11 @@ async function mount (container, options) {
     if (prior && prior.page > 1) jumpToPage(prior.page)
     if (prior?.page <= total && Number.isFinite(prior.y)) {
       scrollPagePointIntoView(viewer, ui.scroll, prior.page, prior.y, VIEW_ANCHOR, 'instant')
+    }
+    if (pendingPage) {
+      const wanted = pendingPage
+      pendingPage = 0
+      jumpToPage(wanted)
     }
     hideStatus()
     annot.paintAllAnnotations()
