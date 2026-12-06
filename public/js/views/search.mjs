@@ -21,6 +21,12 @@ import * as foldersUi from '../folders.mjs'
 
   function trim (v) { return String(v == null ? '' : v).trim() }
 
+  /* 外部结果的 URL 来自第三方接口，只放行 http/https（javascript:/data: 不拿去当 href）。 */
+  function extHref (url) {
+    const text = String(url || '').trim()
+    return /^https?:\/\//i.test(text) ? text : ''
+  }
+
   /**
    * 上一次搜索的会话快照：条件 + 结果 + 网络结果 + 滚动位置。
    * 放在视图外面（模块级），这样「切到别处看一篇文献再回来」还能直接复现，
@@ -408,6 +414,7 @@ import * as foldersUi from '../folders.mjs'
       state.yearTo = trim(fYearTo.value)
       state.type = fType.value
       state.hasPdf = !!fHasPdf.checked
+      state.starred = !!fStarred.checked
       state.scope = fScope.value
       state.page = 1
       apply()
@@ -627,6 +634,8 @@ import * as foldersUi from '../folders.mjs'
 
     let externalItems = []
     let externalLoading = false
+    // 每次联网检索领一个序号：旧请求回来时已经不是最新那次就丢弃。
+    let externalSeq = 0
     let externalPage = 1
     let externalHasMore = false
     const seenKeys = new Set()   // 跨页去重：key = doi 或归一化标题
@@ -777,7 +786,7 @@ import * as foldersUi from '../folders.mjs'
       }, '清空')
     )
 
-    const extFilterPanel = h('div', { hidden: true }, extFilters)
+    const extFilterPanel = h('div', { hidden: true }, extFilters, extFilters2)
     const extFilterToggle = h('button.btn.sm', { type: 'button' }, '筛选 ▾')
     extFilterToggle.addEventListener('click', () => {
       extFilterPanel.hidden = !extFilterPanel.hidden
@@ -978,7 +987,9 @@ import * as foldersUi from '../folders.mjs'
         } else {
           webBody.replaceChildren(...items.map(it => h('div.external-item',
             h('div', { style: { display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' } },
-              h('a.external-title', { href: it.url, target: '_blank', rel: 'noopener', style: { color: 'inherit' } }, it.title),
+              extHref(it.url)
+                ? h('a.external-title', { href: extHref(it.url), target: '_blank', rel: 'noopener', style: { color: 'inherit' } }, it.title)
+                : h('span.external-title', { style: { color: 'inherit' } }, it.title),
               h('span.badge', it.domain + (it.published ? ' · ' + it.published : ''))
             ),
             (it.highlights || []).length || it.summary
@@ -987,7 +998,7 @@ import * as foldersUi from '../folders.mjs'
                 it.summary ? h('div', { style: { color: 'var(--faint)' } }, '摘要：' + it.summary) : null)
               : null,
             h('div.external-actions',
-              h('a.btn.sm', { href: it.url, target: '_blank', rel: 'noopener' }, '打开网页 ↗'),
+              extHref(it.url) ? h('a.btn.sm', { href: extHref(it.url), target: '_blank', rel: 'noopener' }, '打开网页 ↗') : null,
               h('button.btn.sm', {
                 type: 'button',
                 title: '把这条网页的标题与链接记成一篇文献（正文需要你自己补）',
@@ -995,7 +1006,7 @@ import * as foldersUi from '../folders.mjs'
                   try {
                     await api.createPaper({
                       title: it.title,
-                      url: it.url,
+                      url: extHref(it.url) || '',
                       year: it.published ? Number(String(it.published).slice(0, 4)) || null : null,
                       type: 'web',
                       summary: [it.summary].concat(it.highlights || []).filter(Boolean).join('\n').slice(0, 1200)
@@ -1075,8 +1086,8 @@ import * as foldersUi from '../folders.mjs'
       if (item.oaUrl) {
         actions.push(h('a.btn.sm', { href: item.oaUrl, target: '_blank', rel: 'noopener' }, '开放获取全文 ↗'))
       }
-      if (item.url) {
-        actions.push(h('a.btn.sm', { href: item.url, target: '_blank', rel: 'noopener' }, '去看原文 ↗'))
+      if (extHref(item.url)) {
+        actions.push(h('a.btn.sm', { href: extHref(item.url), target: '_blank', rel: 'noopener' }, '去看原文 ↗'))
       }
 
       /* 三段式：标题 → 元信息（年份 / 期刊 / 被引 / 相似度 / 来源）→ 动作。
@@ -1177,11 +1188,13 @@ import * as foldersUi from '../folders.mjs'
       const q = trim(state.q)
       const filters = externalFilterValues()
       const hasFilter = Object.values(filters).some(v => v !== '' && v !== false)
-      if ((!q && !hasFilter) || externalLoading) {
+      if (!q && !hasFilter) {
         // 没有关键词也没有任何条件：整个网络区先收起来（Tab 显隐由 applyTab 负责）
-        if (!q && !hasFilter && webGroup) webGroup.hidden = true
+        if (webGroup) webGroup.hidden = true
         return
       }
+      // 不再因为「上一次还没回来」就把这次新检索丢掉：领序号覆盖旧请求。
+      const seq = ++externalSeq
       externalLoading = true
       if (webGroup) webGroup.hidden = false
       // 配了 Exa 才把「网络资料」区露出来（它有独立的手动搜索按钮，不会自动花钱）
@@ -1200,6 +1213,7 @@ import * as foldersUi from '../folders.mjs'
           sources: [...chosenSources].join(','),
           ...filters
         })
+        if (seq !== externalSeq) return
         const incoming = res.items || []
         const fresh = incoming.filter(item => {
           const key = dedupeKey(item)
@@ -1261,6 +1275,7 @@ import * as foldersUi from '../folders.mjs'
         saveExternalSession(res.sources, res.boolean)
         renderExternalMore()
       } catch (err) {
+        if (seq !== externalSeq) return
         externalStatus.textContent = '外部检索失败'
         externalStatus.style.color = 'var(--danger)'
         if (!append) {
@@ -1268,7 +1283,7 @@ import * as foldersUi from '../folders.mjs'
             err.message, h('br'), '外部检索需要联网；不影响上面的本地搜索结果。'))
         }
       } finally {
-        externalLoading = false
+        if (seq === externalSeq) externalLoading = false
       }
     }
 
