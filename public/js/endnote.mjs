@@ -290,10 +290,17 @@ function pathDialog (title, submitLabel, save) {
 
 export function endNoteSettings (signal) {
   const list = h('div.endnote-settings-list', h('div.hint', '正在读取连接…'))
-  let pending = false
+  let pending = ''
+  const PENDING_TEXT = {
+    sync: '正在同步题录…',
+    restore: '正在恢复隐藏题录…',
+    disconnect: '正在断开连接…',
+    reconnect: '正在重新连接…'
+  }
   const run = async (source, action, extra = {}) => {
     if (pending) return
-    pending = true
+    pending = action
+    render()
     try {
       const response = await api.updateEndNote(source.id, { action, ...extra })
       await refreshCollections()
@@ -302,7 +309,7 @@ export function endNoteSettings (signal) {
       else if (action === 'sync') toast('同步完成')
       else if (action === 'restore') toast('已恢复隐藏题录')
     } catch (err) { toast(err.message, 'error') }
-    finally { pending = false; render() }
+    finally { pending = ''; render() }
   }
   function sourcePanel (source) {
     return h('section.endnote-source',
@@ -313,11 +320,12 @@ export function endNoteSettings (signal) {
         (source.hidden ? ` · 隐藏 ${source.hidden} 条` : '') +
         (source.lastSyncedAt ? ` · 最近同步 ${new Date(source.lastSyncedAt).toLocaleString()}` : '')),
       source.error ? h('div.hint', { role: 'status' }, source.error) : null,
+      pending ? h('div.hint', { role: 'status' }, PENDING_TEXT[pending] || '正在处理…') : null,
       h('div.endnote-actions',
-        source.connected ? button('立即同步', () => run(source, 'sync')) : null,
-        source.connected && source.hidden ? button('恢复已隐藏题录', () => run(source, 'restore')) : null,
-        source.connected ? button('断开', () => run(source, 'disconnect')) : button('重新连接', () => run(source, 'reconnect')),
-        button('重新定位', () => pathDialog('定位同一个 EndNote 库', '连接', path => api.updateEndNote(source.id, { action: 'relocate', path })))))
+        source.connected ? button('立即同步', () => run(source, 'sync'), { disabled: !!pending }) : null,
+        source.connected && source.hidden ? button('恢复已隐藏题录', () => run(source, 'restore'), { disabled: !!pending }) : null,
+        source.connected ? button('断开', () => run(source, 'disconnect'), { disabled: !!pending }) : button('重新连接', () => run(source, 'reconnect'), { disabled: !!pending }),
+        button('重新定位', () => pathDialog('定位同一个 EndNote 库', '连接', path => api.updateEndNote(source.id, { action: 'relocate', path })), { disabled: !!pending })))
   }
   function render () {
     list.replaceChildren(...state.sources.map(sourcePanel))

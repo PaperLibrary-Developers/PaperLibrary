@@ -3955,6 +3955,14 @@ html[data-theme="night"] .endnote-connection-dot[data-connected="true"] { backgr
 .endnote-view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0; }
 .endnote-view-head h1 { font-size: 20px; margin: 0; }
 
+/* 窄屏：EndNote 连接表单从三列收成一列（输入框不再被两个按钮挤成一条缝），
+   来源卡片上的动作按钮铺满一行更好点。 */
+@media (max-width: 560px) {
+  .endnote-connect.import-drop { grid-template-columns: minmax(0, 1fr); }
+  .endnote-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .endnote-actions .btn { width: 100%; }
+}
+
 /* 反馈入口和表单 */
 .feedback-dialog {
   width: min(380px, calc(100% - 24px)); max-height: calc(100dvh - 24px);

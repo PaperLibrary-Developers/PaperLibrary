@@ -105,7 +105,7 @@ export function buildPdfAndAttachments ({
     style: { display: 'none' },
     onchange: async ev => {
       const file = ev.target.files && ev.target.files[0]
-      if (!file) return
+      if (!file) { ev.target.value = ''; return }
       toast('正在上传 ' + file.name + ' …')
       try {
         const res = await api.uploadPdf(file, paper.id, () => {})
@@ -122,6 +122,9 @@ export function buildPdfAndAttachments ({
         if (!isStale()) render()
       } catch (err) {
         toast(err.message, 'error')
+      } finally {
+        // 不复位就无法「同一个文件重选一次」（change 不会再触发）
+        ev.target.value = ''
       }
     }
   })
