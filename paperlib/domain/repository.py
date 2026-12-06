@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+from pathlib import Path
 
 from paperlib.util import (
     clean_title,
@@ -284,7 +286,40 @@ class Repository:
                         os.unlink(abs_path)
                     except OSError:
                         pass
+            self._purge_paper_files(paper)
             return True
+
+    def _purge_paper_files(self, paper):
+        """删掉这条文献独占的磁盘文件：附件、图表原图、译文。
+
+        这三样都按文献 id 落在自己的目录/文件名前缀下（attachments/<id>-xxx、
+        images/<id>/、article/TranslatedPDF/<id>/），删除卡片时一并清掉，否则
+        「永久删除」只删了数据库行，磁盘上的 SI 与译文会一直留着占空间。
+        """
+        paper_id = str(paper.get("id") or "")
+        if not paper_id:
+            return
+        data_dir = Path(self.db.data_dir)
+        for att in paper.get("attachments") or []:
+            name = str((att or {}).get("file") or "")
+            if not name:
+                continue
+            target = self.db.path_for_attachment(name)
+            if target and os.path.isfile(target):
+                try:
+                    os.unlink(target)
+                except OSError:
+                    pass
+            # 附件正文缓存的键是 att-<文件名>，不删就留成永远读不到的孤儿
+            try:
+                self.db.repo.delete_text("att-" + name)
+            except Exception:  # noqa: BLE001
+                pass
+        for parts in (("images", paper_id), ("article", "TranslatedPDF", paper_id)):
+            try:
+                shutil.rmtree(data_dir.joinpath(*parts), ignore_errors=True)
+            except OSError:
+                pass
 
     def bulk(self, ids, patch):
         add = to_string_array(patch.get("tags"))

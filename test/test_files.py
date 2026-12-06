@@ -264,6 +264,24 @@ class AttachmentsTest(Base):
         files.attachments_upload(ctx)
         return ctx
 
+    def test_delete_paper_purges_attachments_figures_and_translation(self):
+        # 「永久删除」要把磁盘上的 SI、图表原图、译文一起清掉（不只删数据库行）
+        ctx = self._upload_attachment()
+        record = ctx.payload["attachment"]
+        pid = self.paper["id"]
+        image_dir = Path(self.tmp) / "images" / pid
+        image_dir.mkdir(parents=True, exist_ok=True)
+        (image_dir / "fig-1.png").write_bytes(b"png")
+        trans_dir = Path(self.tmp) / "article" / "TranslatedPDF" / pid
+        trans_dir.mkdir(parents=True, exist_ok=True)
+        (trans_dir / "[中文] 译文.pdf").write_bytes(b"%PDF-1.4")
+
+        self.assertTrue(self.services.library.remove(pid))
+        self.assertFalse(os.path.exists(self.store.path_for_attachment(record["file"])))
+        self.assertFalse(self.services.fulltext.has_attachment_text(pid, record["file"]))
+        self.assertFalse(image_dir.exists())
+        self.assertFalse(trans_dir.exists())
+
     def test_upload_lists_extracts_and_removes(self):
         ctx = self._upload_attachment()
         self.assertEqual(ctx.status, 201)
