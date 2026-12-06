@@ -230,5 +230,33 @@ class ExternalSources(unittest.TestCase):
         self.assertEqual(kept, [{"t": "", "f": {"title": "molecular capsule"}}])
 
 
+class ChineseBooleanWords(unittest.TestCase):
+    """「与/或/非」只在两侧是空白/括号/串界时当运算符，词内保持整词。"""
+
+    def test_words_keep_whole_term(self):
+        for query in ("非贵金属", "非均相", "非线性光学", "甲与乙"):
+            self.assertFalse(bq.has_boolean(query), query)
+            tokens = bq.tokenize(query)
+            self.assertEqual([t["type"] for t in tokens], ["term"], query)
+            self.assertEqual(tokens[0]["value"], query.lower())
+
+    def test_spaced_operators_still_work(self):
+        self.assertTrue(bq.has_boolean("甲 与 乙"))
+        self.assertTrue(bq.has_boolean("甲 或 乙"))
+        self.assertTrue(bq.has_boolean("非 贵金属"))
+        self.assertEqual([t["type"] for t in bq.tokenize("甲 与 乙")], ["term", "AND", "term"])
+        self.assertEqual([t["type"] for t in bq.tokenize("甲 或 乙")], ["term", "OR", "term"])
+        self.assertEqual([t["type"] for t in bq.tokenize("非 贵金属")], ["NOT", "term"])
+
+    def test_parenthesis_boundaries(self):
+        self.assertEqual([t["type"] for t in bq.tokenize("(甲)与(乙)")],
+                         ["lparen", "term", "rparen", "AND", "lparen", "term", "rparen"])
+
+    def test_matches_non_linear(self):
+        paper = {"title": "非线性光学材料", "summary": "非线性响应"}
+        self.assertTrue(bq.matches(paper, "非线性"))
+        self.assertFalse(bq.matches(paper, "非线性 AND 铁电"))
+
+
 if __name__ == "__main__":
     unittest.main()

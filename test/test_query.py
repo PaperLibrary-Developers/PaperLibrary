@@ -223,6 +223,30 @@ class FilterTest(QueryTestBase):
         self.assertEqual(self.library.query({"q": "   "})["total"], len(FIXTURE))
 
 
+class SearchRelevanceTest(QueryTestBase):
+    """普通多词查询 = 搜索引擎式相关性排序（命中任一词即候选，全命中优先）。"""
+
+    def test_partial_match_rows_are_kept_and_full_hit_ranks_first(self):
+        result = self.library.query({"q": "supramolecular capsules", "all": "true"})
+        ids = self.ids(result)
+        # 只命中 supramolecular 的 p01 不能被交集粗筛砍掉
+        self.assertEqual(sorted(ids), ["p01", "p03"])
+        # p03 两个词都命中（标题），排在最前
+        self.assertEqual(ids[0], "p03")
+
+    def test_rare_term_beats_common_term(self):
+        # 「isotherms」只在 p04 摘要里，比「adsorption」更罕见 → p04 排前
+        result = self.library.query({"q": "isotherms adsorption", "all": "true"})
+        self.assertEqual(self.ids(result)[0], "p04")
+
+    def test_single_term_still_returns_only_hits(self):
+        self.assertEqual(sorted(self.ids(self.library.query({"q": "capsules"}))), ["p03"])
+
+    def test_union_includes_rows_matching_any_term(self):
+        ids = sorted(self.ids(self.library.query({"q": "cucurbituril cyclodextrin"})))
+        self.assertEqual(ids, ["p01", "p02"])
+
+
 class BooleanTest(QueryTestBase):
     @SKIP_BOOL
     def test_boolean_flag_and_not_filter(self):

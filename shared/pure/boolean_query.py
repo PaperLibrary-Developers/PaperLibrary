@@ -39,7 +39,8 @@ _WORD_STOP_RE = re.compile(r'[\s()"“”&|!]')
 _FIELD_SYNTAX_RE = re.compile(r"(^|[\s(（])([A-Za-z\u4e00-\u9fff]{1,12})\s*:")
 _HAS_BOOLEAN_WORD_RE = re.compile(r"\b(AND|OR|NOT)\b")
 _HAS_BOOLEAN_CHAR_RE = re.compile(r'[&|!]|[()]|["“”]')
-_HAS_BOOLEAN_CJK_RE = re.compile("[与或非]")
+_CJK_BOOL_CHARS = "与或非"
+_CJK_BOUNDARY_CHARS = "()（）"
 _WS_SPLIT_RE = re.compile(r"\s+")
 _WS_HAS_RE = re.compile(r"\s")
 _YEAR_TOKEN_RE = re.compile(r"\b(1[6-9]\d{2}|20\d{2}|21\d{2})\b")
@@ -81,6 +82,29 @@ def has_field_syntax(query) -> bool:
     return False
 
 
+def _is_cjk_gap(ch):
+    """中文布尔词两侧允许的分隔字符（空串表示串首/串尾）。"""
+    return ch == "" or ch.isspace() or ch in _CJK_BOUNDARY_CHARS
+
+
+def _is_cjk_operator(text, index):
+    """text[index] 处的「与/或/非」是否真当运算符。
+
+    只有两侧都是空白/括号/串界时才切分：「A 与 B」「(甲 或 乙)」是布尔，
+    而「非贵金属」「非均相」「非线性」这类词保持完整词，不会被误拆成 NOT。
+    """
+    ch = text[index]
+    if ch not in _CJK_BOOL_CHARS:
+        return False
+    prev_ch = text[index - 1] if index > 0 else ""
+    next_ch = text[index + 1] if index + 1 < len(text) else ""
+    return _is_cjk_gap(prev_ch) and _is_cjk_gap(next_ch)
+
+
+def _has_cjk_operator(text):
+    return any(_is_cjk_operator(text, i) for i, ch in enumerate(text) if ch in _CJK_BOOL_CHARS)
+
+
 def has_boolean(query) -> bool:
     """是否真的用了布尔语法（普通关键词不算）。AND/OR/NOT 大写才算，与 JS 一致。"""
     text = _s(query)
@@ -88,7 +112,7 @@ def has_boolean(query) -> bool:
         return True
     if _HAS_BOOLEAN_CHAR_RE.search(text):
         return True
-    return bool(_HAS_BOOLEAN_CJK_RE.search(text))
+    return _has_cjk_operator(text)
 
 
 def needs_evaluator(query) -> bool:
@@ -146,13 +170,13 @@ def tokenize(query):
             tokens.append({"type": "NOT"})
             i += 1
             continue
-        if ch in ("与", "或", "非"):
+        if ch in _CJK_BOOL_CHARS and _is_cjk_operator(text, i):
             tokens.append({"type": {"与": "AND", "或": "OR", "非": "NOT"}[ch]})
             i += 1
             continue
         j = i
         word = []
-        while j < n and not _WORD_STOP_RE.match(text[j]) and text[j] not in "与或非":
+        while j < n and not _WORD_STOP_RE.match(text[j]) and not _is_cjk_operator(text, j):
             word.append(text[j])
             j += 1
         i = j
