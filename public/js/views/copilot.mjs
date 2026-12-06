@@ -153,7 +153,7 @@ import { QUICK_START, FAQ_GROUPS, matchFaq } from '../faq.mjs'
       answer.content = '**没能回答这个问题。**\n\n' + message
       answer.pending = false
       if (err && err.status === 400) {
-        answer.action = { label: '去设置大模型', run: () => go('#/settings') }
+        answer.action = { label: '去设置大模型', run: () => go('#/settings?panel=api-ai') }
       }
     } finally {
       session.busy = false
@@ -226,7 +226,7 @@ import { QUICK_START, FAQ_GROUPS, matchFaq } from '../faq.mjs'
         h('h2', '离线引导模式（未配置大模型）'),
         h('p', '下面这些问题不需要联网、也不花钱：按步骤点就能完成。想让助手读你的库、自由提问，再去配置一个模型即可。'),
         h('div.cp-guide-actions',
-          h('button.btn.sm.primary', { type: 'button', onclick: () => go('#/settings') }, '去配置大模型'),
+          h('button.btn.sm.primary', { type: 'button', onclick: () => go('#/settings?panel=api-ai') }, '去配置大模型'),
           h('button.btn.sm', { type: 'button', onclick: () => onRecheck() }, '我配好了，重新检测')
         )
       )
@@ -357,7 +357,7 @@ import { QUICK_START, FAQ_GROUPS, matchFaq } from '../faq.mjs'
         actions.appendChild(h('button.btn.sm', {
           type: 'button',
           title: data.reason || '',
-          onclick: () => go('#/settings')
+          onclick: () => go('#/settings?panel=api-ai')
         }, '去配置'))
       }
       actions.appendChild(h('button.btn.sm.ghost', {

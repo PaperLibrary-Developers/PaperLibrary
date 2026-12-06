@@ -2422,7 +2422,7 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 .pager { display: flex; align-items: center; gap: 9px; justify-content: center; margin: 24px 0 0; color: var(--muted); font-size: 13px; }
 
 /* ---------- Toast ---------- */
-.toast-stack { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
+.toast-stack { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 130; }
 .toast {
   background: var(--surface); border: 1px solid var(--border-strong); border-left: 3px solid var(--accent);
   border-radius: var(--radius-sm); box-shadow: var(--shadow-2); padding: 10px 14px; font-size: 13.5px;
@@ -3202,11 +3202,8 @@ html[data-theme="night"] .notice-actions .btn.primary {
   gap: 7px;
   padding: 6px 13px;
   border-radius: 999px;
-  background: linear-gradient(145deg, var(--glass-sheen, transparent), transparent),
-    var(--glass-sidebar-tint, color-mix(in srgb, var(--surface) 73%, transparent));
-  border-color: var(--glass-sidebar-edge, var(--border));
-  box-shadow: var(--glass-shadow, var(--shadow-1));
-  backdrop-filter: blur(22px) saturate(150%);
+  background: var(--surface);
+  border-color: var(--border);
 }
 .btn.settings-back:hover { color: var(--accent-text); border-color: var(--accent); }
 
@@ -3894,7 +3891,8 @@ html[data-theme="night"] .notice-actions .btn.primary {
   border-radius: 50%;
   background: var(--danger);
 }
-.endnote-connection-dot[data-connected="true"] { background: light-dark(#21803e, #66ca83); }
+.endnote-connection-dot[data-connected="true"] { background: #21803e; }
+html[data-theme="night"] .endnote-connection-dot[data-connected="true"] { background: #66ca83; }
 .endnote-branch { display: grid; margin-inline-start: 8px; border-inline-start: 1px solid var(--border); padding-inline-start: 4px; }
 .endnote-link { display: flex; align-items: center; gap: 5px; padding: 5px 6px; border-radius: 5px; color: var(--text); text-decoration: none; min-width: 0; }
 .endnote-link .fld-name { flex: 1; }

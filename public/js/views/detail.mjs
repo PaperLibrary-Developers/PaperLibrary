@@ -283,9 +283,15 @@ async function detailHandler (ctx) {
   }, { signal })
 
   // 详情页快捷键：e 编辑，Esc 返回
+  // Copilot 面板开着时不接管：它自己会用 Esc 收起，否则一次 Esc 会「关面板 + 退回列表」两件事一起做。
+  const copilotOpen = () => {
+    const panel = document.getElementById('cw-panel')
+    return !!(panel && !panel.hidden)
+  }
   document.addEventListener('keydown', ev => {
     const tag = (ev.target.tagName || '').toLowerCase()
     if (ev.defaultPrevented || tag === 'input' || tag === 'textarea' || ev.target.isContentEditable) return
+    if (copilotOpen()) return
     if (ev.key === 'e') go('#/edit/' + encodeURIComponent(paper.id))
     if (ev.key === 'Escape') { if (history.length > 1) history.back(); else go('#/') }
   }, { signal })
