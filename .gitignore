@@ -34,3 +34,7 @@ ReadBeforeCoding.md
 # 本地临时测试产物
 .tmp-*/
 tmp_*.py
+# handoff 补丁与用户提供的参考材料（不入库）
+/handoff/
+/*.pptx
+tmp_*.txt
