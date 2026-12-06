@@ -76,6 +76,18 @@ class RegionFitError(TranslateError):
     pass
 
 
+def _replace_with_retry(src, dest, attempts=6, delay=0.4):
+    """Windows 上旧文件可能被杀毒软件或阅读器短暂占用，替换失败就稍等再试。"""
+    for attempt in range(attempts):
+        try:
+            Path(src).replace(dest)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(delay)
+
+
 def translated_pdf_name(paper):
     stem = Path(paper_pdf_reference(paper)).stem
     if not stem:
@@ -184,7 +196,9 @@ class Translator:
         check = getattr(llm, "translate_problem", None)
         reason = ""
         if callable(check):
-            reason = str(check() or "")
+            # 只认字符串：拿不到明确原因就当没意见，别把对象 repr 当提示弹给用户
+            reported = check()
+            reason = reported if isinstance(reported, str) else ""
         elif llm is not None and not getattr(llm, "ready", lambda: True)():
             reason = "还没有配置可用的大模型（设置 → API服务 → 大模型）"
         # 「开启推理」是翻译自己的独立开关：勾了但当前模型没开推理，直接拒绝，
@@ -305,6 +319,12 @@ class Translator:
                               uncoveredCaptions=0, uncoveredCaptionPages=[], concentrationReview={},
                               warning="", seconds=0, outputSource=None, outputRevision="", retryBlock=None,
                               reasoning=False)
+            for name in ("region.json", "report.json"):
+                try:
+                    (self.root / paper_id / name).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            self._region_previews.discard((self._read_region(paper_id) or {}).get("token"))
             self._clear_review(paper_id)
             return self.state(paper)
 
@@ -322,6 +342,15 @@ class Translator:
                 return {"started": False, "reason": "running", "state": state}
             if state.get("exists") and not (force or reparse):
                 return {"started": False, "reason": "cached", "state": state}
+            if self._preview_busy(paper_id):
+                raise TranslateError("正在重译框选的段落，请等这次重译完成后再翻译整篇")
+        # 大模型不可用时先自检拦下：没必要先上传一次 MinerU 再失败
+        check = self.preflight()
+        if not check.get("ok", True):
+            raise TranslateError(str(check.get("reason") or "翻译所需的服务尚未配置好"))
+        with self._lock:
+            if paper_id in self._running:
+                return {"started": False, "reason": "running", "state": self.state(paper)}
             return self._launch(paper, self._run, reparse)
 
     def _launch(self, paper, run, *args, block_id=None, region_token=None):
@@ -502,6 +531,11 @@ class Translator:
         with self._lock:
             return token in self._region_previews
 
+    def _preview_busy(self, paper_id):
+        """这篇文献的框选重译是否正在跑（两者都写同一份译文和状态）。"""
+        draft = self._read_region(paper_id)
+        return bool(draft) and draft.get("token") in self._region_previews
+
     def preview_region(self, paper, token):
         paper_id = str(paper["id"])
         with self._lock:
@@ -510,6 +544,8 @@ class Translator:
                 return self._region_public(draft)
             if draft["phase"] == "ready":
                 return self.region_status(paper)
+            if paper_id in self._running:
+                raise TranslateError("整篇翻译正在运行，请等它完成后再重译框选")
             target = self.existing_pdf(paper)
             pdf_path = self._original_pdf(paper)
             if (not target or sha256_file(target) != draft["revision"]
@@ -537,7 +573,8 @@ class Translator:
                 block.pop("protected_layout", None)
             translate_blocks(self.services.llm, candidates, workers=self._translation_limit(),
                              slots=self._translation_slots, should_cancel=lambda: not self._preview_active(token),
-                             on_throttle=lambda limit: self._note_throttle(paper_id, limit))
+                             on_throttle=lambda limit: print(
+                                 "[translate] 选区重译遇到限流，并发降为 %d" % limit))
             translations = []
             for block in candidates:
                 text = block.get("translation") or ""
@@ -553,7 +590,9 @@ class Translator:
             with self._lock:
                 if token in self._region_previews:
                     self._region_previews.discard(token)
-                    write_json_atomic(self._region_path(paper_id), draft)
+                    current = self._read_region(paper_id)
+                    if current and current.get("token") == token:
+                        write_json_atomic(self._region_path(paper_id), draft)
 
     def apply_region(self, paper, token):
         paper_id = str(paper["id"])
@@ -863,6 +902,9 @@ class Translator:
             if not blocks:
                 blocks = blocks_from_pdf(pdf_path)
                 normalization["format"] = "native_pdf"
+                # 本地兜底块没有 MinerU 版面：残留的 layout 会让图注保护/写回算错位置
+                layout = None
+                content_v2 = None
             if not blocks:
                 raise TranslateError("没有可翻译的文本块（可能是扫描件或图片版 PDF）")
             normalization["uncoveredCaptionFrames"] = uncovered_caption_frames(layout, blocks)
@@ -1019,7 +1061,7 @@ class Translator:
                     seconds=report["seconds"], outputSource=paper_pdf_reference(paper), outputRevision=revision,
                 )
                 try:
-                    staged_pdf.replace(out_pdf)
+                    _replace_with_retry(staged_pdf, out_pdf)
                 except OSError:
                     write_json_atomic(self._state_path(paper_id), old_state)
                     raise
