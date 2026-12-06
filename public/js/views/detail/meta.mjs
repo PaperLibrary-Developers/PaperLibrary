@@ -115,10 +115,13 @@ export function buildDetailHeaderAndMeta ({
         onclick: async () => {
           setOpen(false)
           const ok = await confirm({
-            title: '删除这条文献？',
-            body: paper.endnote ? '只移除 Nexus 中的记录。EndNote 原文和已有副本会保留。'
-              : '记录会从文献库中移除' + (paper.pdfFile ? '，关联的 PDF 文件也会被删除' : '') + '，此操作不可撤销。',
-            okText: '删除',
+            title: '永久删除这条文献？',
+            body: paper.endnote
+              ? '这篇文献来自 EndNote 库：只移除 PaperLibrary 里的记录，EndNote 原文与已有副本都会保留，此操作不可撤销。'
+              : '这条文献的记录、读书笔记、AI 总结、对话与 PDF 批注都会被永久删除' +
+                (paper.pdfFile ? '；本地数据目录里的 PDF 原文' : '') +
+                '与全部补充材料（SI）文件也会从磁盘删除，此操作不可撤销！',
+            okText: '永久删除',
             danger: true
           })
           if (!ok) return
