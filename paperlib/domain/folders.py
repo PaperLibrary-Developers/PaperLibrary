@@ -12,6 +12,10 @@ MAX_DEPTH = 8          # 再深就不好在侧栏里读了
 MAX_NAME = 60
 
 BAD_SEGMENTS = {"", ".", ".."}
+# Windows 上这些名字是设备：建 CON 目录会静默失败，或在某些环境下把内容写进控制台
+WINDOWS_RESERVED = {"con", "prn", "aux", "nul"}
+WINDOWS_RESERVED.update("com%d" % i for i in range(1, 10))
+WINDOWS_RESERVED.update("lpt%d" % i for i in range(1, 10))
 
 
 def clean_name(name) -> str:
@@ -20,6 +24,12 @@ def clean_name(name) -> str:
     text = " ".join(text.split())
     if text in BAD_SEGMENTS:
         return ""
+    # 结尾的点与空格在 Windows 上会被悄悄吃掉："Aging " 与 "Aging" 会变成同一个目录
+    text = text.rstrip(" .")
+    if not text or text in BAD_SEGMENTS:
+        return ""
+    if text.split(".")[0].strip().lower() in WINDOWS_RESERVED:
+        text = text + "_"
     return text[:MAX_NAME]
 
 

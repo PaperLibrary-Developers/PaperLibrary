@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import os
 import zipfile
 from pathlib import Path
 
@@ -49,7 +50,10 @@ def build_zip(papers, destination, options=None):
         used_names = set()
         notes = 0
         media = 0
-        with zipfile.ZipFile(str(dest), "w", zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+        # 直接写目标名的话，中途出错/取消会在下载目录里留一个半截 zip，
+        # 用户点开就说「压缩包损坏」。先写同目录的 .part，成功了再原子换名。
+        part = dest.with_name(dest.name + ".part")
+        with zipfile.ZipFile(str(part), "w", zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
             for paper in papers or []:
                 paper_id = str(paper.get("id") or "")
                 figures = figures_by_paper.get(paper_id) or []
@@ -66,9 +70,14 @@ def build_zip(papers, destination, options=None):
                         media += 1
                     except OSError:
                         continue
+        os.replace(str(part), str(dest))
         size = dest.stat().st_size if dest.is_file() else 0
         return {"ok": True, "path": str(dest), "filename": filename,
                 "notes": notes, "media": media, "bytes": size}
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        try:
+            Path(str(dest) + ".part").unlink()
+        except OSError:
+            pass
         return {"ok": False, "path": str(dest), "filename": filename,
                 "notes": 0, "media": 0, "bytes": 0, "error": str(exc)}

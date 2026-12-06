@@ -196,7 +196,7 @@ class ChatStreamTests(AiTestBase):
         self.assertEqual(sent[-1]["content"], "追问")
         self.assertEqual([m["role"] for m in sent[-3:]], ["user", "assistant", "user"])
 
-    def test_model_error_emits_error_frame_and_keeps_question(self):
+    def test_model_error_emits_error_frame_and_drops_question(self):
         self.fake.set({"status": 500, "json": {"error": {"message": "boom"}}})
         services = self.make_services(api_key="sk-test")
         paper = self.add_paper()
@@ -208,8 +208,8 @@ class ChatStreamTests(AiTestBase):
         self.assertEqual(frames[-1]["type"], "error")
         self.assertIn("boom", frames[-1]["message"])
         messages = services.library.get(paper["id"])["chat"]
-        self.assertEqual(len(messages), 1)
-        self.assertEqual(messages[0]["role"], "user")
+        # 提问被撤回：历史里不留「只有问、没有答」的半截对话
+        self.assertEqual(len(messages), 0)
 
     def test_auto_extract_failure_does_not_crash(self):
         self.fake.set({"sse": [delta("好")]})

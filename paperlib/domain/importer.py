@@ -29,6 +29,15 @@ from paperlib.util import now_iso, sanitize_file_name, to_string_array
 from shared.pure.citation import bibtex_key, format as format_citation
 
 
+def _alpha_suffix(number):
+    """1 → 'a'、26 → 'z'、27 → 'aa'：chr(96 + n) 到第 27 个就变成 '{' 了。"""
+    letters = []
+    while number > 0:
+        number, rem = divmod(number - 1, 26)
+        letters.append(chr(97 + rem))
+    return "".join(reversed(letters))
+
+
 def _mtime_iso(stat):
     """与 Node 的 stat.mtime.toISOString() 同格式（UTC、毫秒、Z 结尾）。"""
     return datetime.datetime.fromtimestamp(stat.st_mtime, datetime.timezone.utc).strftime(
@@ -418,7 +427,7 @@ class Importer:
             n = 1
             while unique in used:
                 n += 1
-                unique = key + chr(96 + n)
+                unique = key + _alpha_suffix(n)
             used.add(unique)
             merged = dict(paper)
             merged["bibtexKey"] = unique
@@ -444,8 +453,20 @@ class Importer:
         added = 0
         updated = 0
         skipped = 0
+        seen_ids = set()
         for raw in incoming:
+            if not isinstance(raw, dict):
+                # 手工改过的备份文件里常混进字符串/null：算作跳过，比整包失败友好。
+                # 结果里仍只有 added/updated/skipped/total 四个键（对外契约不变）。
+                skipped += 1
+                continue
             norm = normalize_paper(raw, None)
+            new_id = str(norm.get("id") or "")
+            if new_id and new_id in seen_ids:
+                # 同一个包里出现重复 id：换一个新 id，别让第二条把第一条顶掉
+                norm["id"] = None
+            if new_id:
+                seen_ids.add(new_id)
             dup = self.repository.find_duplicate(norm)
             if dup:
                 if opts.get("overwrite"):

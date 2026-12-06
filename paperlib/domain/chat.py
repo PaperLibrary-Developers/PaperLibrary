@@ -358,6 +358,20 @@ def _append_chat(services, paper, messages):
     return list((saved or {}).get("chat") or [])
 
 
+def _drop_chat(services, paper, predicate):
+    """从对话历史里删掉最后一条满足条件的消息。"""
+
+    def mutate(current):
+        messages = list(current.get("chat") or [])
+        for index in range(len(messages) - 1, -1, -1):
+            if predicate(messages[index]):
+                del messages[index]
+                break
+        return {"chat": messages}
+
+    return services.library.update(paper.get("id"), mutate)
+
+
 def chat_stream(services, paper, body, stream):
     """POST /api/papers/:id/chat：完整读入正文 + 全部 SI → 模型 → 写回对话历史。"""
     options = body or {}
@@ -383,8 +397,9 @@ def chat_stream(services, paper, body, stream):
     fresh = services.library.get(paper.get("id")) or paper
     current = list(fresh.get("chat") or [])
     history = current[-12:]
+    asked_at = now_iso()
     _append_chat(services, paper, [
-        {"role": "user", "content": question, "at": now_iso()},
+        {"role": "user", "content": question, "at": asked_at},
     ])
 
     llm = services.llm
@@ -437,6 +452,14 @@ def chat_stream(services, paper, body, stream):
         send({"type": "done", "text": answer, "sources": sources,
               "usage": (result or {}).get("usage") or None, "fullRead": coverage})
     except Exception as exc:  # noqa: BLE001
+        # 模型挂了就撤掉刚才那条提问：留下「只有问、没有答」的半截对话，
+        # 下次打开会发现历史里躺着一句永远没人回答的话。
+        try:
+            _drop_chat(services, paper, lambda item: (item.get("role") == "user"
+                                                      and item.get("at") == asked_at
+                                                      and item.get("content") == question))
+        except Exception:  # noqa: BLE001
+            pass
         send({"type": "error", "message": str(exc)})
     return {"ok": True}
 

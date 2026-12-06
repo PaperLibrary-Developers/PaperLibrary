@@ -142,11 +142,14 @@ def figure_image(ctx):
     except (TypeError, ValueError):
         return ctx.fail(404, "图表不存在")
 
-    row = None
-    for candidate in store.repo.list_figures():
-        if _row_id(candidate) == figure_id:
-            row = candidate
-            break
+    getter = getattr(store.repo, "figure_by_id", None)
+    row = getter(figure_id) if callable(getter) else None
+    if row is None:
+        # 兼容还没升级到 figure_by_id 的仓储实现
+        for candidate in store.repo.list_figures():
+            if _row_id(candidate) == figure_id:
+                row = candidate
+                break
     if row is None:
         return ctx.fail(404, "图表不存在")
 

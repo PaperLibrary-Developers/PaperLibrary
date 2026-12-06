@@ -387,6 +387,12 @@ class Repository:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def figure_by_id(self, figure_id):
+        """按图表主键取一行（导出图片用；原先要 list_figures() 全表扫一遍）。"""
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM figures WHERE id = ?", (figure_id,)).fetchone()
+        return dict(row) if row is not None else None
+
     def insert_figures(self, paper_id, figures, replace=True):
         with self._lock, self.conn:
             if replace:

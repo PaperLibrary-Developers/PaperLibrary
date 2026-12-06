@@ -386,13 +386,20 @@ class Store:
         return read_json(self.data_dir / "prefs.json", {}) or {}
 
     def write_prefs(self, patch):
-        merged = dict(self.read_prefs())
-        merged.update(patch or {})
-        write_json_atomic(self.data_dir / "prefs.json", merged)
-        return merged
+        # 读-改-写必须串行：两个面板同时保存外观设置时，
+        # 后写的那份会拿着旧快照把对方刚存的键覆盖回去。
+        with self._lock:
+            merged = dict(self.read_prefs())
+            merged.update(patch or {})
+            write_json_atomic(self.data_dir / "prefs.json", merged)
+            return merged
 
     def backup_now(self):
         """把当前库导出成一份 library.json 备份（沿用老格式，便于回退）。"""
+        with self._lock:
+            return self._backup_now_locked()
+
+    def _backup_now_locked(self):
         try:
             ensure_dir(self.backup_dir)
             stamp = now_iso().replace(":", "-").replace(".", "-")

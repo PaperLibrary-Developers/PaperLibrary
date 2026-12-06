@@ -97,10 +97,23 @@ def pdf_preflight(ctx):
             match = re.match(r"^(\d+)\.pdf$", file_name, re.I)
             if match:
                 numbers.append(int(match.group(1)))
-        temp_id = str(max(numbers) + 1) if numbers else "1"
-        temp_file = os.path.join(directory, temp_id + ".pdf")
-        with open(temp_file, "wb") as fh:
-            fh.write(buf)
+        # 用 "x"（独占创建）占号：两个页面同时上传时，
+        # 各自算出的 max+1 会撞在一起，后一个把前一个还没预检完的 PDF 直接覆盖掉。
+        candidate = max(numbers) + 1 if numbers else 1
+        temp_file = ""
+        temp_id = ""
+        for _ in range(200):
+            path = os.path.join(directory, str(candidate) + ".pdf")
+            try:
+                with open(path, "xb") as fh:
+                    fh.write(buf)
+                temp_file = path
+                temp_id = str(candidate)
+                break
+            except FileExistsError:
+                candidate += 1
+        if not temp_file:
+            return ctx.fail(400, "批次里已经没有可用的临时编号了，请新建一个批次")
         result = pdf_import.pdf_preflight(
             services, temp_file, original_name, temp_id,
             {"lookup_options": {"budgetMs": PREFLIGHT_LOOKUP_BUDGET_MS}})
