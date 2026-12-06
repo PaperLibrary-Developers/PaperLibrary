@@ -38,7 +38,8 @@ async function mountPdfViewer (host, options) {
 }
 
 export function buildPdfAndAttachments ({
-  paper, pdfOk, figureLocation, signal, isStale, toast, confirm, isReadingOriginal, syncHeight, onRegionSelected
+  paper, pdfOk, figureLocation, signal, isStale, toast, confirm, isReadingOriginal, syncHeight, onRegionSelected,
+  onAttachmentsChange
 }) {
   let activePdfViewer = null
   let pdfTabController = null
@@ -854,6 +855,7 @@ export function buildPdfAndAttachments ({
       if (isStale()) return
       const list = res.attachments || []
       paper.attachments = list
+      try { if (onAttachmentsChange) onAttachmentsChange() } catch (err) { /* 面板未就绪时忽略 */ }
       if (!list.length) {
         attList.replaceChildren(h('div.hint.compact', '还没有补充材料（SI、附录、数据集说明等都可以放这里）'))
         return
