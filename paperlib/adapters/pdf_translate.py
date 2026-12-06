@@ -32,7 +32,9 @@ from unicodedata import east_asian_width, normalize
 import pymupdf as fitz
 
 from paperlib.adapters.llm import LLM, LLMError
-from paperlib.adapters.pdf_glyphs import native_span_blocks, native_text_blocks
+from paperlib.adapters.pdf_glyphs import (
+    has_repair_candidate_font, native_span_blocks, native_text_blocks,
+)
 from paperlib.adapters.mineru_layout import (
     iter_child_blocks, iter_direct_lines, restore_cross_page_spans, valid_bbox,
 )
@@ -965,7 +967,11 @@ def blocks_from_pdf(pdf_path):
     for page_index in range(len(doc)):
         page = doc[page_index]
         items = []
-        for index, raw in enumerate(native_text_blocks(page)):
+        # 只有字体表里出现可修复字体的页才值得走逐字符校正；其余页直接用
+        # PyMuPDF 的块文本，省掉一整页 get_texttrace 的开销。
+        page_blocks = (native_text_blocks(page) if has_repair_candidate_font(page)
+                       else page.get_text("blocks"))
+        for index, raw in enumerate(page_blocks):
             x0, y0, x1, y1, text = raw[0], raw[1], raw[2], raw[3], raw[4]
             text = re.sub(r"\s+", " ", text or "").strip()
             if len(text) < 40:            # 短行多半是页眉页脚、图注标签

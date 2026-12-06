@@ -91,6 +91,8 @@ def has_repair_candidate_font(page):
 
 def native_span_blocks(page):
     """DICT blocks for a native region, preserving original geometry and styling."""
+    if not has_repair_candidate_font(page):
+        return page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]
     fixes = _verified_characters(page)
     if not fixes:
         return page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]
@@ -99,6 +101,8 @@ def native_span_blocks(page):
 
 def native_text_blocks(page):
     """Original BLOCKS tuples, changing only text with an exact span alignment."""
+    if not has_repair_candidate_font(page):
+        return page.get_text("blocks")
     fixes = _verified_characters(page)
     if not fixes:
         return page.get_text("blocks")

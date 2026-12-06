@@ -1456,3 +1456,25 @@ class TranslationRenderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NativeGlyphFastPathTest(unittest.TestCase):
+    """字体表里没有可修复字体的页不该跑逐字符校正。"""
+
+    def test_native_blocks_skip_character_verification_without_candidate_font(self):
+        from paperlib.adapters import pdf_glyphs
+
+        doc = fitz.open()
+        try:
+            page = doc.new_page()
+            page.insert_text((72, 72), "Plain body text without a repair candidate font.")
+            with patch.object(pdf_glyphs, "_verified_characters") as verify:
+                blocks = pdf_glyphs.native_span_blocks(page)
+                tuples = pdf_glyphs.native_text_blocks(page)
+            verify.assert_not_called()
+            spans = [span["text"] for block in blocks
+                     for line in block.get("lines", ()) for span in line.get("spans", ())]
+            self.assertIn("Plain body text without a repair candidate font.", " ".join(spans))
+            self.assertTrue(any("Plain body text" in (row[4] or "") for row in tuples))
+        finally:
+            doc.close()
