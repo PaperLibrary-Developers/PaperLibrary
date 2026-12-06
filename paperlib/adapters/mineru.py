@@ -72,8 +72,15 @@ class MinerU:
             if patch.get(key) is not None:
                 self.settings[key] = bool(patch.get(key))
         for key in ("modelVersion", "language", "apiKey"):
-            if patch.get(key) is not None:
-                self.settings[key] = str(patch.get(key)).strip()
+            value = patch.get(key)
+            if value is None:
+                continue
+            text = str(value).strip()
+            # 前端回传的是打码后的 keyHint（`xxxxx…abcd`）：当成密钥存下来，
+            # 下次就真的拿着这串省略号去调 MinerU 了。打码值一律忽略。
+            if key == "apiKey" and "…" in text:
+                continue
+            self.settings[key] = text
         self.save()
         return self.settings
 

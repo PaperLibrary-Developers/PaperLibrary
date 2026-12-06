@@ -40,7 +40,10 @@ class Sources:
         patch = patch or {}
         before = self.settings.get("openalexApiKey") or ""
         if patch.get("openalexApiKey") is not None:
-            self.settings["openalexApiKey"] = str(patch.get("openalexApiKey")).strip()
+            text = str(patch.get("openalexApiKey")).strip()
+            # 打码值（`abcd…wxyz`）不是真密钥：别落盘，也别用它判断「换过 key」
+            if "…" not in text:
+                self.settings["openalexApiKey"] = text
         if patch.get("contactEmail") is not None:
             self.settings["contactEmail"] = str(patch.get("contactEmail")).strip()
         if self.settings.get("openalexApiKey") != before:

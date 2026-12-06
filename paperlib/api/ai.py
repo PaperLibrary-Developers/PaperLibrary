@@ -13,6 +13,8 @@ AI 设置（GET/PUT /api/ai/settings）在 api/settings.py；对话/识图/抄�
 """
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from paperlib.domain import ai as ai_domain
 from paperlib.http.sse import SseStream
 
@@ -95,6 +97,15 @@ def models(ctx):
         value = draft.get(key)
         if isinstance(value, str) and value.strip() and "…" not in value:
             probe[key] = value.strip()
+    # 草稿里把地址改到了另一个来源：不能拿已存密钥去探新域名
+    if isinstance(draft.get("baseURL"), str) and draft["baseURL"].strip():
+        try:
+            old_origin = urlsplit(str(provider.get("baseURL") or "")).netloc.lower()
+            new_origin = urlsplit(str(draft["baseURL"]).strip()).netloc.lower()
+        except ValueError:
+            old_origin = new_origin = ""
+        if old_origin and new_origin and old_origin != new_origin:
+            probe["apiKey"] = ""
     try:
         items = llm.discover_models(probe)
     except ValueError as exc:
