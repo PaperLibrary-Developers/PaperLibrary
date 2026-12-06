@@ -121,14 +121,17 @@ def _preserve_desktop_settings(work):
         # EndNote records the temporary paths even on a private desktop. Remove those
         # paths, recover displaced entries and preserve the normal desktop's window position.
         restore()
-        if placement() != previous_placement:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _SETTINGS + r"\Preferences",
-                                access=winreg.KEY_SET_VALUE) as key:
-                if previous_placement is None:
-                    winreg.DeleteValue(key, "Window Placement")
-                else:
-                    value, kind = previous_placement
-                    winreg.SetValueEx(key, "Window Placement", 0, kind, value)
+        try:
+            if placement() != previous_placement:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _SETTINGS + r"\Preferences",
+                                    access=winreg.KEY_SET_VALUE) as key:
+                    if previous_placement is None:
+                        winreg.DeleteValue(key, "Window Placement")
+                    else:
+                        value, kind = previous_placement
+                        winreg.SetValueEx(key, "Window Placement", 0, kind, value)
+        except OSError as exc:  # 权限被策略挡住时别把建库结果吞掉
+            print("[endnote] 恢复 EndNote 窗口位置失败：" + str(exc))
 
 
 class _Session:
@@ -205,7 +208,7 @@ class _Session:
         while time.monotonic() < deadline and self.wait(self.process.handle, 0) != 0:
             if value := check():
                 return value
-            time.sleep(0.1)
+            time.sleep(0.4)  # EndNote 建库要好几秒，0.1s 轮询只是白烧 CPU
         raise EndNoteReadError(failure)
 
     def frame(self, path, failure="EndNote 未打开新建的文献库"):
@@ -269,7 +272,22 @@ class _Session:
             raise EndNoteReadError("EndNote 未完成保存新库")
 
 
+def _endnote_running():
+    if os.name != "nt":
+        return False
+    try:
+        completed = subprocess.run(["tasklist", "/FI", "IMAGENAME eq EndNote.exe", "/NH"],
+                                   capture_output=True, text=True, timeout=10, encoding="utf-8",
+                                   errors="replace",
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "endnote.exe" in (completed.stdout or "").casefold()
+
+
 def create_native_library(path, import_file, expected_count):
+    if _endnote_running():
+        raise EndNoteReadError("EndNote 已经打开。后台建库需要独占窗口，请先关闭 EndNote 再试")
     executable, sample = _installation()
     # The installed example is copied into temporary storage only to start the application.
     seed = path.parent / "startup" / "Startup.enlx"

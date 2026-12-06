@@ -7,7 +7,7 @@ import struct
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote
 from urllib.request import url2pathname
 
 from paperlib.assets import asset_path
@@ -94,8 +94,9 @@ def write_library_import(destination, papers, pdfs):
             if paper.get("url"):
                 field(ET.SubElement(urls, "web-urls"), "url", paper["url"])
             if path:
-                # Let EndNote allocate the final managed path in the new library.
-                field(ET.SubElement(urls, "pdf-urls"), "url", f"internal-pdf://nexus-import-{index}/{path.name}")
+                # 文件名里的空格、#、% 必须转义，否则 EndNote 会把后面的部分当片段或查询串截掉。
+                field(ET.SubElement(urls, "pdf-urls"), "url",
+                      f"internal-pdf://nexus-import-{index}/{quote(path.name, safe='')}")
         field(record, "electronic-resource-num", paper.get("doi"))
     ET.ElementTree(root).write(destination, encoding="utf-8", xml_declaration=True)
 
@@ -105,9 +106,13 @@ def _attachment(folder, value):
     if value.startswith("internal-pdf://"):
         value = unquote(value.removeprefix("internal-pdf://"))
     elif value.startswith("file://"):
-        parsed = urlsplit(value)
-        value = url2pathname(("//" + parsed.netloc if parsed.netloc and parsed.netloc != "localhost" else "")
-                             + parsed.path)
+        # 不走 urlsplit：里面的 # 和 ? 会被当成片段/查询串，把后半段路径整段丢掉。
+        rest = value.removeprefix("file://")
+        if rest.lower().startswith("localhost/"):
+            rest = rest[len("localhost"):]
+        elif rest.startswith("/") and len(rest) > 2 and rest[2] == ":":
+            rest = rest[1:]
+        value = url2pathname(rest)
     if not value or "\0" in value:
         return None
     path = Path(value)
@@ -122,7 +127,10 @@ def _attachment(folder, value):
 def _groups(db, active_ids):
     groups = {}
     for spec, members in db.execute("SELECT spec, members FROM groups ORDER BY group_id"):
-        group = ET.fromstring(spec)
+        try:
+            group = ET.fromstring(spec)
+        except (ET.ParseError, ValueError, TypeError):
+            continue  # 单条坏分组不该让整库读不出来
         # EndNote writes its Online Search favorites into this same table.
         if any(rule.text == "TYPE;6" for rule in group.findall("rules/rule")):
             continue
@@ -139,7 +147,10 @@ def _groups(db, active_ids):
     sets = []
     assigned = set()
     for (value,) in db.execute("SELECT value FROM misc WHERE code = 17 ORDER BY subcode"):
-        group_set = ET.fromstring(value)
+        try:
+            group_set = ET.fromstring(value)
+        except (ET.ParseError, ValueError, TypeError):
+            continue
         group_ids = [node.text for node in group_set.findall("members/member") if node.text in groups]
         assigned.update(group_ids)
         sets.append({"id": group_set.findtext("ids/id"), "name": group_set.findtext("ids/name") or "分组",
@@ -178,7 +189,7 @@ def _records(db, folder):
             paper["type"] = LIBRARY_TYPES.get(row["reference_type"], "other")
         paper.update({"authors": (row["author"] or "").splitlines(), "year": year[0] if year else "",
                       "venue": row["secondary_title"] or "", "issue": row["number"] or "",
-                      "doi": row["electronic_resource_number"] or "", "url": (row["url"] or "").split("\n")[0],
+                      "doi": row["electronic_resource_number"] or "", "url": ((row["url"] or "").splitlines() or [""])[0].strip(),
                       "keywords": (row["keywords"] or "").splitlines(), "summary": row["abstract"] or ""})
         label_value = str(row["label"] or "")
         nexus_id = label_value.removeprefix(NEXUS_LABEL) if label_value.startswith(NEXUS_LABEL) else ""
@@ -187,6 +198,14 @@ def _records(db, folder):
         records[rid] = {"paper": paper, "notes": research_notes, "paths": attachments, "nexusId": nexus_id,
                         "plain": not (label_value or row["notes"] or research_notes or rid in has_attachments)}
     return records
+
+
+def _connect_readonly(database):
+    """只读打开；某些介质上 URI 只读会失败，退一步用普通连接兜底。"""
+    try:
+        return sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.5)
+    except sqlite3.Error:
+        return sqlite3.connect(str(database), timeout=1.5)
 
 
 def read_library(path):
@@ -202,13 +221,15 @@ def read_library(path):
         # EndNote can update the .Data database while the .enl still holds an older
         # snapshot. Use the live database as a unit for records, groups and links.
         database = sidecar if sidecar.is_file() else library
-        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.5)) as db:
+        with closing(_connect_readonly(database)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only = ON")
             db.execute("PRAGMA trusted_schema = OFF")
             db.execute("BEGIN")
             serial = db.execute("SELECT value FROM misc WHERE code = 14 AND subcode = 0").fetchone()
-            identity = serial[0].decode("ascii") if serial and isinstance(serial[0], bytes) else ""
+            raw_identity = serial[0] if serial else ""
+            identity = (raw_identity.decode("utf-8", "replace") if isinstance(raw_identity, bytes)
+                        else str(raw_identity or ""))
             records = _records(db, folder)
             groups = _groups(db, records.keys())
     except EndNoteReadError:

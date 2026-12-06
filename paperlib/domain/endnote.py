@@ -202,6 +202,10 @@ class EndNote:
                 if not source["connected"]:
                     raise EndNoteReadError("请先重新连接该 EndNote 库")
                 self._refresh(source, restore_hidden=action == "restore")
+                # 后台同步把错误咽进 source["error"]，手动点按钮时必须让用户看到。
+                failed = self.get_source(source_id).get("error")
+                if failed:
+                    raise EndNoteReadError("同步失败：" + failed)
             elif action in ("reconnect", "relocate"):
                 path = str(self._absolute_path(options.get("path"))) if action == "relocate" else source["path"]
                 if any(s["id"] != source_id and os.path.normcase(s["path"]) == os.path.normcase(path)
@@ -244,7 +248,7 @@ class EndNote:
         records = snapshot["records"]
         hidden = set(source["hidden"])
         mapped = {}
-        files = dict(source["files"])
+        files = {}  # 每次同步重建，别把已删除条目的旧路径一直留在登记里
         linked_files = {}
         duplicate_cards = []
         available = []
@@ -306,25 +310,32 @@ class EndNote:
                 self._save_source(updated, cards=changes)
             for paper in changes:
                 self.services.library.index.set(paper)
+            live = set(mapped.values())
+            for pid in [pid for pid in self._index_attempts if pid not in live]:
+                self._index_attempts.pop(pid, None)
         self._wake.set()
         return source_id
 
-    def _refresh(self, source, *, restore_hidden=False):
+    def _snapshot(self, source):
+        snapshot = read_library(source["path"])
+        if source["identity"] and snapshot["identity"] != source["identity"]:
+            raise EndNoteReadError("原位置出现了另一个库，请重新定位原库")
+        return snapshot
+
+    def _refresh(self, source, *, restore_hidden=False, snapshot=None):
+        target = dict(source, hidden=[]) if restore_hidden else source
         try:
-            snapshot = read_library(source["path"])
-            if source["identity"] and snapshot["identity"] != source["identity"]:
-                raise EndNoteReadError("原位置出现了另一个库，请重新定位原库")
-            self._apply(dict(source, hidden=[]) if restore_hidden else source, snapshot)
+            self._apply(target, snapshot if snapshot is not None else self._snapshot(target))
         except (EndNoteReadError, OSError) as exc:
-            self._save_source(dict(source, error=str(exc)))
+            self._save_source(dict(target, error=str(exc)))
 
     def pdf_path(self, paper):
         pid = paper["id"]
         source_id = (paper.get("endnote") or {}).get("sourceId")
         source = self.state["sources"].get(source_id) or {}
-        paths = source.get("files", {}).get(pid, [])
-        if paths and self._file_stamp(Path(paths[0])):
-            return paths[0]
+        for path in source.get("files", {}).get(pid, []):
+            if path and self._file_stamp(Path(path)):
+                return path
         for linked in self.state["sources"].values():
             if linked["connected"]:
                 for path in linked.get("linkedFiles", {}).get(pid, ()):
@@ -387,8 +398,11 @@ class EndNote:
             if not path:
                 continue
             stamp = self._file_stamp(Path(path))
-            if stamp and stamp != self._index_attempts.get(pid):
-                self._index_attempts[pid] = stamp
+            if stamp:
+                with self._lock:
+                    if stamp == self._index_attempts.get(pid):
+                        continue
+                    self._index_attempts[pid] = stamp
                 try:
                     self.services.extract_paper_fulltext(paper)
                 except Exception as exc:
@@ -416,8 +430,19 @@ class EndNote:
                 try:
                     with self._lock:
                         source = self.get_source(source_id)
-                        if source["connected"]:
-                            self._refresh(source)
+                    if not source["connected"]:
+                        continue
+                    # 读库可能是几十 MB 的磁盘 IO，放在锁外，否则整个 EndNote 面板都会卡住。
+                    try:
+                        snapshot = self._snapshot(source)
+                    except (EndNoteReadError, OSError) as exc:
+                        with self._lock:
+                            self._save_source(dict(source, error=str(exc)))
+                        continue
+                    with self._lock:
+                        latest = self.get_source(source_id)
+                        if latest["connected"]:
+                            self._refresh(latest, snapshot=snapshot)
                 except Exception as exc:
                     print("[endnote] 同步文献库失败：" + str(exc))
             self._stop.wait(self.interval)

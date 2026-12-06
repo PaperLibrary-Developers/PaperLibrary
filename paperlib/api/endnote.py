@@ -85,11 +85,17 @@ def connect(ctx):
 def update(ctx):
     if not _local(ctx):
         return None
-    body = ctx.read_json() or {}
+    body = ctx.read_json()
     if not isinstance(body, dict):
         return ctx.fail(400, "请求必须是对象")
+    action = body.pop("action", "")
+    if not isinstance(action, str) or action not in ("sync", "restore", "disconnect", "reconnect", "relocate"):
+        return ctx.fail(400, "未知的 EndNote 操作")
+    allowed = {"path"} if action == "relocate" else set()
+    unexpected = [key for key in body if key not in allowed]
+    if unexpected:
+        return ctx.fail(400, "多余的参数：" + "、".join(unexpected))
     try:
-        action = body.pop("action", "")
         ctx.services.endnote.action(ctx.params["id"], action, **body)
     except (EndNoteReadError, OSError, RuntimeError, TypeError, ValueError) as exc:
         return ctx.fail(400, str(exc))

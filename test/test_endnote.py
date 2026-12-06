@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from zipfile import ZipFile
 
 from paperlib.adapters.endnote import read_library
@@ -171,7 +171,7 @@ class EndNoteIntegrationTest(unittest.TestCase):
             self.assertEqual(expected, 3)
             records = ET.parse(xml).findall("./records/record")
             self.assertEqual([node.findtext("urls/pdf-urls/url") for node in records],
-                             ["internal-pdf://nexus-import-0/" + pdf.name, None, None])
+                             ["internal-pdf://nexus-import-0/" + quote(pdf.name, safe=""), None, None])
             write_library(path, "fresh-identity", "01/copy.pdf")
             with closing(sqlite3.connect(path)) as db, db:
                 db.execute("DELETE FROM refs")
@@ -329,6 +329,13 @@ class EndNoteIntegrationTest(unittest.TestCase):
         self.assertEqual(self.items(source + ":fund")[0]["id"], pid)
         self.assertEqual(self.items(source + ":cat", q="catalyst")[0]["id"], pid)
 
+    def test_action_rejects_unknown_arguments_and_actions(self):
+        source = self.connect(self.lib)
+        status, _ = self.fx.json("POST", f"/api/endnote/{source}", {"action": "sync", "bogus": 1})
+        self.assertEqual(status, 400)
+        status, _ = self.fx.json("POST", f"/api/endnote/{source}", {"action": "explode"})
+        self.assertEqual(status, 400)
+
     def test_disconnected_library_preserves_sync_state_and_relocates(self):
         source = self.connect(self.lib)
         pid = self.items(source + ":fund")[0]["id"]
@@ -370,8 +377,11 @@ class EndNoteIntegrationTest(unittest.TestCase):
         self.assertTrue(all(paper["hasPdf"] for paper in self.items(source + ":fund")))
         with closing(sqlite3.connect(self.lib)) as db, db:
             db.execute("UPDATE groups SET members=? WHERE group_id=2", (b"invalid",))
-        response = self.source_action(source, "sync")
-        self.assertTrue(response["sources"][0]["error"])
+        status, response = self.fx.json("POST", f"/api/endnote/{source}", {"action": "sync"})
+        # 手动同步失败必须让用户看到错误，而不是回一句 ok。
+        self.assertEqual(status, 400, response)
+        self.assertIn("同步失败", response["error"])
+        self.assertTrue(self.fx.services.endnote.get_source(source)["error"])
         self.assertEqual(len(self.items(source + ":fund")), 2)
 
     def test_background_worker_discovers_pdf_without_copying_legacy_group(self):
@@ -450,3 +460,15 @@ class EndNoteIntegrationTest(unittest.TestCase):
         self.assertEqual(len(groups), 12)
         self.assertEqual(len(groups["Corvids"] & groups["Parrots"]), 6)
         self.assertEqual(sum(Path(path).is_file() for rec in data["records"].values() for path in rec["paths"]), 2)
+
+
+class AttachmentPathTest(unittest.TestCase):
+    def test_file_url_keeps_hash_and_question_mark(self):
+        from paperlib.adapters.endnote import _attachment
+        resolved = _attachment(Path("C:/nowhere"), "file:///C:/Papers/a#b?c.pdf")
+        self.assertEqual(Path(resolved), Path("C:/Papers/a#b?c.pdf"))
+
+    def test_file_url_decodes_percent_escapes(self):
+        from paperlib.adapters.endnote import _attachment
+        resolved = _attachment(Path("C:/nowhere"), "file:///C:/Papers/%E5%8E%9F%E6%96%87.pdf")
+        self.assertEqual(Path(resolved).name, "原文.pdf")
