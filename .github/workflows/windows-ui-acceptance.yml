@@ -33,6 +33,7 @@ jobs:
       - name: Build and capture real PaperLibrary.exe WebView2 viewport
         shell: pwsh
         env:
+          PYTHONUTF8: '1'
           PL_UI_VARIANT: ${{ matrix.variant }}
           PL_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
