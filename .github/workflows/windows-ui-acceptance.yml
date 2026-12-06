@@ -1,0 +1,65 @@
+name: Windows UI visual comparison (acceptance only)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'review/v22-ui-windows'
+    runs-on: windows-2022
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11.9'
+          architecture: x64
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+      - name: Build and capture real PaperLibrary.exe WebView2 viewport
+        shell: pwsh
+        env:
+          PL_UI_VARIANT: ${{ matrix.variant }}
+          PL_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scratchHarness = Join-Path $env:RUNNER_TEMP 'packaged-ui-capture.mjs'
+          Copy-Item 'test/ui-smoke/packaged-ui-capture.mjs' $scratchHarness
+          if ($env:PL_UI_VARIANT -eq 'baseline') {
+            git checkout --detach $env:PL_BASE_SHA
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline SHA is missing' }
+          }
+          $env:PL_UI_SOURCE_SHA = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify tested tree' }
+          $out = Join-Path $env:RUNNER_TEMP 'package'
+          & ./tools/check_windows.ps1 -PackageOnly -OutputDir $out
+          $zip = @(Get-ChildItem -LiteralPath $out -Filter 'PaperLibrary-smoke.zip' -Recurse)
+          if ($zip.Count -ne 1) { throw 'Expected exactly one built archive' }
+          $app = Join-Path $env:RUNNER_TEMP 'visual-app'
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $app
+          $env:PL_UI_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP 'ui-evidence'
+          & node $scratchHarness $app
+          if ($LASTEXITCODE -ne 0) { throw 'Native screenshot run failed' }
+      - name: Upload native Windows comparison evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paperlibrary-windows-ui-${{ matrix.variant }}
+          path: ${{ runner.temp }}/ui-evidence
+          if-no-files-found: warn
+          retention-days: 7
