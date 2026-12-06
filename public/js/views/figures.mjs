@@ -359,7 +359,17 @@ function figuresHandler (ctx) {
       )
     )
     const onKey = ev => { if (ev.key === 'Escape' && !confirming) closeLightbox(overlay, onKey) }
-    document.addEventListener('keydown', onKey)
+    // 路由切走时 ctx.signal 会 abort：灯箱必须跟着收，否则大图会盖在新页面上、
+    // 而且 Esc 监听器会挂在这个已经不可见的浮层上一直泄漏。
+    if (ctx.signal) {
+      document.addEventListener('keydown', onKey, { signal: ctx.signal })
+      ctx.signal.addEventListener('abort', () => {
+        overlay.remove()
+        document.removeEventListener('keydown', onKey)
+      }, { once: true })
+    } else {
+      document.addEventListener('keydown', onKey)
+    }
     document.body.appendChild(overlay)
   }
 

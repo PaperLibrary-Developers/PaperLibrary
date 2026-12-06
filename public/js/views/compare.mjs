@@ -58,6 +58,9 @@ function compareHandler (ctx) {
     .split(',')
     .map(s => s.trim())
     .filter(Boolean)
+  // selected 是模块级的：带 ids 进来（详情页/列表页「⇄ 横向对比」）时先清空，
+  // 只对比地址里这一批，否则会混进上一次对比留下的旧文献。
+  if (idsFromUrl.length) selected.length = 0
   for (const id of idsFromUrl) {
     if (selected.length >= MAX_PAPERS) break
     if (!selected.includes(id)) selected.push(id)
@@ -364,7 +367,7 @@ function compareHandler (ctx) {
         }),
         h('div', { style: { display: 'flex', gap: '8px' } },
           h('button.btn', { type: 'button', onclick: () => runCompare() }, '重试'),
-          h('button.btn.ghost', { type: 'button', onclick: () => go('settings') }, '去配置模型')
+          h('button.btn.ghost', { type: 'button', onclick: () => go('#/settings?panel=api-ai') }, '去配置模型')
         )
       )
     ))

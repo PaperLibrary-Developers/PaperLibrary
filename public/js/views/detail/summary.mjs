@@ -6,6 +6,12 @@ import { lookupTitle } from '../../shell/app-api.mjs'
 
 const { h, authorsText } = util
 
+/* 题录里的 URL 只放行 http/https：javascript:/data: 这类不渲染成链接，只显示原文。 */
+function safeHref (url) {
+  const text = String(url || '').trim()
+  return /^https?:\/\//i.test(text) ? text : ''
+}
+
 export function buildSummaryAndAi ({
   paper, ftInfo, signal, isStale, toast, confirm, later, cancelLater,
   selectPdfTab, getActivePdfViewer, isReadingOriginal, setReadingOriginal, refreshChat
@@ -187,34 +193,94 @@ export function buildSummaryAndAi ({
           h('div', { html: md.refChip(ref.num, '') }),
           h('div',
             h('div', { style: { fontSize: '14px' } }, ref.text || '（未填写）'),
-            ref.url ? h('a.link', { href: ref.url, target: '_blank', rel: 'noopener', style: { fontSize: '12.5px' } }, ref.url) : null
+            safeHref(ref.url)
+              ? h('a.link', { href: safeHref(ref.url), target: '_blank', rel: 'noopener', style: { fontSize: '12.5px' } }, ref.url)
+              : (ref.url ? h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, ref.url) : null)
           )
         ))
       ))
     )
     : null
 
-  /* ---------- AI 总结（放在 PDF 右边） ---------- */
+  /* ---------- AI 总结（放在 PDF 右边） ----------
+     v2.2 面板重做：顶部一条状态胶囊条（正文 / SI / 模型·时间，右侧是复制 Markdown、
+     字号、导出 PDF），正文只留排版好的总结；没总结时给一张居中的「四维度」卡片，
+     生成按钮就在卡片里。以前 ftStatus / aiStatus / aiMeta 三行 hint 分散在正文上下，
+     正文一长就看不到「到底读过 PDF 没有」，也找不到复制与导出入口。 */
   const aiBody = h('div.md')
-  const aiMeta = h('div.hint', '')
-  const aiStatus = h('span.hint', '')
+  const ftStatus = h('span.sum-chip')                     // 正文状态（进度也写这里）
+  const siStatus = h('span.sum-chip', { hidden: true })   // SI 附件数
+  const aiStatus = h('span.sum-chip.sum-chip-live', { hidden: true })  // 生成进度 / 结果
+  const metaStatus = h('span.sum-meta', { hidden: true })              // 模型 · 相对时间
+  const emptyModel = h('span.sum-empty-model', { hidden: true })
   let ftReady = !!(ftInfo && ftInfo.has)
+  let ftChars = 0
+  let modelName = String(paper.aiSummaryModel || '')
+
+  /* 字号密度：标准 13.8px / 紧凑 12.8px（存 localStorage，跟着这台机器走） */
+  const DENSITY_KEY = 'helix.aiSummaryDensity'
+  let density = 'standard'
+  try { density = localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'standard' } catch (err) { /* 隐私模式忽略 */ }
+
+  const copyBtn = h('button.sum-link', { type: 'button', title: '把总结原文（Markdown）复制到剪贴板' }, '复制 Markdown')
+  const densityBtn = h('button.sum-link', { type: 'button' })
+  const exportBtn = h('button.sum-link', { type: 'button', title: '导出为 PDF（走浏览器打印）' }, '导出 PDF')
+  const sumActions = h('div.sum-acts', { hidden: true }, copyBtn, densityBtn, exportBtn)
+
+  const sumStrip = h('div.sum-strip',
+    h('div.sum-chips', ftStatus, siStatus, aiStatus, metaStatus),
+    sumActions
+  )
+
+  const thinNum = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+
+  function paintEmptyModel () {
+    emptyModel.textContent = modelName ? '当前模型：' + modelName : ''
+    emptyModel.hidden = !modelName
+  }
+
+  /* 顶部胶囊条：右侧动作与「模型 · 时间」只在有总结时出现；
+     SI 附件数读 paper.attachments，附件模块每次刷新列表都会回调 refreshStrip()。 */
+  function paintStrip () {
+    const atts = Array.isArray(paper.attachments) ? paper.attachments : []
+    siStatus.textContent = 'SI 附件 × ' + atts.length
+    siStatus.hidden = !atts.length
+    const hasSummary = !!paper.aiSummary
+    sumActions.hidden = !hasSummary
+    metaStatus.hidden = !hasSummary
+    if (hasSummary) {
+      metaStatus.textContent = [modelName || paper.aiSummaryModel || '', util.relTime(paper.aiSummaryAt)]
+        .filter(Boolean).join(' · ')
+      metaStatus.title = paper.aiSummaryAt ? '生成于 ' + util.formatDate(paper.aiSummaryAt) : ''
+    }
+  }
+
+  /* 空状态卡片：四维度标签 + 卡内主按钮（不再让用户去右上角找按钮）。
+     文案已经改对：PDF 在左侧，生成按钮就在这张卡里。 */
+  const SUM_DIMS = ['01 研究问题', '02 核心方法', '03 关键数据与结论', '04 对我的参考价值']
+
+  function buildEmpty () {
+    const hasPdf = !!(paper.pdfFile || paper.endnote?.pdfName)
+    return h('div.sum-empty',
+      h('div.sum-empty-title', '还没有生成结构化中文总结'),
+      h('p.sum-empty-copy', hasPdf
+        ? '模型会完整通读这篇的 PDF 正文与全部补充材料（SI），按科研阅读习惯提炼下面四个维度，生成后保存在本地，下次秒开。'
+        : '模型会依据题录、摘要与已上传的补充材料提炼下面四个维度。先在左侧上传 PDF 原文再生成，质量会好很多。'),
+      h('div.sum-dims', ...SUM_DIMS.map(t => h('span.sum-dim', t))),
+      h('div.sum-empty-foot',
+        h('button.btn.primary.sum-empty-go', { type: 'button', onclick: () => aiButton.click() }, '✦ 立即生成 AI 总结'),
+        emptyModel
+      )
+    )
+  }
 
   function renderAiSummary (text) {
     if (!text) {
-      aiBody.replaceChildren(h('div', { style: { color: 'var(--muted)' } },
-        h('p', '还没有生成总结。'),
-        h('p', { text: (paper.pdfFile || paper.endnote?.pdfName)
-          ? '点下面的按钮，模型会完整读取这篇的正文与全部补充材料（SI），生成结构化中文总结并保存在本地。'
-          : '先在右侧上传 PDF 原文，总结质量会好很多；也可以只用题录与摘要生成。' })))
+      aiBody.replaceChildren(buildEmpty())
+      paintEmptyModel()
       return
     }
     aiBody.innerHTML = md.render(text, { byTitle: lookupTitle })
-  }
-  renderAiSummary(paper.aiSummary)
-
-  if (paper.aiSummaryAt) {
-    aiMeta.textContent = `生成于 ${util.formatDate(paper.aiSummaryAt)}${paper.aiSummaryModel ? ' · ' + paper.aiSummaryModel : ''}`
   }
 
   /* ---------- 头部动作：主按钮「生成总结」，正文相关的两个动作收进它的 ▾ 菜单 ----------
@@ -289,7 +355,15 @@ export function buildSummaryAndAi ({
     if (ftBusy) setFtMenu(false)
   }
 
-  const ftStatus = h('div.hint', '')
+  /* 进度/结果胶囊：提取、识图、生成只在这行闪一下，正文区不再插红字。 */
+  let liveTimer = 0
+  function setLive (text, kind) {
+    clearTimeout(liveTimer)
+    aiStatus.textContent = text || ''
+    aiStatus.hidden = !text
+    aiStatus.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--accent-text)' : ''
+    if (text && kind === 'ok') liveTimer = setTimeout(() => setLive(''), 6000)
+  }
 
   function renderFtState () {
     const hasPdf = !!(paper.pdfFile || paper.endnote?.pdfName)
@@ -298,20 +372,31 @@ export function buildSummaryAndAi ({
     extractItem.textContent = ftReady ? '⟳ 重新提取全文' : '⟳ 提取全文'
     ftNote.textContent = !hasPdf ? '还没有关联 PDF 原文' : (ftReady ? '正文已提取' : '正文尚未提取')
     paintFtCaret()
-    if (!hasPdf) {
-      ftStatus.textContent = '还没有 PDF 原文；上传后会自动提取正文。'
-      ftStatus.style.color = 'var(--muted)'
+    paintFtChip()
+  }
+
+  /* 正文胶囊：只说状态与字数，细节放进 title（鼠标悬停才有）。 */
+  function paintFtChip () {
+    const hasPdf2 = !!(paper.pdfFile || paper.endnote?.pdfName)
+    ftStatus.classList.toggle('is-ok', ftReady)
+    if (!hasPdf2) {
+      ftStatus.textContent = '无 PDF 原文'
+      ftStatus.style.color = ''
+      ftStatus.title = '还没有 PDF 原文；上传后会自动提取正文，全文检索与 AI 总结都会用上。'
     } else if (ftReady) {
-      ftStatus.textContent = '✓ 已提取 PDF 正文（可被全文检索，也会用于 AI 总结）'
+      ftStatus.textContent = '✓ 正文' + (ftChars ? ' ' + thinNum(ftChars) + ' 字' : '已提取')
       ftStatus.style.color = 'var(--accent-text)'
+      ftStatus.title = '已提取 PDF 正文，可被全文检索，也会用于 AI 总结'
     } else {
-      ftStatus.textContent = '还没有提取 PDF 正文。如果是扫描件（图片版），用「识图识别全文」。'
-      ftStatus.style.color = 'var(--muted)'
+      ftStatus.textContent = '正文未提取'
+      ftStatus.style.color = ''
+      ftStatus.title = '还没有提取 PDF 正文。如果是扫描件（图片版），用「识图识别全文」。'
     }
   }
 
-  function markFulltextReady () {
+  function markFulltextReady (chars) {
     ftReady = true
+    if (chars) ftChars = chars
     renderFtState()
   }
 
@@ -340,8 +425,7 @@ export function buildSummaryAndAi ({
     try {
       for (let n = 1; n <= total; n++) {
         if (isStale()) return
-        ftStatus.textContent = '正在识别第 ' + n + ' / ' + total + ' 页（识图很慢，可以去做别的）…'
-        ftStatus.style.color = ''
+        setLive('正在识别第 ' + n + ' / ' + total + ' 页（识图很慢，可以去做别的）…')
         const dataUrl = await viewer.capturePage(n, { scale: 2, format: 'image/jpeg', quality: 0.85 })
         if (isStale()) return
         if (!dataUrl) throw new Error('第 ' + n + ' 页渲染失败')
@@ -353,15 +437,12 @@ export function buildSummaryAndAi ({
       const merged = parts.join('\n\n')
       const saved = await api.saveFulltextText(paper.id, merged)
       if (isStale()) return
-      ftReady = true
-      renderFtState()
-      ftStatus.textContent = '✓ 识图完成，已存为正文 ' + saved.chars + ' 字（可全文检索，也会用于 AI 总结）'
-      ftStatus.style.color = 'var(--accent-text)'
+      markFulltextReady(saved.chars)
+      setLive('✓ 识图完成，正文 ' + thinNum(saved.chars) + ' 字', 'ok')
       toast('识图识别完成：' + saved.chars + ' 字')
     } catch (err) {
       if (isStale()) return
-      ftStatus.textContent = '识图失败：' + err.message
-      ftStatus.style.color = 'var(--danger)'
+      setLive('识图失败：' + err.message, 'error')
       toast('识图失败：' + err.message, 'error')
     } finally {
       setReadingOriginal(false)
@@ -373,19 +454,16 @@ export function buildSummaryAndAi ({
     if (ftBusy) return
     setFtMenu(false)
     setFtBusy(true)
-    ftStatus.textContent = '正在从 PDF 抽文字…'
-    ftStatus.style.color = ''
+    setLive('正在从 PDF 抽文字…')
     try {
       const res = await api.extractFulltext(paper.id)
       if (isStale()) return
-      ftReady = true
+      markFulltextReady(res.chars)
+      setLive('')
       toast(`已提取 ${res.pages} 页 / ${res.chars} 字`)
-      ftStatus.textContent = '✓ 已提取 ' + res.chars + ' 字（可被全文检索，也会用于 AI 总结）'
-      ftStatus.style.color = 'var(--accent-text)'
     } catch (err) {
       if (isStale()) return
-      ftStatus.textContent = '提取失败：' + err.message
-      ftStatus.style.color = 'var(--danger)'
+      setLive('提取失败：' + err.message, 'error')
       toast('提取失败：' + err.message, 'error')
     } finally {
       setFtBusy(false)
@@ -396,8 +474,7 @@ export function buildSummaryAndAi ({
   aiButton.addEventListener('click', async () => {
     aiButton.setAttribute('disabled', '')
     aiButton.textContent = '生成中…'
-    aiStatus.textContent = '正在请求模型…'
-    aiStatus.style.color = ''
+    setLive('正在请求模型…')
     let acc = ''
     let coverage = null
     aiBody.replaceChildren(h('div', { style: { color: 'var(--muted)' } }, '…'))
@@ -408,20 +485,23 @@ export function buildSummaryAndAi ({
           if (isStale()) return
           coverage = info.fullRead || null
           if (info.autoExtract && info.autoExtract.ok) {
-            ftReady = true
+            markFulltextReady(info.autoExtract.chars)
             toast('已自动提取 PDF 正文 ' + info.autoExtract.chars + ' 字')
-            renderFtState()
           } else if (info.autoExtract && info.autoExtract.ok === false) {
             toast('自动提取正文失败：' + info.autoExtract.error, 'warn')
           }
+          if (info.model) modelName = String(info.model)
           const fr = coverage
+          if (fr && fr.bodyChars) ftChars = fr.bodyChars
+          paintFtChip()
+          paintStrip()
           if (fr && fr.totalChars) {
             const miss = fr.missing && fr.missing.length ? `；⚠ ${fr.missing.length} 个 SI 未提取到文字` : ''
-            aiStatus.textContent = `全文资料：正文 ${fr.bodyChars} 字 + SI ${fr.siChars} 字（${fr.attachCount} 个文件）${miss}；模型 ${info.model} 正在生成…`
+            setLive(`全文资料：正文 ${fr.bodyChars} 字 + SI ${fr.siChars} 字（${fr.attachCount} 个文件）${miss}；模型 ${info.model} 正在生成…`)
           } else if (info.usedFulltext) {
-            aiStatus.textContent = `已读入 ${info.chars} 字正文，模型 ${info.model} 正在生成…`
+            setLive(`已读入 ${info.chars} 字正文，模型 ${info.model} 正在生成…`)
           } else {
-            aiStatus.textContent = `未找到 PDF 正文（${(info.autoExtract && info.autoExtract.error) || '没有关联 PDF'}），仅依据题录与摘要；模型 ${info.model} 正在生成…`
+            setLive(`未找到 PDF 正文（${(info.autoExtract && info.autoExtract.error) || '没有关联 PDF'}），仅依据题录与摘要；模型 ${info.model} 正在生成…`)
           }
         },
         onDelta: chunk => {
@@ -431,21 +511,14 @@ export function buildSummaryAndAi ({
         }
       })
       if (isStale()) return
-      aiStatus.textContent = '已生成并保存 ✓'
-      aiStatus.style.color = 'var(--accent-text)'
-      const miss = coverage && coverage.missing && coverage.missing.length
-        ? `；⚠ ${coverage.missing.length} 个 SI 未提取到文字` : ''
-      aiMeta.textContent = coverage && coverage.totalChars
-        ? `已读入正文 ${coverage.bodyChars} 字 + SI ${coverage.siChars} 字（${coverage.attachCount} 个文件）${miss} · 刚刚生成`
-        : '刚刚生成'
-      toast('AI 总结已保存')
       paper.aiSummary = acc
-      renderFtState()
+      paper.aiSummaryAt = new Date().toISOString()
+      setLive('✓ 已生成并保存，可复制 / 导出', 'ok')
+      toast('AI 总结已保存')
+      paintStrip()
     } catch (err) {
-      // 同上：只在右下角提示，页面上不再留红字
-      aiStatus.textContent = ''
-      aiStatus.style.color = ''
-      if (!acc) renderAiSummary('')
+      setLive('')
+      renderAiSummary(acc || '')
       toast('生成失败：' + err.message, 'error')
     } finally {
       aiButton.removeAttribute('disabled')
@@ -454,16 +527,53 @@ export function buildSummaryAndAi ({
   })
 
   const aiPanelActions = h('div.right', { id: 'read-actions-summary' },
-    h('a.btn.sm.ghost', { href: '#/settings', title: '模型与 API 设置' }, '模型设置'),
+    h('a.btn.sm.ghost', { href: '#/settings?panel=api-ai', title: '模型与 API 设置' }, '模型设置'),
     ftSplit
   )
 
+  /* 字号密度：按钮文字写「下一步能切到哪」，aria-pressed 表示当前是否紧凑。 */
+  function applyDensity (next) {
+    density = next === 'compact' ? 'compact' : 'standard'
+    readViewSummary.classList.toggle('is-compact', density === 'compact')
+    densityBtn.textContent = density === 'compact' ? '紧凑' : '标准'
+    densityBtn.setAttribute('aria-pressed', density === 'compact' ? 'true' : 'false')
+    densityBtn.title = density === 'compact' ? '当前：紧凑（点击切回标准）' : '当前：标准（点击切紧凑，一屏多读几行）'
+    try { localStorage.setItem(DENSITY_KEY, density) } catch (err) { /* 隐私模式忽略 */ }
+  }
+
+  copyBtn.addEventListener('click', async () => {
+    const ok = await util.copyText(String(paper.aiSummary || ''))
+    toast(ok ? '总结已复制为 Markdown' : '复制失败，请手动选中正文复制', ok ? '' : 'warn')
+  })
+  densityBtn.addEventListener('click', () => applyDensity(density === 'compact' ? 'standard' : 'compact'))
+  exportBtn.addEventListener('click', () => exportPdf())
+
   const readViewSummary = h('div.read-view', { id: 'read-view-summary' },
-    ftStatus,
-    aiStatus,
-    h('div.ai-scroll', aiBody),
-    aiMeta
+    sumStrip,
+    h('div.ai-scroll', aiBody)
   )
 
-  return { summaryPanel, refsPanel, aiPanelActions, readViewSummary, markFulltextReady, exportPdf }
+  applyDensity(density)
+  renderAiSummary(paper.aiSummary)
+  paintStrip()
+
+  // 模型名：有总结时胶囊条要写「哪个模型 · 什么时候」，空状态卡片也要写当前模型。
+  api.aiSettings().then(settings => {
+    if (isStale()) return
+    const active = (settings && settings.activeModel) || {}
+    modelName = String(active.model || (settings && settings.model) || modelName || '')
+    paintStrip()
+    paintEmptyModel()
+  }).catch(() => { /* 拿不到就沿用 paper.aiSummaryModel */ })
+
+  return {
+    summaryPanel,
+    refsPanel,
+    aiPanelActions,
+    readViewSummary,
+    markFulltextReady,
+    exportPdf,
+    // 附件列表刷新后回调：SI 数量变了，胶囊条要跟着变。
+    refreshStrip: () => { paintStrip(); paintFtChip() }
+  }
 }
