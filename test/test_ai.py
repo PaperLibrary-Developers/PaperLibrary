@@ -369,6 +369,63 @@ class AnthropicProtocolTests(AiTestBase):
                       llm.build_user_message({"title": "T"}, ""))
 
 
+class MultimodalPartsTests(AiTestBase):
+    """识图提问给的是 OpenAI 风格 content blocks；换成各家协议时不能把字典 str() 出去。"""
+
+    IMAGE = "data:image/png;base64,iVBORw0KGgo="
+    BLOCKS = [
+        {"type": "text", "text": "这张图里有什么？"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}},
+    ]
+
+    def anthropic_llm(self):
+        llm = LLM(self.tmp)
+        llm.update({"provider": "anthropic", "baseURL": "http://127.0.0.1:9/v1",
+                    "model": "claude-test", "apiKey": "sk-ant-123"})
+        return llm
+
+    def test_anthropic_converts_image_to_base64_source(self):
+        llm = self.anthropic_llm()
+        payload = llm._payload({}, [{"role": "user", "content": list(self.BLOCKS)}], False)
+        content = payload["messages"][0]["content"]
+        self.assertIsInstance(content, list)
+        image = [b for b in content if b["type"] == "image"][0]
+        self.assertEqual(image["source"], {"type": "base64", "media_type": "image/png",
+                                          "data": "iVBORw0KGgo="})
+        self.assertEqual([b["text"] for b in content if b["type"] == "text"], ["这张图里有什么？"])
+        # 同一角色的两条消息合并成一条、block 列表不丢图片
+        merged = llm._payload({}, [
+            {"role": "user", "content": list(self.BLOCKS)},
+            {"role": "user", "content": "再补充一句"},
+        ], False)["messages"]
+        self.assertEqual(len(merged), 1)
+        self.assertEqual([b["type"] for b in merged[0]["content"]], ["image", "text", "text"])
+
+    def test_gemini_uses_inline_data(self):
+        llm = LLM(self.tmp)
+        llm.update({"provider": "gemini", "baseURL": "http://127.0.0.1:9/v1beta",
+                    "model": "gemini-test", "apiKey": "AIza-test"})
+        contents = llm._payload({}, [{"role": "user", "content": list(self.BLOCKS)}],
+                                False)["contents"]
+        parts = contents[0]["parts"]
+        self.assertEqual(parts[0], {"inlineData": {"mimeType": "image/png", "data": "iVBORw0KGgo="}})
+        self.assertEqual(parts[1], {"text": "这张图里有什么？"})
+
+    def test_responses_uses_input_blocks(self):
+        llm = LLM(self.tmp)
+        endpoint = {"protocol": "openai-responses", "model": "gpt-test",
+                    "temperature": 0.3, "maxTokens": 0, "maxOutput": 0}
+        payload = llm._payload({}, [{"role": "user", "content": list(self.BLOCKS)}], False, endpoint)
+        blocks = payload["input"][0]["content"]
+        self.assertEqual(blocks[0], {"type": "input_image", "image_url": self.IMAGE})
+        self.assertEqual(blocks[1], {"type": "input_text", "text": "这张图里有什么？"})
+
+    def test_plain_text_stays_a_string(self):
+        llm = self.anthropic_llm()
+        payload = llm._payload({}, [{"role": "user", "content": "纯文字"}], False)
+        self.assertEqual(payload["messages"][0]["content"], "纯文字")
+
+
 class StripEchoedMaterialTests(unittest.TestCase):
     def test_removes_material_sections(self):
         text = "\n".join(["标题：X", "===== 原文摘要 =====", "摘要内容", "===== 正文节选 =====",

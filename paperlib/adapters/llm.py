@@ -171,6 +171,60 @@ def _num(value, fallback=0.0):
         return float(fallback)
 
 
+def _content_blocks(content):
+    """把 OpenAI 风格的 content 拆成 (文本, 图片 URL 列表)。
+
+    调用方（如 chat 的识图提问）给的是 ``[{"type":"text",...}, {"type":"image_url",...}]``；
+    老代码直接 ``str(content)``，换成 Anthropic / Gemini / Responses 协议时整段内容就变成了
+    一堆 Python 字典字面量，模型读到的是乱码。这里统一拆开，各协议再各自拼自己的格式。
+    """
+    if content is None:
+        return "", []
+    if isinstance(content, str):
+        return content, []
+    if not isinstance(content, list):
+        return str(content), []
+    texts = []
+    images = []
+    for block in content:
+        if isinstance(block, str):
+            texts.append(block)
+            continue
+        if not isinstance(block, dict):
+            texts.append(str(block))
+            continue
+        kind = str(block.get("type") or "")
+        if kind in ("text", "input_text"):
+            texts.append(str(block.get("text") or ""))
+        elif kind in ("image_url", "input_image", "image"):
+            url = block.get("image_url")
+            if isinstance(url, dict):
+                url = url.get("url")
+            if not url:
+                url = block.get("url") or block.get("image") or ""
+            url = str(url or "").strip()
+            if url:
+                images.append(url)
+        elif block.get("text"):
+            texts.append(str(block.get("text")))
+    return "\n\n".join(t for t in texts if t), images
+
+
+DATA_URL_RE = re.compile(r"^data:([^;,]+);base64,(.+)$", re.S)
+
+
+def _data_url(value):
+    """``data:image/png;base64,xxxx`` → ``(mime, payload)``；不是 data URL 时返回空串对。"""
+    match = DATA_URL_RE.match(str(value or "").strip())
+    if not match:
+        return "", ""
+    return match.group(1).strip().lower(), match.group(2).strip()
+
+
+def _is_http_url(value):
+    return urlsplit(str(value or "").strip()).scheme.lower() in ("http", "https")
+
+
 def _url_origin(url):
     """提取 (scheme, hostname, port)，用于判断 baseURL 是否切换了目标服务源。"""
     try:
@@ -626,10 +680,35 @@ class LLM:
                 continue
             if role not in ("user", "assistant"):
                 role = "user"
+            if role == "system":
+                system.append(str(content))
+                continue
+            text, images = _content_blocks(content)
+            blocks = []
+            for url in images:
+                mime, data = _data_url(url)
+                if mime and data:
+                    blocks.append({"type": "image",
+                                   "source": {"type": "base64", "media_type": mime, "data": data}})
+                elif _is_http_url(url):
+                    # 图床直链：Anthropic 支持 url source，省一次下载
+                    blocks.append({"type": "image", "source": {"type": "url", "url": url}})
+            if text:
+                blocks.append({"type": "text", "text": text})
+            if not blocks:
+                continue
+            # 纯文本时仍用字符串（模型侧兼容性最好、也便于阅读日志）；带图片才用 block 列表
+            payload = blocks[0]["text"] if len(blocks) == 1 and blocks[0]["type"] == "text" else blocks
             if chat and chat[-1]["role"] == role:
-                chat[-1]["content"] = str(chat[-1]["content"]) + "\n\n" + str(content)
+                prev = chat[-1]["content"]
+                if isinstance(prev, str) and isinstance(payload, str):
+                    chat[-1]["content"] = prev + "\n\n" + payload
+                else:
+                    merged = prev if isinstance(prev, list) else [{"type": "text", "text": prev}]
+                    merged = merged + (payload if isinstance(payload, list) else [{"type": "text", "text": payload}])
+                    chat[-1]["content"] = merged
             else:
-                chat.append({"role": role, "content": content})
+                chat.append({"role": role, "content": payload})
         while chat and chat[0]["role"] != "user":
             chat.pop(0)
         return "\n\n".join(system), chat
@@ -649,11 +728,22 @@ class LLM:
                 system.append(str(content))
                 continue
             role = "model" if role == "assistant" else "user"
-            text = str(content)
+            text, images = _content_blocks(content)
+            parts = []
+            for url in images:
+                mime, data = _data_url(url)
+                if mime and data:
+                    parts.append({"inlineData": {"mimeType": mime, "data": data}})
+                elif _is_http_url(url):
+                    parts.append({"fileData": {"fileUri": url}})
+            if text:
+                parts.append({"text": text})
+            if not parts:
+                continue
             if contents and contents[-1]["role"] == role:
-                contents[-1]["parts"].append({"text": text})
+                contents[-1]["parts"].extend(parts)
             else:
-                contents.append({"role": role, "parts": [{"text": text}]})
+                contents.append({"role": role, "parts": parts})
         while contents and contents[0]["role"] != "user":
             contents.pop(0)
         return "\n\n".join(system), contents
@@ -666,6 +756,42 @@ class LLM:
         else:
             body = "\n\n（没有 PDF 正文，仅依据上面的题录与摘要总结）"
         return paper_metadata(paper) + body
+
+    def _responses_parts(self, messages):
+        """Responses API 的 input：文本块叫 input_text，图片块叫 input_image。"""
+        system, chat = [], []
+        for item in messages or []:
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role") or "user")
+            content = item.get("content")
+            if content is None:
+                continue
+            if role == "system":
+                system.append(str(content))
+                continue
+            if role not in ("user", "assistant"):
+                role = "user"
+            text, images = _content_blocks(content)
+            blocks = [{"type": "input_image", "image_url": url} for url in images if url]
+            if text:
+                blocks.append({"type": "input_text", "text": text})
+            if not blocks:
+                continue
+            payload = blocks[0]["text"] if len(blocks) == 1 and blocks[0]["type"] == "input_text" else blocks
+            if chat and chat[-1]["role"] == role:
+                prev = chat[-1]["content"]
+                if isinstance(prev, str) and isinstance(payload, str):
+                    chat[-1]["content"] = prev + "\n\n" + payload
+                else:
+                    merged = prev if isinstance(prev, list) else [{"type": "input_text", "text": prev}]
+                    merged = merged + (payload if isinstance(payload, list) else [{"type": "input_text", "text": payload}])
+                    chat[-1]["content"] = merged
+            else:
+                chat.append({"role": role, "content": payload})
+        while chat and chat[0]["role"] != "user":
+            chat.pop(0)
+        return "\n\n".join(system), chat
 
     def _payload(self, opts, messages, stream, endpoint=None):
         endpoint = endpoint if endpoint is not None else self.request_config()
@@ -698,7 +824,7 @@ class LLM:
             if system:
                 payload["systemInstruction"] = {"parts": [{"text": system}]}
         elif protocol == "openai-responses":
-            instructions, chat = self._anthropic_parts(messages)
+            instructions, chat = self._responses_parts(messages)
             payload = {
                 "model": model,
                 "stream": bool(stream),
