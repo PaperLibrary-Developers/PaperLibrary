@@ -760,6 +760,8 @@ def repair_sources(blocks, pdf_path):
 def _native_frame_text(lines):
     rows = []
     for _, spans in lines:
+        if not spans:
+            continue
         main = max(spans, key=lambda span: span["size"])
         y = main["origin"][1]
         for baseline, size, row in rows:
@@ -829,56 +831,62 @@ def relocate_by_text(blocks, pdf_path):
         return blocks
     cache = {}
     occupied = {}
-    for block in blocks:
-        # 公式/占位符会打断文本连续性：在第一个公式标记处截断，用前面的纯文字定位
-        probe = re.split(r"⟦|\\", clean_source(block.get("source") or ""))[0][:60].strip()
-        if len(probe) < 12:
-            continue
-        page = cache.get(block["page"])
-        if page is None:
-            page = doc[block["page"] - 1]
-            cache[block["page"]] = page
-        words = probe.split()
-        candidates = [probe]
-        if len(words) > 6:
-            candidates.append(" ".join(words[:6]))
-        if len(words) > 4:
-            candidates.append(" ".join(words[:4]))
-        hits = []
-        for candidate in candidates:
-            if len(candidate) < 10:
+    try:
+        total = len(doc)
+        for block in blocks:
+            # 公式/占位符会打断文本连续性：在第一个公式标记处截断，用前面的纯文字定位
+            probe = re.split(r"⟦|\\", clean_source(block.get("source") or ""))[0][:60].strip()
+            if len(probe) < 12:
                 continue
-            try:
-                hits = page.search_for(candidate)
-            except Exception:  # noqa: BLE001
-                hits = []
-            if hits:
-                break
-        if not hits:
-            continue
-        target = hits[0]
-        original = fitz.Rect(block["bbox"])
-        for raw in page.get_text("blocks"):
-            rect = fitz.Rect(raw[0], raw[1], raw[2], raw[3])
-            if not rect.intersects(target):
+            page_no = block.get("page") or 0
+            if not 1 <= page_no <= total:
                 continue
-            if rect.height < 12 or rect.width < 20:
+            page = cache.get(page_no)
+            if page is None:
+                page = doc[page_no - 1]
+                cache[page_no] = page
+            words = probe.split()
+            candidates = [probe]
+            if len(words) > 6:
+                candidates.append(" ".join(words[:6]))
+            if len(words) > 4:
+                candidates.append(" ".join(words[:4]))
+            hits = []
+            for candidate in candidates:
+                if len(candidate) < 10:
+                    continue
+                try:
+                    hits = page.search_for(candidate)
+                except Exception:  # noqa: BLE001
+                    hits = []
+                if hits:
+                    break
+            if not hits:
                 continue
-            inter = (rect & original).get_area()
-            if inter <= 0.3 * min(rect.get_area(), original.get_area()):
+            target = hits[0]
+            original = fitz.Rect(block["bbox"])
+            for raw in page.get_text("blocks"):
+                rect = fitz.Rect(raw[0], raw[1], raw[2], raw[3])
+                if not rect.intersects(target):
+                    continue
+                if rect.height < 12 or rect.width < 20:
+                    continue
+                inter = (rect & original).get_area()
+                if inter <= 0.3 * min(rect.get_area(), original.get_area()):
+                    break
+                if any((rect & used).get_area() > 0.8 * min(rect.get_area(), used.get_area())
+                       for used in occupied.get(page_no, [])):
+                    break
+                # 定位到一行（原段有 4 行）说明文本层被拆碎，位置不可靠：保留原 bbox
+                if rect.height < min(24.0, original.height * 0.5):
+                    break
+                block["bbox"] = [rect.x0, rect.y0, rect.x1, rect.y1]
+                block["relocated"] = True
+                occupied.setdefault(page_no, []).append(rect)
                 break
-            if any((rect & used).get_area() > 0.8 * min(rect.get_area(), used.get_area())
-                   for used in occupied.get(block["page"], [])):
-                break
-            # 定位到一行（原段有 4 行）说明文本层被拆碎，位置不可靠：保留原 bbox
-            if rect.height < min(24.0, original.height * 0.5):
-                break
-            block["bbox"] = [rect.x0, rect.y0, rect.x1, rect.y1]
-            block["relocated"] = True
-            occupied.setdefault(block["page"], []).append(rect)
-            break
-    doc.close()
-    return blocks
+        return blocks
+    finally:
+        doc.close()
 
 
 def _covers(outer, inner):
@@ -971,6 +979,15 @@ def blocks_from_pdf(pdf_path):
     """没有 MinerU 时的兜底：PyMuPDF 自带文本块（无类型区分，图注也会被翻）。"""
     blocks = []
     doc = fitz.open(str(pdf_path))
+    try:
+        blocks = _blocks_from_native_doc(doc)
+    finally:
+        doc.close()
+    return blocks
+
+
+def _blocks_from_native_doc(doc):
+    blocks = []
     for page_index in range(len(doc)):
         page = doc[page_index]
         items = []
@@ -996,7 +1013,6 @@ def blocks_from_pdf(pdf_path):
             item["prev"] = items[pos - 1]["source"][-160:] if pos > 0 else ""
             item["next"] = items[pos + 1]["source"][:160] if pos + 1 < len(items) else ""
         blocks.extend(items)
-    doc.close()
     return blocks
 
 
@@ -1049,9 +1065,10 @@ def _image_rects(page_info):
             continue
         kids = block.get("blocks") or []
         for child in kids:
-            if child.get("type") in ("image_body", "table_body", "chart_body") or not child.get("type"):
+            if ((child.get("type") in ("image_body", "table_body", "chart_body")
+                 or not child.get("type")) and child.get("bbox")):
                 rects.append(fitz.Rect(child["bbox"]))
-        if not kids:
+        if not kids and block.get("bbox"):
             rects.append(fitz.Rect(block["bbox"]))
     return rects
 
@@ -1600,6 +1617,31 @@ def _erase_original(page, lines, ready):
     return len({key for key, _ in residual})
 
 
+_FONT_DATA_CACHE = {}
+_FONT_CACHE_MAX = 4
+_FONT_CACHE_LOCK = Lock()
+
+
+def _font_source_bytes(font_dir, font_name):
+    """解压后的字体字节按文件指纹缓存；每页重译都解一遍 LZMA 太贵。"""
+    path = Path(font_dir) / font_name
+    try:
+        stat = path.stat()
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        key = (str(path), 0, 0)
+    with _FONT_CACHE_LOCK:
+        cached = _FONT_DATA_CACHE.get(key)
+    if cached is not None:
+        return cached
+    data = lzma.decompress(path.read_bytes())
+    with _FONT_CACHE_LOCK:
+        if len(_FONT_DATA_CACHE) >= _FONT_CACHE_MAX:
+            _FONT_DATA_CACHE.clear()
+        _FONT_DATA_CACHE[key] = data
+    return data
+
+
 @contextmanager
 def _translation_fonts(font_dir, font_name, translations):
     if font_name != SERIF_FONT:
@@ -1617,7 +1659,7 @@ def _translation_fonts(font_dir, font_name, translations):
     with TemporaryDirectory(prefix="nexus-translation-fonts-") as directory:
         work_dir = Path(directory)
         options = subset.Options()
-        data = lzma.decompress((Path(font_dir) / font_name).read_bytes())
+        data = _font_source_bytes(font_dir, font_name)
         with subset.load_font(BytesIO(data), options) as font:
             subsetter = subset.Subsetter(options=options)
             subsetter.populate(unicodes={ord(char) for char in glyphs})
