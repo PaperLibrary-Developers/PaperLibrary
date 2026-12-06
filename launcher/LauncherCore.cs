@@ -388,8 +388,12 @@ public static class LauncherCore
                 return Fail(result, "program-readonly", "程序目录不可写，无法替换：" + baseDir);
 
             long stagingBytes = DirectoryBytes(staging);
-            long programBytes = DirectoryBytesExcluding(baseDir, "data");
-            long userDataBytes = DirectoryBytesExcluding(data, "updates");
+            // 备份是同一个卷内的 Directory.Move（改名，不占新空间），只有跨卷时才会退化成复制。
+            bool crossVolume = !string.Equals(Path.GetPathRoot(Path.GetFullPath(backup)),
+                                              Path.GetPathRoot(Path.GetFullPath(baseDir)),
+                                              StringComparison.OrdinalIgnoreCase);
+            long programBytes = crossVolume ? DirectoryBytesExcluding(baseDir, "data") : 0;
+            long userDataBytes = DataBackupBytes(data);
             long zipBytes = ZipBytes(updates);
             long required = stagingBytes + programBytes + userDataBytes + zipBytes + 300L * 1024 * 1024;
             long available;
@@ -446,6 +450,38 @@ public static class LauncherCore
         }
         catch (Exception) { }
         return total;
+    }
+
+    // 安装时真正会被复制的数据文件（对应更新助手的 DataBackupNames）。
+    // 别遍历整个 data/：data/article、translations、images 体积很大且从不复制，
+    // 算进来只会把「磁盘不足」误报给用户。
+    private static long DataBackupBytes(string data)
+    {
+        string[] names = new string[]
+        {
+            "library.db", "library.db-wal", "library.db-shm", "library.db-journal",
+            "prefs.json", "settings.json", "sources.json", "websearch.json", "mineru.json",
+        };
+        long total = 0;
+        foreach (string name in names)
+        {
+            try
+            {
+                FileInfo info = new FileInfo(Path.Combine(data, name));
+                if (info.Exists) total += info.Length;
+            }
+            catch (Exception) { }
+        }
+        return total;
+    }
+
+    // 只放行真浏览器能打开的链接；javascript:/file: 之类交给系统等于把控制权交出去。
+    public static bool IsWebUrl(string url)
+    {
+        if (string.IsNullOrEmpty(url)) return false;
+        Uri parsed;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out parsed)) return false;
+        return parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps;
     }
 
     private static long DirectoryBytesExcluding(string root, string excludedTopName)

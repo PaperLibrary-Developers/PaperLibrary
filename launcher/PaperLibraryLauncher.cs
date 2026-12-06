@@ -33,6 +33,8 @@ class Launcher
     static Label loading;
     static Process server;
     static bool startedServer;
+    // 改用默认浏览器打开时服务必须继续跑：StopServer 会把这个网页也掐掉。
+    static bool keepServerOnExit;
     static volatile bool closing;
     static bool stopping;
     static string failure = "";
@@ -125,7 +127,7 @@ class Launcher
                 return;
             }
             string text = File.ReadAllText(path, Encoding.UTF8);
-            Match match = Regex.Match(text, "\"tag\"\\s*:\\s*\"(v[0-9]+\\.[0-9]+)\"");
+            Match match = Regex.Match(text, "\"tag\"\\s*:\\s*\"(v[0-9]+(?:\\.[0-9]+){1,2})\"");
             if (!match.Success)
             {
                 Log("version.json has no valid tag; window title without version");
@@ -249,7 +251,11 @@ class Launcher
             string message = "内置窗口创建失败，本机可能缺少 Microsoft Edge WebView2 运行时。\r\n\r\n"
                 + ex.Message + "\r\n\r\n是否改用默认浏览器打开？";
             DialogResult answer = MessageBox.Show(message, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (answer == DialogResult.Yes) OpenBrowser();
+            if (answer == DialogResult.Yes)
+            {
+                keepServerOnExit = true;
+                OpenBrowser();
+            }
             CloseHost();
         }
     }
@@ -269,10 +275,17 @@ class Launcher
 
     static bool WaitForUpdateCommit(int processId)
     {
+        int blanks = 0;
         while (!closing)
         {
             string state = LauncherCore.UpdateProbeState(BaseDir, processId);
             if (state == "committed") return true;
+            // journal.json 由助手原子写入，刚启动时可能读到半秒空档，别急着判死刑。
+            if (state.Length == 0 && blanks++ < 25)
+            {
+                Thread.Sleep(100);
+                continue;
+            }
             if (state != "validating") return false;
             if (server != null && server.HasExited) return false;
             Thread.Sleep(150);
@@ -396,6 +409,11 @@ class Launcher
 
     static void StopServer()
     {
+        if (keepServerOnExit)
+        {
+            Log("server left running for browser fallback");
+            return;
+        }
         Process proc = null;
         lock (ServerLock)
         {
@@ -487,7 +505,23 @@ class Launcher
         using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
         {
             var health = LauncherCore.ParseJsonObject(reader.ReadToEnd());
-            return LauncherCore.JsonString(health, "app") == "literature-vault" ? health : null;
+            if (LauncherCore.JsonString(health, "app") != "literature-vault") return null;
+            string reported = LauncherCore.JsonString(health, "dataDir");
+            if (reported.Length == 0) return null;
+            try
+            {
+                string expected = Path.GetFullPath(Path.Combine(BaseDir, "data"));
+                string actual = Path.GetFullPath(reported);
+                if (!string.Equals(actual.TrimEnd(Path.DirectorySeparatorChar),
+                                   expected.TrimEnd(Path.DirectorySeparatorChar),
+                                   StringComparison.OrdinalIgnoreCase))
+                {
+                    Log("health dataDir mismatch: " + actual + " != " + expected);
+                    return null;
+                }
+            }
+            catch (Exception) { return null; }
+            return health;
         }
     }
 
@@ -560,6 +594,7 @@ class Launcher
         {
             Log("startup state notice: " + decision.Action + " " + decision.Code);
             MessageBox.Show(decision.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            ClearResolvedUpdateState();
         }
         return true;
     }
@@ -634,13 +669,16 @@ class Launcher
         string recoverLog = Path.Combine(BaseDir, "data", "logs", "recover.log");
         try { Directory.CreateDirectory(Path.GetDirectoryName(recoverLog)); } catch (Exception) { }
         ReleaseMutexForRecovery();
-        Log("running recover: " + helper);
-        int exitCode = -1;
+        // 分离启动：助手先等我们退出（释放单实例互斥量），再恢复文件并重新拉起应用。
+        // 自己阻塞等它结束会互相等待——助手恢复完要启动新版本，而我们正占着互斥量。
+        int pid = Process.GetCurrentProcess().Id;
         try
         {
             ProcessStartInfo info = new ProcessStartInfo(helper,
                 "recover --program-root " + LauncherCore.QuoteArgument(BaseDir)
-                + " --log " + LauncherCore.QuoteArgument(recoverLog));
+                + " --wait-pid " + pid.ToString()
+                + " --log " + LauncherCore.QuoteArgument(recoverLog)
+                + " --relaunch");
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             Process process = Process.Start(info);
@@ -650,9 +688,7 @@ class Launcher
                     Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
-            process.WaitForExit(120000);
-            try { exitCode = process.ExitCode; } catch (Exception) { }
-            Log("recover exit=" + exitCode);
+            Log("recover helper detached pid=" + process.Id + " waits for " + pid + " log=" + recoverLog);
         }
         catch (Exception ex)
         {
@@ -661,29 +697,31 @@ class Launcher
                 Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
+        // 立刻退出：剩下的等助手接管，它会在本进程退出后恢复并重新启动应用。
+        return false;
+    }
 
-        string statePath = Path.Combine(BaseDir, "data", "updates", "state.json");
-        string state = "";
-        try { if (File.Exists(statePath)) state = File.ReadAllText(statePath, Encoding.UTF8); }
-        catch (Exception) { }
-        if (exitCode != 0)
+    // 一次性的「上次更新失败已恢复」提示之后，把残留状态文件清掉，
+    // 否则每次启动都会重新判定成 notice-failed、反复弹同一个框。
+    static void ClearResolvedUpdateState()
+    {
+        string updates = Path.Combine(BaseDir, "data", "updates");
+        foreach (string name in new[] { "journal.json", "state.json", "apply.json", "install.lock" })
         {
-            MessageBox.Show("恢复上次更新失败（" + exitCode + "）。\r\n日志：" + recoverLog,
-                Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return false;
+            string path = Path.Combine(updates, name);
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                    Log("resolved update state cleared: " + name);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("clear " + name + " failed: " + ex.Message);
+            }
         }
-        if (LauncherCore.JsonBool(state, "recovered", false))
-        {
-            MessageBox.Show("上次更新未完成，已恢复旧版本并重新启动。",
-                Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return false;
-        }
-        if (!TryReacquireMutex())
-        {
-            Log("recover completed but another instance owns the mutex");
-            return false;
-        }
-        return true;
     }
 
     static void ReleaseMutexForRecovery()
@@ -736,6 +774,7 @@ class Launcher
             Log("install aborted: service did not stop within 5s");
             installStarted = false;
             KillInstallHelper();
+            DropPreparedJournal();
             code = "service-stop-timeout";
             message = "服务在 5 秒内没有停止，安装已取消。";
             return false;
@@ -745,6 +784,27 @@ class Launcher
         message = "安装已启动，应用即将关闭";
         ScheduleClose();
         return true;
+    }
+
+    // 安装还没进入备份/替换阶段就失败时，把 journal.json 里 phase=prepare 的记录清掉；
+    // 留着它下次启动会被判定成「上次更新未完成」，白跑一次恢复流程。
+    static void DropPreparedJournal()
+    {
+        string journalPath = Path.Combine(BaseDir, "data", "updates", "journal.json");
+        try
+        {
+            if (!File.Exists(journalPath)) return;
+            Dictionary<string, object> journal =
+                LauncherCore.ParseJsonObject(File.ReadAllText(journalPath, Encoding.UTF8));
+            string phase = LauncherCore.JsonString(journal, "phase");
+            if (phase != "prepare") return;
+            File.Delete(journalPath);
+            Log("prepared update journal dropped");
+        }
+        catch (Exception ex)
+        {
+            Log("drop prepared journal failed: " + ex.Message);
+        }
     }
 
     static Process StartHelper(string helper, string args, out string code, out string message)
@@ -1049,7 +1109,7 @@ class Launcher
             if (save)
             {
                 var destination = (SaveFileDialog)picker;
-                destination.FileName = "Nexus-EndNote.enl";
+                destination.FileName = "PaperLibrary-EndNote.enl";
                 destination.DefaultExt = "enl";
                 destination.OverwritePrompt = false;
                 destination.CheckPathExists = true;
@@ -1112,8 +1172,14 @@ class Launcher
         e.Handled = true;
         try
         {
-            Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true });
-            Log("external link opened in default browser: " + e.Uri);
+            string target = e.Uri ?? "";
+            if (!LauncherCore.IsWebUrl(target))
+            {
+                Log("external link ignored (not http/https): " + target);
+                return;
+            }
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            Log("external link opened in default browser: " + target);
         }
         catch (Exception ex)
         {
@@ -1124,6 +1190,21 @@ class Launcher
     static void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
     {
         Log("webview process failed: " + e.ProcessFailedKind);
+        if (closing) return;
+        if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
+        // 渲染进程崩了就是用户眼里的白屏，重载一次比让窗口空着好。
+        try
+        {
+            if (webView != null && webView.CoreWebView2 != null)
+            {
+                webView.CoreWebView2.Reload();
+                Log("webview reloaded after render process exit");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("webview reload failed: " + ex.Message);
+        }
     }
 
     static void OnClosing(object sender, FormClosingEventArgs e)

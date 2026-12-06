@@ -42,7 +42,7 @@ def export_refs(ctx):
         return None
     papers, missing = selected
     return ctx.json(200, {"ok": True, "content": format_endnote(papers),
-                          "filename": f"Nexus-EndNote-{now_iso()[:10]}.enw",
+                          "filename": f"PaperLibrary-EndNote-{now_iso()[:10]}.enw",
                           "count": len(papers), "missing": missing})
 
 
@@ -121,7 +121,7 @@ $accept = { $dialog.FileNames }
         selection = """
 $dialog = [Windows.Forms.SaveFileDialog]::new()
 $dialog.Title = 'Create EndNote library'
-$dialog.FileName = 'Nexus-EndNote.enl'
+$dialog.FileName = 'PaperLibrary-EndNote.enl'
 $dialog.DefaultExt = 'enl'
 $dialog.OverwritePrompt = $false
 $dialog.CheckPathExists = $true
