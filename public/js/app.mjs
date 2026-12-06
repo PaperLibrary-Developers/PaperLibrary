@@ -100,8 +100,22 @@ const { h, toast, debounce } = util
       control.style.setProperty('--glass-pointer-position', `${x}px ${y}px`)
     }
 
+    // pointermove 每秒能来上百次：每帧最多取一次坐标，避免在移动端 / 高频鼠标下反复 layout
+    let glassFrame = 0
+    let glassPoint = null
+    const flushGlassPoint = () => {
+      glassFrame = 0
+      const point = glassPoint
+      glassPoint = null
+      if (point) moveHighlight(point)
+    }
+    const queueGlassPoint = ev => {
+      glassPoint = ev
+      if (!glassFrame) glassFrame = requestAnimationFrame(flushGlassPoint)
+    }
+
     document.addEventListener('pointerover', moveHighlight, { passive: true })
-    document.addEventListener('pointermove', moveHighlight, { passive: true })
+    document.addEventListener('pointermove', queueGlassPoint, { passive: true })
   }
 
   /* ---------------- 侧栏抽屉（展开 / 收起 + 遮罩 + 焦点管理） ----------------
@@ -887,6 +901,18 @@ const { h, toast, debounce } = util
       }
       if (state.prefs.skin === initialSkin && (server.skin === 'classic' || server.skin === 'glass')) {
         appearance.skin = server.skin
+      }
+      // 自动更新的偏好也要跟服务端对齐（换机器/换浏览器后开关与节流时间要一致）。
+      // 这些键没有「本地默认值」可比较，所以只在本地还缺省时采用服务端的值，
+      // 不会把刚在这台机器上改过的设置又改回去。
+      for (const key of ['updateAutoCheck', 'updateAutoDownload']) {
+        if (typeof server[key] === 'boolean' && state.prefs[key] === undefined) appearance[key] = server[key]
+      }
+      if (Number(server.updateLastCheckAt) > 0 && !Number(state.prefs.updateLastCheckAt)) {
+        appearance.updateLastCheckAt = Number(server.updateLastCheckAt)
+      }
+      if (typeof server.updateSkippedVersion === 'string' && !state.prefs.updateSkippedVersion) {
+        appearance.updateSkippedVersion = server.updateSkippedVersion
       }
       if (Object.keys(appearance).length) {
         patch({ prefs: appearance })
