@@ -5,7 +5,7 @@ export const CSS_LINK_ID = 'lv-pdfviewer-css'
 
 export const STYLE_TEXT = `
 .lv-pdf-translation-preview {
-  position: fixed; inset: auto 16px 16px auto; margin: 0; z-index: 120;
+  position: fixed; inset: auto 16px 16px auto; margin: 0; z-index: 55;
   width: min(410px, calc(100vw - 32px)); max-height: min(62vh, 640px);
   box-sizing: border-box; padding: 15px; overflow: hidden;
   border: 1px solid var(--border); border-radius: var(--radius-sm, 8px);
