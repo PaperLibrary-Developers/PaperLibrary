@@ -464,6 +464,8 @@ function buildDock () {
   // （焦点由 setOpen 统一还到侧栏入口，这里不再抢）
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Escape' || !isOpen()) return
+    // 这一下 Esc 是「收面板」的意思，别再让浏览器的默认行为（退出全屏 / 关对话框）接着处理
+    ev.preventDefault()
     setOpen(false)
   })
 

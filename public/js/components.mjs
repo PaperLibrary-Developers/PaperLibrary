@@ -72,17 +72,28 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
       const title = opts.title || (value ? '我的评分：' + value + ' / 5（在详情页打分）' : '还没评分（在详情页打分）')
       return h('span.stars', { title: title, html: starsHtml(value) })
     }
-    const current = Math.max(0, Math.min(5, Number(rating) || 0))
+    let current = Math.max(0, Math.min(5, Number(rating) || 0))
     const wrap = h('span.stars.interactive', { role: 'group', 'aria-label': '文献评分', title: '点击打分（再点一次清除）' })
+    // 点完就地重画：星星不必靠调用方 render() 整个页面（那会丢掉滚动位置）
+    const paintStars = value => {
+      Array.from(wrap.children).forEach((btn, idx) => {
+        const n = idx + 1
+        btn.textContent = n <= value ? '★' : '☆'
+        const active = value === n
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false')
+        btn.setAttribute('aria-label', active ? `清除 ${n} 星评分` : `打 ${n} 分`)
+      })
+    }
     for (let i = 1; i <= 5; i++) {
-      const active = current === i
       wrap.appendChild(h('button.star-rate-btn', {
         type: 'button',
-        'aria-label': active ? `清除 ${i} 星评分` : `打 ${i} 分`,
-        'aria-pressed': active ? 'true' : 'false',
+        'aria-label': current === i ? `清除 ${i} 星评分` : `打 ${i} 分`,
+        'aria-pressed': current === i ? 'true' : 'false',
         onclick: ev => {
           ev.stopPropagation()
           const next = current === i ? 0 : i
+          current = next
+          paintStars(next)
           opts.onChange(next)
         },
         onkeydown: ev => ev.stopPropagation()

@@ -819,7 +819,9 @@ import { go, refreshMeta } from '../shell/app-api.mjs'
     })
 
     const submitBtn = h('button.btn.primary', { type: 'submit' }, '保存修改')
+    // data-paper-form：全局 Ctrl+S 靠它找到这页的表单并 requestSubmit
     const form = h('form.form', {
+      'data-paper-form': '',
       onsubmit: async ev => {
         ev.preventDefault()
         const payload = {

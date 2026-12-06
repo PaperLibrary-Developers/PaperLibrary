@@ -292,6 +292,8 @@ async function detailHandler (ctx) {
     const tag = (ev.target.tagName || '').toLowerCase()
     if (ev.defaultPrevented || tag === 'input' || tag === 'textarea' || ev.target.isContentEditable) return
     if (copilotOpen()) return
+    // 弹窗（删除确认、路径选择、EndNote 选择器…）开着时 Esc 归弹窗自己收，不跟着返回上一页
+    if (document.querySelector('dialog[open], .modal-back')) return
     if (ev.key === 'e') go('#/edit/' + encodeURIComponent(paper.id))
     if (ev.key === 'Escape') { if (history.length > 1) history.back(); else go('#/') }
   }, { signal })

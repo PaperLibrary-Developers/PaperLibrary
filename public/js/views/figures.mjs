@@ -99,6 +99,7 @@ function figuresHandler (ctx) {
   function renderBar () {
     const search = h('input.input', {
       type: 'search',
+      id: 'figures-search-input',
       value: st.q,
       placeholder: '搜索图注 / 图表描述（回车搜索）',
       autocomplete: 'off',

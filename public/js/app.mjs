@@ -776,14 +776,26 @@ const { h, toast, debounce } = util
   /* ---------------- 快捷键 ---------------- */
 
   function bindShortcuts () {
+    /** 首页 / 独立搜索页 / 图表页的搜索框：谁在场就聚焦谁（Ctrl+K 与 / 共用） */
+    function focusSearchInput () {
+      for (const id of ['search-input', 'search-page-input', 'figures-search-input']) {
+        const el = document.getElementById(id)
+        if (el && el.getClientRects().length) {
+          el.focus()
+          if (typeof el.select === 'function') el.select()
+          return true
+        }
+      }
+      return false
+    }
     document.addEventListener('keydown', ev => {
       if (document.querySelector('.endnote-dialog[open], .endnote-picker-lock[open]')) return
       const tag = (ev.target.tagName || '').toLowerCase()
       const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target.isContentEditable
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
         ev.preventDefault()
-        const input = document.getElementById('search-input')
-        if (input) { input.focus(); input.select() } else { state.prefs.focusSearch = true; setHash('') }
+        // 已经在搜索页/图表页时不要跳回首页，直接聚焦本页的搜索框
+        if (!focusSearchInput()) { state.prefs.focusSearch = true; setHash('') }
         return
       }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'b') {
@@ -793,7 +805,7 @@ const { h, toast, debounce } = util
         return
       }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
-        const form = document.querySelector('form[data-paper-form]')
+        const form = document.querySelector('form[data-paper-form], form[data-manual-form]')
         if (form) { ev.preventDefault(); form.requestSubmit() }
         return
       }
@@ -809,8 +821,7 @@ const { h, toast, debounce } = util
       if (ev.key === 't') { toggleTheme() }
       if (ev.key === '/') {
         ev.preventDefault()
-        const input = document.getElementById('search-input')
-        if (input) input.focus()
+        focusSearchInput()
       }
     })
   }

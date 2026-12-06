@@ -332,7 +332,7 @@ export function buildDetailHeaderAndMeta ({
               if (isStale()) return
               paper.rating = value
               toast(value ? '已打 ' + value + ' 分' : '已清除评分')
-              render()
+              // 星星已在组件里就地重画；这里不整页 render()，免得丢掉滚动位置、打断正在读的正文
             } catch (err) { toast(err.message, 'error') }
           }
         }),
@@ -397,7 +397,13 @@ export function buildDetailHeaderAndMeta ({
           foldersUi.notifyChanged()
           if (isStale()) return
           toast('已移到「' + (path ? path.split('/').pop() : foldersUi.ROOT_LABEL) + '」')
-          render()
+          paper.folder = path
+          // 就地改分类：只换 chip 的字与样式，不重建整页
+          const label = paper.folder ? paper.folder.split('/').join(' / ') : '未分类'
+          folderChip.classList.toggle('has', !!paper.folder)
+          folderChip.title = '当前分类：' + (paper.folder || '未分类') + '（点击更改）'
+          const text = folderChip.querySelector('.meta-folder-t')
+          if (text) text.textContent = label
         } catch (err) {
           toast('移动失败：' + (err && err.message ? err.message : err))
         }
