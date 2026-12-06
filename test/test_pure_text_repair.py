@@ -89,6 +89,30 @@ class DashesAndSpacing(unittest.TestCase):
         self.assertEqual(tr.tidy_spacing("( a )"), "(a)")
 
 
+class SanitizeFileName(unittest.TestCase):
+    def test_strips_illegal_chars_and_trims(self):
+        from shared.pure.text import sanitize_file_name
+        self.assertEqual(sanitize_file_name("a/b:c*d?"), "a b c d")
+        self.assertEqual(sanitize_file_name("  末尾点号...  "), "末尾点号")
+        self.assertEqual(sanitize_file_name(""), "document")
+
+    def test_windows_reserved_names_are_prefixed(self):
+        from shared.pure.text import sanitize_file_name
+        self.assertEqual(sanitize_file_name("CON"), "_CON")
+        self.assertEqual(sanitize_file_name("nul.pdf"), "_nul.pdf")
+        self.assertEqual(sanitize_file_name("COM3.pdf"), "_COM3.pdf")
+        # 只有整个主名等于设备名才算保留名，"COM3 数据" 是正常文件名
+        self.assertEqual(sanitize_file_name("COM3 数据"), "COM3 数据")
+        self.assertEqual(sanitize_file_name("Conway"), "Conway")
+
+    def test_truncation_does_not_leave_trailing_dot_or_space(self):
+        from shared.pure.text import sanitize_file_name
+        long_title = "字" * 80 + ". " + "尾" * 10
+        out = sanitize_file_name(long_title, max_length=20)
+        self.assertLessEqual(len(out), 20)
+        self.assertFalse(out.endswith((" ", ".")), repr(out))
+
+
 class RepairPipeline(unittest.TestCase):
     def test_repair_alias_and_pipeline(self):
         self.assertIs(tr.repair, tr.repair_text)

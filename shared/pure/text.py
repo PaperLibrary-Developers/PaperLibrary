@@ -175,6 +175,15 @@ def join_formula_fragments(text) -> str:
     return re.sub(r"\s+", " ", " ".join(w for w in out if w)).strip()
 
 
+# Windows 的设备名不能当文件名（不分大小写、带不带扩展名都一样）：
+# "CON.pdf" 建不出来，而 "Aging " 与 "Aging" 会被同一个目录名吞掉。
+WINDOWS_RESERVED_NAMES = frozenset(
+    ["con", "prn", "aux", "nul", "conin$", "conout$"]
+    + ["com%d" % n for n in range(1, 10)]
+    + ["lpt%d" % n for n in range(1, 10)]
+)
+
+
 def sanitize_file_name(title, max_length: int = 70) -> str:
     name = "" if title is None else str(title)
     name = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
@@ -185,7 +194,13 @@ def sanitize_file_name(title, max_length: int = 70) -> str:
     name = re.sub(r"[.\s]+$", "", name)
     if len(name) > max_length:
         name = name[:max_length].strip()
-    return name or "document"
+        name = name.rstrip(" .")
+    if not name:
+        return "document"
+    # "CON" / "CON.pdf" 一样建不出来，只在主名前面加下划线，保留原样便于识别
+    if name.split(".")[0].strip().lower() in WINDOWS_RESERVED_NAMES:
+        name = "_" + name
+    return name
 
 
 def zh_collation_key(text):
