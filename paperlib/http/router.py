@@ -72,6 +72,18 @@ class Router:
         except UnsupportedMediaTypeError as exc:
             if not ctx.started:
                 ctx.fail(exc.status, str(exc))
+        except ValueError as exc:
+            # 请求体相关（长度非法、不完整、过大）是客户端的问题：400/413，不是 500
+            if not ctx.started:
+                status = 413 if "过大" in str(exc) else 400
+                ctx.fail(status, str(exc) or "请求无法处理")
+        except AttributeError as exc:
+            # 请求体是数组/字符串却按对象用（body.get(...)）：同样算 400
+            message = str(exc)
+            if not ctx.started and ("object has no attribute 'get'" in message or "has no attribute 'get'" in message):
+                ctx.fail(400, "JSON 请求体必须是对象（{} 键值对）")
+            else:
+                raise
         except Exception as exc:  # noqa: BLE001 - HTTP 层兜底，不泄漏堆栈
             import traceback
 

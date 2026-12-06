@@ -240,7 +240,9 @@ def main(argv=None, root=None):
     config.port = server.httpd.server_address[1]
     services.runtime.port = config.port
     url = "http://%s:%d/" % (browser_host, config.port)
-    services.runtime.on_shutdown = server.shutdown
+    # 网页里的「停止服务」必须走同一个出口：先 save_now() 落盘，再关 httpd，
+    # 只调 server.shutdown() 会跳过存盘，刚改的数据就留在内存里了。
+    services.runtime.on_shutdown = lambda: shutdown("api")
     # 在线监听：页面挂一条 SSE，全部关掉 idle_exit 秒后自动停机（0 = 关掉这个行为）
     services.runtime.presence = PresenceTracker(
         idle_seconds=config.idle_exit,
@@ -315,4 +317,8 @@ def main(argv=None, root=None):
         on_signal(None, None)
     finally:
         services.endnote.stop()
+        try:
+            store.repo.close()
+        except Exception:  # noqa: BLE001 - 退出路径上再抛异常只会盖住真正的原因
+            pass
     return 0

@@ -143,6 +143,9 @@ class Ctx:
     def _send_headers(self, status, headers):
         handler = self.handler
         handler.send_response(status)
+        # 一律不猜类型：用户上传的附件里可能混着 .html/.svg，猜错就会在本站源下执行脚本
+        if not any(k.lower() == "x-content-type-options" for k in headers):
+            handler.send_header("X-Content-Type-Options", "nosniff")
         for key, value in headers.items():
             handler.send_header(key, value)
         if not any(k.lower() in ("content-length", "transfer-encoding") for k in headers):
@@ -203,6 +206,9 @@ class Ctx:
             self.handler.wfile.flush()
         except Exception:
             pass
+        # 流没有 Content-Length，这条连接不能复用：让 http.server 写完就关，
+        # 否则浏览器会试着在同一条连接上再发请求，而我们已经没有响应边界可依。
+        self.handler.close_connection = True
 
     def send_file(self, abs_path, inline=None, download=None, cache=None, content_type=None):
         """支持 Range / ETag 的文件响应（对应 Node 的 sendFile）。"""
@@ -228,11 +234,22 @@ class Ctx:
         }
         from urllib.parse import quote
 
-        if download:
-            headers["Content-Disposition"] = 'attachment; filename="' + quote(str(download), safe="") + '"'
-        elif inline:
-            headers["Content-Disposition"] = 'inline; filename="' + quote(str(inline), safe="") + '"'
+        if download or inline:
+            name = str(download or inline)
+            disposition = "attachment" if download else "inline"
+            # 只写 percent-encoded 的 filename= 会让中文名在某些浏览器里变成乱码；
+            # RFC 5987 的 filename*=UTF-8'' 才是标准写法，两个都给最稳。
+            headers["Content-Disposition"] = (
+                disposition + '; filename="'
+                + quote(name, safe="") + "; filename*=UTF-8''"
+                + quote(name, safe="") + '"'
+            )
         headers["Cache-Control"] = cache or "no-cache"
+        lowered = ctype.split(";", 1)[0].strip().lower()
+        if inline and lowered in ("text/html", "application/xhtml+xml", 
+                                  "image/svg+xml", "text/xml", "application/xml"):
+            # 用户上传的网页/矢量图在浏览器里是「同源」的，必须锁进沙箱里看
+            headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 
         if self.headers.get("If-None-Match") == etag:
             self._send_headers(304, headers)

@@ -142,29 +142,26 @@ def now_iso() -> str:
 def read_body(handler, limit: int = 40 * 1024 * 1024) -> bytes:
     """读取原始请求体（上传接口用）；超限抛 ValueError（由 HTTP 层转 413/400）。"""
     length = handler.headers.get("Content-Length")
-    if length is not None:
-        try:
-            size = int(length)
-        except ValueError:
-            size = -1
-        if size > limit:
-            raise ValueError("请求体过大（上限 %dMB）" % round(limit / 1024 / 1024))
-        if size == 0:
-            return b""
-        if size > 0:
-            return handler.rfile.read(size)
-    # 分块读取（无 Content-Length 的情况）
-    chunks = []
-    total = 0
-    while True:
-        chunk = handler.rfile.read(65536)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > limit:
-            raise ValueError("请求体过大（上限 %dMB）" % round(limit / 1024 / 1024))
-        chunks.append(chunk)
-    return b"".join(chunks)
+    if length is None:
+        # 没有 Content-Length 就当没有请求体。
+        # 原来这里退化成「一直读到 EOF」，而 HTTP/1.1 的连接默认是 keep-alive、
+        # 对端根本不会发 EOF，于是线程就挂在这条连接上，直到浏览器超时。
+        return b""
+    try:
+        size = int(str(length).strip())
+    except (TypeError, ValueError):
+        raise ValueError("Content-Length 不是合法数字") from None
+    if size < 0:
+        raise ValueError("Content-Length 不能为负数")
+    if size > limit:
+        raise ValueError("请求体过大（上限 %dMB）" % round(limit / 1024 / 1024))
+    if size == 0:
+        return b""
+    data = handler.rfile.read(size)
+    if len(data) != size:
+        # 客户端中途断开/声明长度与实际不符：报 400，别把半个 JSON 交给上层去解析
+        raise ValueError("请求体不完整（声明 %d 字节，收到 %d 字节）" % (size, len(data)))
+    return data
 
 
 FORBIDDEN_JSON_CONTENT_TYPES = frozenset({

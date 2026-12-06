@@ -162,9 +162,15 @@ def list_papers(ctx):
 
 def create(ctx):
     services = ctx.services
-    body = ctx.read_json() or {}
+    body = ctx.read_json()
+    if body is None:
+        body = {}
     if not isinstance(body, dict):
+        # 用 `or {}` 时这个判断永远不成立：传 [] 进来会被换成 {}，
+        # 结果凭空建出一条没有标题的空白文献。
         return ctx.fail(400, "文献字段须为对象")
+    if not str(body.get("title") or "").strip() and not body.get("pdfFile"):
+        return ctx.fail(400, "请先填写标题（或指定 pdfFile）")
     try:
         if body.get("pdfFile"):
             folder = parent_path(body["pdfFile"])

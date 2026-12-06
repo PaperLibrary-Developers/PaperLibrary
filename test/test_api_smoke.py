@@ -323,11 +323,33 @@ class SmokeTest(unittest.TestCase):
         status, data = self.fx.json("PATCH", "/api/tags", {"x": 1})
         self.assertEqual(status, 404)
 
-    def test_invalid_json_500(self):
+    def test_invalid_json_400(self):
+        # 坏 JSON 是客户端问题：必须 400，不能伪装成服务器内部错误
         status, ctype, body = self.fx.call("POST", "/api/papers",
                                            raw=(b"{not json", {"Content-Type": "application/json"}))
-        self.assertEqual(status, 500)
+        self.assertEqual(status, 400)
         self.assertIn("JSON", json.loads(body)["error"])
+
+    def test_no_content_length_is_empty_body(self):
+        # 没有 Content-Length 时不能挂在这条 keep-alive 连接上等 EOF：
+        # 直接说「没有请求体」即可（这里 /api/papers 缺 title，自然回 400）
+        import socket
+
+        with socket.create_connection(("127.0.0.1", self.fx.config.port), timeout=20) as sock:
+            sock.sendall(
+                b"POST /api/papers HTTP/1.1\r\n"
+                b"Host: 127.0.0.1\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            received = b""
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                received += chunk
+        status_line = received.split(b"\r\n", 1)[0].decode("latin-1")
+        self.assertIn("400", status_line)
 
     def test_paper_crud_and_range(self):
         status, data = self.fx.json("POST", "/api/papers",
