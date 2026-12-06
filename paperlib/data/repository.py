@@ -295,6 +295,24 @@ class Repository:
                 )
             self._record_body_change(key)
 
+    def rename_text(self, old_key, new_key):
+        """附件改名后把全文缓存挪到新键（旧行删掉，不留孤儿正文）。"""
+        if old_key == new_key:
+            return False
+        with self._lock:
+            with self.conn:
+                row = self.conn.execute(
+                    "SELECT text, updated_at FROM paper_text WHERE paper_id = ?",
+                    (old_key,)).fetchone()
+                if row is None:
+                    return False
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO paper_text(paper_id,text,chars,updated_at) "
+                    "VALUES(?,?,?,?)",
+                    (new_key, row["text"], len(row["text"] or ""), row["updated_at"]))
+                self.conn.execute("DELETE FROM paper_text WHERE paper_id = ?", (old_key,))
+        return True
+
     def delete_text(self, key):
         with self._lock:
             with self.conn:

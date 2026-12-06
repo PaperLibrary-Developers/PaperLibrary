@@ -332,6 +332,26 @@ class Importer:
         return {"changed": len([r for r in results if r["changed"]]),
                 "total": len(files), "results": results}
 
+    def _migrate_attachment_refs(self, paper_id, old_name, new_name):
+        """附件改名后，把挂在旧文件名上的数据挪到新文件名上。
+
+        附件的批注 kind 里写着文件名（pdf-annotations:attachment:<文件>[:orig|:trans]），
+        SI 全文缓存的键是 att-<文件>；不跟着改，改名就等于把批注和已抽取的正文丢在旧名字下。
+        """
+        if not old_name or old_name == new_name:
+            return
+        repo = self.db.repo
+        base = "pdf-annotations:attachment:"
+        for suffix in ("", ":orig", ":trans"):
+            try:
+                repo.rename_analysis(paper_id, base + old_name + suffix, base + new_name + suffix)
+            except Exception as exc:  # noqa: BLE001
+                print("[attachments] 批注迁移失败：" + str(exc))
+        try:
+            repo.rename_text("att-" + old_name, "att-" + new_name)
+        except Exception as exc:  # noqa: BLE001
+            print("[attachments] 全文迁移失败：" + str(exc))
+
     def tidy_attachment_names(self, on_renamed=None):
         """重整补充材料（SI）的文件名：<文献id>-<乱名>.pdf → <文献id>-<标题> SI.pdf。
 
@@ -363,7 +383,9 @@ class Importer:
                 repaired_note = ""
                 # 自愈：记录里的文件名对不上盘上的文件时，按 <文献id>- 前缀认领回来
                 if not old_name or not (root / old_name).is_file():
-                    found = find_attachment_on_disk(str(root), paper)
+                    bound = {str((other or {}).get("file") or "") for other in attachments
+                             if other is not att}
+                    found = find_attachment_on_disk(str(root), paper, bound)
                     if not found:
                         results.append({"old": old_name, "next": "", "changed": False,
                                         "paperId": paper.get("id"), "reason": "文件不在了"})
@@ -394,6 +416,7 @@ class Importer:
                     raise
                 taken.discard(old_name)
                 taken.add(nxt)
+                self._migrate_attachment_refs(paper_id, old_name, nxt)
                 if callable(on_renamed):
                     try:
                         on_renamed(paper.get("id"), old_name, nxt)

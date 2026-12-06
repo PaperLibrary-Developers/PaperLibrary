@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -70,6 +71,8 @@ class WebSearch:
         self.file = Path(data_dir) / "websearch.json"
         self.settings = json.loads(json.dumps(DEFAULTS))
         self.cache = {}
+        # HTTP 每个请求一个线程：用量累加、跨月清零、写盘读-改-写都可能撞车
+        self._lock = threading.RLock()
         self.load()
 
     # ---------- 配置 ----------
@@ -89,7 +92,8 @@ class WebSearch:
 
     def save(self):
         try:
-            write_json_atomic(self.file, dump_with_protected_secret(self.settings, "exaApiKey"))
+            with self._lock:
+                write_json_atomic(self.file, dump_with_protected_secret(self.settings, "exaApiKey"))
         except OSError as exc:
             print("[websearch] 配置保存失败：" + str(exc))
 
@@ -121,6 +125,10 @@ class WebSearch:
 
     def current_usage(self):
         """本月用量（跨月自动清零）。"""
+        with self._lock:
+            return self._current_usage_locked()
+
+    def _current_usage_locked(self):
         month = time.strftime("%Y-%m", time.gmtime())
         usage = self.settings.get("usage") or {}
         if not usage.get("month") or usage.get("month") != month:
@@ -134,14 +142,16 @@ class WebSearch:
         }
 
     def record_usage(self, pages):
-        usage = self.current_usage()
-        usage["searches"] = _num(usage.get("searches"), 0) + 1
-        usage["pages"] = _num(usage.get("pages"), 0) + _num(pages, 0)
-        usage["estCostUsd"] = round(
-            _num(usage.get("estCostUsd"), 0) + PRICE["searchPerRequest"] + _num(pages, 0) * PRICE["contentPerPage"],
-            4)
-        self.settings["usage"] = usage
-        self.save()
+        with self._lock:
+            usage = self._current_usage_locked()
+            usage["searches"] = _num(usage.get("searches"), 0) + 1
+            usage["pages"] = _num(usage.get("pages"), 0) + _num(pages, 0)
+            usage["estCostUsd"] = round(
+                _num(usage.get("estCostUsd"), 0) + PRICE["searchPerRequest"]
+                + _num(pages, 0) * PRICE["contentPerPage"],
+                4)
+            self.settings["usage"] = usage
+            self.save()
 
     def over_budget(self):
         """本月估算花费是否已达上限。"""

@@ -283,6 +283,41 @@ class TidyTest(ImporterTestBase):
         self.assertIn("按 id 前缀认领", row["reason"])
         self.assertEqual(row["next"], "p1-Cucurbituril Review SI.pdf")
 
+    def test_tidy_attachment_moves_fulltext_and_annotations(self):
+        att = {"file": "p1-乱码.pdf", "originalName": "乱码.pdf", "size": 3, "kind": "pdf"}
+        self.add(id="p1", attachments=[att])
+        (Path(self.store.attachments_dir) / "p1-乱码.pdf").write_bytes(b"abc")
+        self.store.repo.set_text("att-p1-乱码.pdf", "SI 正文")
+        base = "pdf-annotations:attachment:"
+        self.store.repo.save_analysis("p1", base + "p1-乱码.pdf", {"items": []})
+        self.store.repo.save_analysis("p1", base + "p1-乱码.pdf:trans", {"items": []})
+        result = self.library.tidy_attachment_names()
+        nxt = result["results"][0]["next"]
+        self.assertTrue(result["changed"], result)
+        # 全文缓存跟着改名走，旧键不留孤儿正文
+        self.assertEqual(self.store.repo.get_text("att-p1-乱码.pdf"), "")
+        self.assertEqual(self.store.repo.get_text("att-" + nxt), "SI 正文")
+        # 批注 kind 里写着文件名，原件与译文两份都要挪
+        self.assertIsNotNone(self.store.repo.get_analysis("p1", base + nxt))
+        self.assertIsNotNone(self.store.repo.get_analysis("p1", base + nxt + ":trans"))
+        self.assertIsNone(self.store.repo.get_analysis("p1", base + "p1-乱码.pdf"))
+
+    def test_tidy_attachment_reclaim_skips_names_bound_to_other_attachments(self):
+        # 同名文献的两个附件：一个记录还在，另一个的文件丢了
+        self.add(id="p1", attachments=[
+            {"file": "p1-keep.pdf", "originalName": "keep.pdf"},
+            {"file": "gone.pdf", "originalName": "gone.pdf"},
+        ])
+        (Path(self.store.attachments_dir) / "p1-keep.pdf").write_bytes(b"abc")
+        result = self.library.tidy_attachment_names()
+        # 文件丢了的那个不能再认领已被占用的 p1-keep.pdf：它只能老实报「文件不在了」
+        changed = [row for row in result["results"] if row["changed"]]
+        missing = [row for row in result["results"] if not row["changed"]]
+        self.assertEqual(len(changed), 1, result)
+        self.assertEqual(len(missing), 1, result)
+        self.assertIn("文件不在了", missing[0]["reason"])
+        self.assertNotEqual(changed[0]["next"], "")
+
     def test_tidy_attachment_missing_dir(self):
         result = self.library.tidy_attachment_names()
         self.assertEqual(result, {"changed": 0, "total": 0, "results": [], "repaired": 0})
