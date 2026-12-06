@@ -187,7 +187,7 @@ class SmokeTest(unittest.TestCase):
         llm = LLM(self.fx.data_dir)
         saved = dict(llm.settings)
         try:
-            llm.settings.update({"apiKey": "sk-selftest-1234567890"})
+            llm.settings.update({"apiKey": "selftest-placeholder-1234"})
             self.assertEqual(llm.translate_problem(), "")
             for patch_settings, expected in (
                 ({"baseURL": ""}, "接口地址"),
@@ -195,7 +195,7 @@ class SmokeTest(unittest.TestCase):
                 ({"apiKey": ""}, "API 密钥"),
             ):
                 with self.subTest(expected=expected):
-                    probe = dict(saved, apiKey="sk-selftest-1234567890")
+                    probe = dict(saved, apiKey="selftest-placeholder-1234")
                     probe.update(patch_settings)
                     llm.settings = probe
                     self.assertIn(expected, llm.translate_problem())

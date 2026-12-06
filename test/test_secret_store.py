@@ -19,7 +19,7 @@ class SecretStoreUnitTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Windows DPAPI 仅在 Windows 生效")
     def test_dpapi_roundtrip_randomization_and_corrupt_handling(self):
         self.assertTrue(secret_store.is_dpapi_available())
-        for sample in ("sk-live-secret-1234567890", "中文密钥-αβγ-🔐", "k" * 256):
+        for sample in ("placeholder-live-secret-12", "中文密钥-αβγ-🔐", "k" * 256):
             c1 = secret_store.protect_secret(sample)
             c2 = secret_store.protect_secret(sample)
             self.assertTrue(c1.startswith(secret_store.DPAPI_PREFIX))
@@ -42,8 +42,8 @@ class SecretStoreUnitTests(unittest.TestCase):
 
     def test_non_windows_transparent_fallback(self):
         with mock.patch.object(secret_store, "is_dpapi_available", return_value=False):
-            self.assertEqual(secret_store.protect_secret("sk-plain"), "sk-plain")
-            self.assertEqual(secret_store.unprotect_secret("sk-plain"), ("sk-plain", False))
+            self.assertEqual(secret_store.protect_secret("plain-token"), "plain-token")
+            self.assertEqual(secret_store.unprotect_secret("plain-token"), ("plain-token", False))
             self.assertEqual(secret_store.unprotect_secret("dpapi:v1:QUFB"), ("", False))
 
 
@@ -58,13 +58,13 @@ class AdapterSecretPersistenceTests(unittest.TestCase):
     def test_llm_websearch_sources_encrypt_at_rest_and_reload(self):
         # 1) LLM
         llm = LLM(self.tmp)
-        llm.update({"apiKey": "sk-llm-super-secret-9999"})
+        llm.update({"apiKey": "placeholder-super-secret-9999"})
         raw_settings = (self.tmp / "settings.json").read_text(encoding="utf-8")
-        self.assertNotIn("sk-llm-super-secret-9999", raw_settings)
+        self.assertNotIn("placeholder-super-secret-9999", raw_settings)
         self.assertTrue(json.loads(raw_settings)["apiKey"].startswith(secret_store.DPAPI_PREFIX))
         reloaded_llm = LLM(self.tmp)
-        self.assertEqual(reloaded_llm.settings["apiKey"], "sk-llm-super-secret-9999")
-        self.assertEqual(reloaded_llm.public_settings()["keyHint"], "sk-l…9999")
+        self.assertEqual(reloaded_llm.settings["apiKey"], "placeholder-super-secret-9999")
+        self.assertEqual(reloaded_llm.public_settings()["keyHint"], "plac…9999")
 
         # 2) WebSearch (Exa)
         ws = WebSearch(self.tmp)
@@ -88,7 +88,7 @@ class AdapterSecretPersistenceTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Windows DPAPI 仅在 Windows 生效")
     def test_legacy_plaintext_files_auto_migrate_on_load(self):
         (self.tmp / "settings.json").write_text(
-            json.dumps({"provider": "deepseek", "apiKey": "sk-legacy-plain-1111"}),
+            json.dumps({"provider": "deepseek", "apiKey": "placeholder-legacy-1111"}),
             encoding="utf-8",
         )
         (self.tmp / "websearch.json").write_text(
@@ -105,13 +105,13 @@ class AdapterSecretPersistenceTests(unittest.TestCase):
         src = Sources(self.tmp)
 
         # 内存中立即可用明文
-        self.assertEqual(llm.settings["apiKey"], "sk-legacy-plain-1111")
+        self.assertEqual(llm.settings["apiKey"], "placeholder-legacy-1111")
         self.assertEqual(ws.settings["exaApiKey"], "exa-legacy-plain-2222")
         self.assertEqual(src.settings["openalexApiKey"], "oa-legacy-plain-3333")
 
         # 磁盘上已自动平滑迁移为 DPAPI 密文
         for fname, field, secret in (
-            ("settings.json", "apiKey", "sk-legacy-plain-1111"),
+            ("settings.json", "apiKey", "placeholder-legacy-1111"),
             ("websearch.json", "exaApiKey", "exa-legacy-plain-2222"),
             ("sources.json", "openalexApiKey", "oa-legacy-plain-3333"),
         ):
