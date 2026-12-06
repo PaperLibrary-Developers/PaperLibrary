@@ -158,7 +158,7 @@ class EndNote:
             snapshot = read_library(staged)
             records = {item["nexusId"]: item for item in snapshot["records"].values()}
             if len(snapshot["records"]) != len(papers) or records.keys() != {paper["id"] for paper in papers}:
-                raise EndNoteReadError("EndNote 入库核对失败，生成的题录没有完整对应到 Nexus 文献")
+                raise EndNoteReadError("EndNote 入库核对失败，生成的题录没有完整对应到 PaperLibrary 文献")
             for pid, original in pdfs.items():
                 attachments = [Path(path) for path in records[pid]["paths"]]
                 if len(attachments) != 1 or not attachments[0].is_relative_to(data / "PDF"):
