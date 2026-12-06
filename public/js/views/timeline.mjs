@@ -69,7 +69,17 @@ import { filterByTag, go, render } from '../shell/app-api.mjs'
       h('div.y', String(year)),
       h('div.tl-items', groups.get(year).map(item => h('div.tl-item', {
         style: { cursor: 'pointer' },
-        onclick: () => { go('#/paper/' + encodeURIComponent(item.id) ); }
+        // 卡片点击进详情；键盘用户 Tab 进来后 Enter / 空格也行（role=link 而非 button，语义上是导航）
+        role: 'link',
+        tabindex: '0',
+        'aria-label': '打开文献：' + String(item.title || ''),
+        onclick: () => { go('#/paper/' + encodeURIComponent(item.id) ); },
+        onkeydown: ev => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault()
+            go('#/paper/' + encodeURIComponent(item.id))
+          }
+        }
       },
         h('div', { style: { fontFamily: 'var(--font-serif)', fontSize: '16px', fontWeight: '600' } }, item.title),
         h('div', { style: { color: 'var(--muted)', fontSize: '12.8px', marginTop: '3px' } },

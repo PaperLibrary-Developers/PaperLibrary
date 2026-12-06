@@ -619,7 +619,11 @@ import { go, refreshMeta } from '../shell/app-api.mjs'
       mRating = 0
       renderMRating()
       const box = mTags.querySelector('.chips-input')
-      const fresh = components.tagInput([], { placeholder: '输入标签后按回车' })
+      // 重建时把现有标签建议一并带上（原来重建后建议下拉就没了，只能手打）
+      const fresh = components.tagInput([], {
+        placeholder: '输入标签后按回车',
+        suggestions: (getState().tags || []).slice(0, 16)
+      })
       mTags.replaceChild(fresh.querySelector('.chips-input'), box)
       mTags.getTags = fresh.getTags
     }

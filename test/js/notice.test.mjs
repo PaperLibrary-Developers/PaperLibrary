@@ -181,7 +181,11 @@ test('noticeFromRelease 用 Release 正文并保留本地运营位', () => {
   assert.equal(n.body, RELEASE_NEW.body)
   assert.equal(n.date, '2026-11-24')
   assert.ok(n.promo && n.promo.title === '广告位', '推广位仍来自本地 notice.json')
-  assert.equal(n.action.url, LOCAL_NOTICE.action.url)
+  assert.equal(n.action.url, RELEASE_NEW.url, '每条 Release 自己的说明页优先（翻历史版本时跳到那一版）')
+
+  // Release 没给 url 时才用本地 notice.json 的 action 兑底
+  const noEntryUrl = noticeFromRelease({ ...RELEASE_NEW, url: '' }, LOCAL_NOTICE)
+  assert.equal(noEntryUrl.action.url, LOCAL_NOTICE.action.url)
 
   const noPromo = noticeFromRelease(RELEASE_NEW, LOCAL_NOTICE, { promo: false })
   assert.equal(noPromo.promo, null)
