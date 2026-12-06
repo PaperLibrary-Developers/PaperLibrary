@@ -152,7 +152,7 @@ export function buildPdfAndAttachments ({
     onclick: () => { setTranslateMenu(false); toggleTranslation() }
   }, translateLabel)
   /* 「全文翻译 ⋮」：和按钮是同一个胶囊（边框、圆角都画在 .translate-split 上），
-     主体=全文翻译 / 全文重译，右侧 ⋮ 只展开翻译选项（目前一条「开启推理」）。 */
+     主体=全文翻译 / 全文重译，右侧 ⋮ 展开推理与重新解析选项。 */
   const reasoningTip = h('span.reasoning-tip', { role: 'tooltip', id: 'translate-reasoning-tip' },
     '请确认选用模型', h('b', '支持推理'), '；', h('br'), '开启后翻译效果更好但更昂贵')
   const reasoningWarn = h('span.reasoning-warn', { 'aria-hidden': 'true' }, h('span.reasoning-bang'))
@@ -166,15 +166,21 @@ export function buildPdfAndAttachments ({
   h('span.translate-reasoning-label.reasoning-label', '开启推理'),
   reasoningWarn,
   h('span.reasoning-tick', { 'aria-hidden': 'true' }, '✓'))
+  const reparseItem = h('button.more-item.translate-reparse', {
+    type: 'button',
+    role: 'menuitem',
+    title: '忽略缓存，重新上传原文 PDF 到 MinerU 后全文翻译',
+    onclick: () => { setTranslateMenu(false); toggleTranslation({ reparse: true }) }
+  }, '重新解析并翻译')
   const translateMenu = h('div.more-menu.translate-menu', {
     id: 'translate-menu', role: 'menu', 'aria-label': '翻译选项', hidden: ''
-  }, reasoningItem, reasoningTip)
+  }, reasoningItem, reasoningTip, reparseItem)
   const translateCaret = h('button.split-caret.translate-caret', {
     type: 'button',
     'aria-haspopup': 'menu',
     'aria-expanded': 'false',
     'aria-controls': 'translate-menu',
-    title: '翻译选项：开启推理',
+    title: '翻译选项：推理与重新解析',
     'aria-label': '翻译选项',
     onclick: ev => { ev.stopPropagation(); setTranslateMenu(translateMenu.hidden) },
     onkeydown: ev => {
@@ -249,6 +255,7 @@ export function buildPdfAndAttachments ({
     const total = info.total || 0
     if (stage === 'cancelling') return '正在取消'
     if (stage === 'parse') {
+      if (info.mineruCacheHit) return '使用已保存的 MinerU 版面'
       return info.layoutEngine === 'mineru' ? '等待 MinerU 返回结果' : '本地 PyMuPDF 分析中'
     }
     if (stage === 'translate') {
@@ -273,6 +280,17 @@ export function buildPdfAndAttachments ({
     return state.uncoveredCaptions + ' 个图注块未进入翻译' + locations
   }
 
+  function concentrationReviewMessage (state) {
+    const review = state.concentrationReview || {}
+    const reasons = [
+      ['source_concentration_conflict', 'PDF 文字层与识别结果的浓度不一致'],
+      ['concentration_mismatch', '译文未能保留原文浓度数值或单位']
+    ]
+    return reasons.flatMap(([key, message]) => Array.isArray(review[key]) && review[key].length
+      ? ['第 ' + review[key].join('、') + ' 页：' + message + '，已保留相关原文']
+      : []).join('；')
+  }
+
   function paintLangSwitch () {
     const hasTrans = !!translationInfo.exists
     const translating = translationInfo.state === 'running'
@@ -285,6 +303,7 @@ export function buildPdfAndAttachments ({
       btn.disabled = btn.dataset.mode === 'trans' && !hasTrans
     }
     translateBtn.disabled = translationAction
+    reparseItem.disabled = translationAction || translating
     translateBtn.classList.toggle('is-running', translating)
     if (translating) {
       translateLabel.textContent = '取消翻译'
@@ -305,7 +324,8 @@ export function buildPdfAndAttachments ({
       ? '正在翻译：点一下取消（已经花掉的模型调用不会退回）'
       : (translationInfo.state === 'failed' && translationInfo.error
           ? '上次失败：' + translationInfo.error
-          : uncoveredCaptionMessage(translationInfo) || '把原文就地翻译成中文并保留原版式，可随时切回原文')
+          : [concentrationReviewMessage(translationInfo), uncoveredCaptionMessage(translationInfo)].filter(Boolean).join('；') ||
+            '把原文就地翻译成中文并保留原版式，可随时切回原文')
   }
 
   /* 配置没配好时不再在按钮旁边挂红字：只在真正点下去的时候拦一次，用右下角 toast 说明原因。
@@ -449,8 +469,8 @@ export function buildPdfAndAttachments ({
     if (state.state === 'done') {
       const captions = state.renderedCaptions ? `，已翻译 ${state.renderedCaptions} 条图表题注` : ''
       const retained = state.preservedOriginal ? `，${state.preservedOriginal} 个文本块仍显示原文` : ''
-      const uncovered = uncoveredCaptionMessage(state)
-      toast('译文已生成' + captions + retained + (uncovered ? '，其中 ' + uncovered : ''), retained ? 'warn' : undefined)
+      const detail = [uncoveredCaptionMessage(state), concentrationReviewMessage(state)].filter(Boolean).join('；')
+      toast('译文已生成' + captions + retained + (detail ? '。' + detail : ''), retained ? 'warn' : undefined)
       switchLang('trans')
     } else if (state.state === 'failed') {
       toast('翻译失败：' + (state.error || '未知原因'), 'error')
@@ -514,28 +534,29 @@ export function buildPdfAndAttachments ({
     pdfMount = openPdfDocument(tab, pdfTabController.signal)
   }
 
-  async function toggleTranslation () {
+  async function toggleTranslation ({ reparse = false } = {}) {
     if (!pdfOk || translationAction) return
     const cancelling = translationInfo.state === 'running'
-    // 取消随时可以做；开始翻译前先看配置。大模型不可用直接拒绝，
-    // MinerU 缺失只降级（任务照跑，稍后用 toast 说明改用本地版面）。
-    let warning = ''
-    if (!cancelling) {
-      const preflight = await translationPreflight()
-      if (signal.aborted) return
-      if (preflight.reason) {
-        toast('翻译失败：' + preflight.reason, 'error')
-        return
-      }
-      warning = preflight.warning
-    }
+    if (reparse && cancelling) return
+    // 取消随时可以做；开始翻译前先看配置。普通翻译可以降级，
+    // 但明确请求重新解析时，不能把本地降级误说成重新解析。
     translationAction = true
     translationRevision++
     paintLangSwitch()
     try {
+      let warning = ''
+      if (!cancelling) {
+        const preflight = await translationPreflight()
+        if (signal.aborted) return
+        if (preflight.reason || (reparse && preflight.warning)) {
+          toast('翻译失败：' + (preflight.reason || '请先在 API 服务中配置并启用 MinerU'), 'error')
+          return
+        }
+        warning = preflight.warning
+      }
       const res = cancelling
         ? await api.cancelTranslation(paper.id)
-        : await api.startTranslation(paper.id, translationInfo.exists)
+        : await api.startTranslation(paper.id, translationInfo.exists, reparse)
       if (signal.aborted) return
       updateTranslationState(res.state)
       if (cancelling) {

@@ -1566,14 +1566,13 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 }
 .pdf-head-actions .translate-split > .btn.sm.split-main:disabled { background: transparent; }
 
-/* 翻译选项菜单：和上面的胶囊**等宽等高**，打开时从右上角弹出——缩放+下移淡入，避免「啪」地跳出来。 */
+/* 翻译选项菜单：从上方胶囊右沿弹出，宽度可随内容增大。 */
 .more-menu.translate-menu {
   /* .split 有 1px 边框，菜单相对它的 padding box 定位：右外扩 1px 才能压住胶囊右边框。
-     高度与胶囊一致；宽度以胶囊为下限、按内容放宽（文案带档位后会变长），
+     宽度以胶囊为下限、按内容放宽（文案带档位后会变长），
      但右缘固定贴胶囊右侧、向左生长，所以永远不会被面板右边裁掉。 */
   top: calc(100% + 6px); right: -1px; left: auto;
   width: max-content; min-width: calc(100% + 2px); max-width: min(320px, calc(100vw - 40px));
-  height: calc(100% + 2px);
   padding: 2px;
   transform-origin: top right;
 }
@@ -1585,16 +1584,16 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 }
 .more-item.translate-reasoning {
   display: flex; align-items: center; gap: 4px;
-  width: 100%; height: 100%; min-height: 0;
+  width: 100%; min-height: 28px;
   /* 右侧留出勾的位置：文案最长时（含「当前模型未启用」）文字会被压缩，
      勾不会跟着被挤出菜单。padding-right = 勾宽 + 间距 */
   padding: 0 20px 0 6px; font-size: 12.5px; border-radius: 5px;
   position: relative;
 }
-.more-item.translate-reasoning[disabled] { cursor: default; }
+.more-item.translate-reparse { min-height: 28px; padding: 4px 6px; font-size: 12.5px; }
 /* 菜单项被脚本聚焦时不画 UA 的粗黑焦点框，键盘走到这里用淡底色表示位置 */
-.more-item.translate-reasoning:focus { outline: none; }
-.more-item.translate-reasoning:focus-visible { background: var(--accent-soft); color: var(--accent-text); }
+.translate-menu .more-item:focus { outline: none; }
+.translate-menu .more-item:focus-visible { background: var(--accent-soft); color: var(--accent-text); }
 .more-item.translate-reasoning .translate-reasoning-label {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }

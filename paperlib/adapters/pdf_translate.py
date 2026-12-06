@@ -15,6 +15,7 @@ import zipfile
 from collections import Counter, deque
 from contextlib import contextmanager
 from copy import deepcopy
+from decimal import Decimal
 from difflib import SequenceMatcher
 from functools import partial
 from hashlib import sha256
@@ -31,6 +32,7 @@ from unicodedata import east_asian_width, normalize
 import pymupdf as fitz
 
 from paperlib.adapters.llm import LLM, LLMError
+from paperlib.adapters.pdf_glyphs import native_span_blocks, native_text_blocks
 from paperlib.adapters.mineru_layout import (
     iter_child_blocks, iter_direct_lines, restore_cross_page_spans, valid_bbox,
 )
@@ -72,6 +74,18 @@ PROTECTED_TOKEN = re.compile(
     r"(?:⟦[^⟦⟧]*⟧|<sup>[^<>]*</sup>|<sub>[^<>]*</sub>|−\d+(?:\.\d+)?)+"
 )
 TAG_RE = re.compile(r"(</?(?:sup|sub|i|b|em|strong)>)")
+# Check high-confidence numeric concentrations, not every number in prose.
+_MOLARITY_NUMBER = (
+    r"[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+    r"(?:[eE][+-]?[0-9]{1,4}|\s*[×x·]\s*10\s*\^\s*\{?[+-]?[0-9]{1,4}\}?)?"
+)
+_MOLARITY = re.compile(
+    r"(?<![A-Za-z0-9_.^])"
+    rf"(?P<first>{_MOLARITY_NUMBER})"
+    rf"(?:\s*(?P<sep>±|[-–—~∼]|\bto\b|至|到)\s*(?P<second>{_MOLARITY_NUMBER}))?"
+    r"\s*(?P<prefix>[fpnumμ]?)\s*(?:M|mol\s*/\s*[lL])"
+    r"(?![A-Za-z0-9_]|\s*[*/^])"
+)
 LETTER_SCRIPT = re.compile(r"<(sup|sub)>([^<>]*[a-z][^<>]*)</\1>")
 NATIVE_FORMULA = re.compile(
     r"(?<![A-Za-z])(?:[A-Z][a-z]?(?:<sub>[\d/]+</sub>|<sup>[IVX]+</sup>)+)+(?:⊂\d+)?"
@@ -199,6 +213,25 @@ def build_html(zh):
     for formula, tail in zip(formulas, parts[1:]):
         html.extend((replace(formula), _escape_keep_tags(tail)))
     return "".join(html)
+
+
+def _molarity_quantities(text):
+    """Compare recognized values without changing the source or displayed unit."""
+    html = re.sub(r"<sup>([+−-]?[0-9]+)</sup>", r"^\1", build_html(text))
+    plain = normalize("NFKC", unescape(re.sub(r"<[^>]+>", "", html))).replace("−", "-")
+
+    def value(raw):
+        raw = raw.replace(",", "")
+        raw = re.sub(r"\s*[×x·]\s*10\s*\^\s*\{?([+-]?[0-9]+)\}?", r"e\1", raw)
+        return Decimal(raw)
+
+    quantities = Counter()
+    for match in _MOLARITY.finditer(plain):
+        prefix = match["prefix"].replace("u", "μ")
+        second = value(match["second"]) if match["second"] else None
+        relation = ("±" if match["sep"] == "±" else "range") if second is not None else ""
+        quantities[(value(match["first"]), relation, second, prefix)] += 1
+    return quantities
 
 
 def _escape_keep_tags(text):
@@ -598,7 +631,8 @@ def prepare_caption_translations(blocks):
     by_id = {block["id"]: block for block in blocks}
     for block in blocks:
         left = by_id.get(block.get("caption_anchor"))
-        if not left or "translation_source" in left:
+        if (not left or "translation_source" in left or left.get("source_concentration_conflict")
+                or block.get("source_concentration_conflict")):
             continue
         source = block["source"]
         end = CAPTION_CLAUSE_END.search(source) if CAPTION_CONTINUATION.match(source) else None
@@ -677,13 +711,17 @@ def repair_sources(blocks, pdf_path):
             ocr_letters = re.sub(r"[^a-zA-Z]", "", clean_source(source)).lower()
             native_letters = re.sub(r"[^a-zA-Z]", "", clean_source(native)).lower()
             similarity = SequenceMatcher(None, ocr_letters, native_letters, autojunk=False).ratio()
-            if block.get("type") == "caption":
-                if native_letters and "�" not in native and similarity >= 0.86:
-                    block["source"] = NATIVE_FORMULA.sub(lambda match: f"⟦{match[0]}⟧", native)
-            elif native_letters and "�" not in native and similarity >= 0.68:
+            caption = block.get("type") == "caption"
+            if native_letters and "�" not in native and similarity >= (0.86 if caption else 0.68):
+                source_quantities = _molarity_quantities(source)
+                if source_quantities and source_quantities != _molarity_quantities(native):
+                    # Letter similarity cannot decide whether μM or mM is correct.
+                    # Preserve the rendered original rather than guessing from either source.
+                    block["source_concentration_conflict"] = True
+                    continue
                 # Keep each complete chemical label together through translation.
                 block["source"] = NATIVE_FORMULA.sub(lambda match: f"⟦{match[0]}⟧", native)
-            else:
+            elif not caption:
                 block["source"] = LETTER_SCRIPT.sub(r"\2", source)
     return [b for b in blocks if b.get("source")]
 
@@ -905,7 +943,7 @@ def blocks_from_pdf(pdf_path):
     for page_index in range(len(doc)):
         page = doc[page_index]
         items = []
-        for index, raw in enumerate(page.get_text("blocks")):
+        for index, raw in enumerate(native_text_blocks(page)):
             x0, y0, x1, y1, text = raw[0], raw[1], raw[2], raw[3], raw[4]
             text = re.sub(r"\s+", " ", text or "").strip()
             if len(text) < 40:            # 短行多半是页眉页脚、图注标签
@@ -1025,7 +1063,7 @@ def _sample_color(pix, page_rect, rect, inset=2.0, band=5.0):
 
 def _page_text_lines(page):
     lines = []
-    for block in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]:
+    for block in native_span_blocks(page):
         for line in block.get("lines", []):
             if line.get("dir", (1, 0))[0] < 0.99:
                 continue
@@ -1051,7 +1089,7 @@ def selected_source_blocks(pdf_path, page_no, rect, blocks, placed):
                     and overlap.height >= min(8, 0.45 * target.height)):
                 out.append(dict(block))
 
-        native = page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]
+        native = native_span_blocks(page)
         for group in native:
             rows = []
             for line in group.get("lines", ()):
@@ -1617,7 +1655,10 @@ def render_translated(*, pdf_path, layout, translations, out_pdf, font_dir, font
             for block in by_page.get(page_no, []):
                 rect = fitz.Rect(block["bbox"]) & page_rect
                 zh = block.get("translation")
-                if block.get("protected_layout") or _overlaps_image(rect, images):
+                if block.get("source_concentration_conflict"):
+                    skipped_notr += 1
+                    issues.append({"id": block["id"], "reason": "source_concentration_conflict"})
+                elif block.get("protected_layout") or _overlaps_image(rect, images):
                     if block.get("type") == "caption" or block["id"] in region_ids:
                         issues.append({"id": block["id"], "reason": "overlapping_graphic"})
                     else:
@@ -1817,6 +1858,7 @@ def _translate_block(chat, block, timeout_ms, cancelled, reasoning, max_tokens):
     best = ""
     best_width = float("inf")
     expected = Counter(tokens.keys())
+    expected_quantities = _molarity_quantities(source)
     issue = "missing_translation"
     # max_tokens 跟随当前模型的「最大输出」，不再写死 4096：
     # 这个模型会先输出思考内容（实测一块 247 字的正文花掉 2700+ 思考 token），
@@ -1859,6 +1901,11 @@ def _translate_block(chat, block, timeout_ms, cancelled, reasoning, max_tokens):
             continue
         candidate = PLACEHOLDER.sub(lambda m: tokens[m.group(0)], candidate)
         candidate = re.sub(r"\s+", " ", candidate).strip()
+        if expected_quantities and _molarity_quantities(candidate) != expected_quantities:
+            if issue != "concentration_mismatch":
+                prompt += "\n上次译文的浓度数据有变动或缺失。请保留原有数字及浓度单位，不要换算。"
+            issue = "concentration_mismatch"
+            continue
         problem = _translation_problem(source, candidate)
         if problem:
             issue = problem
@@ -1877,8 +1924,14 @@ def _translate_block(chat, block, timeout_ms, cancelled, reasoning, max_tokens):
 
 
 def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_block=None,
-                     workers=1, slots=None, reasoning=False, on_throttle=None, sleep=None):
-    """Translate blocks in place, sharing admission and bounding rate-limit retries."""
+                     workers=1, slots=None, reasoning=False, on_throttle=None, sleep=None,
+                     progress_interval=0):
+    """Translate in place. By default on_block reports every success in order.
+
+    With a positive progress_interval, the coordinator publishes coalesced counts
+    outside the worker lock and flushes the last actual count before returning.
+    """
+    coalesce = on_block is not None and progress_interval > 0
     total = len(blocks)
     pending = deque(blocks)
     lock = Lock()
@@ -1914,13 +1967,19 @@ def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_bl
                         return
                     block = pending.popleft()
 
+                if block.get("source_concentration_conflict"):
+                    # Further model calls cannot resolve conflicting source material.
+                    block["translation"] = ""
+                    block["translation_issue"] = "source_concentration_conflict"
+                    continue
+
                 if block.get("protected_layout"):
                     # 图表/公式这类受保护块不翻译，但它是「已处理」的，计入进度
                     with lock:
                         if cancelled():
                             return
                         completed += 1
-                        if on_block:
+                        if on_block and not coalesce:
                             on_block(completed, total)
                     continue
 
@@ -1939,7 +1998,7 @@ def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_bl
                         continue
                     block.pop("translation_issue", None)
                     completed += 1
-                    if on_block:
+                    if on_block and not coalesce:
                         on_block(completed, total)
         except Exception as exc:  # noqa: BLE001
             stop.set()
@@ -1982,7 +2041,7 @@ def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_bl
         return None
 
     count = max(1, min(total, workers))
-    if count == 1:
+    if count == 1 and not coalesce:
         work()
     else:
         threads = []
@@ -1991,7 +2050,30 @@ def translate_blocks(llm, blocks, *, timeout_ms=90000, should_cancel=None, on_bl
                 thread = Thread(target=work, name="pdf-translation", daemon=True)
                 thread.start()
                 threads.append(thread)
-        except RuntimeError:
+            if coalesce:
+                reported = 0
+
+                def checkpoint():
+                    nonlocal reported
+                    with lock:
+                        done = completed
+                    if done != reported:
+                        on_block(done, total)
+                        reported = done
+
+                # Keep a single deadline across thread joins. Neither slow status
+                # storage nor the UI polling interval should gate the workers.
+                deadline = time.monotonic() + progress_interval
+                for thread in threads:
+                    while thread.is_alive():
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            checkpoint()
+                            deadline = time.monotonic() + progress_interval
+                        else:
+                            thread.join(remaining)
+                checkpoint()  # Includes partial success before a provider error.
+        except BaseException:
             stop.set()
             raise
         finally:

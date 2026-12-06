@@ -379,8 +379,8 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     /* ---------- 原文 / 译文切换（保留原版式的原位翻译） ---------- */
     translationUrl: id => '/api/papers/' + encodeURIComponent(id) + '/translation.pdf',
     translationStatus: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/translation', { signal }),
-    startTranslation: (id, force) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/translation',
-      { body: force ? { force: true } : {} }),
+    startTranslation: (id, force, reparse = false) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/translation',
+      { body: reparse ? { reparse: true } : (force ? { force: true } : {}) }),
     translationReview: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/translation/review', { signal }),
     translationRegion: (id, body, signal) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/translation/region',
       { body, signal }),

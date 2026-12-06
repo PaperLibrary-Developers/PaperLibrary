@@ -1,7 +1,7 @@
 """原文 / 译文翻译端点。
 
   GET    /api/papers/:id/translation        任务状态 + 产物地址
-  POST   /api/papers/:id/translation        启动（force=true 重跑）
+  POST   /api/papers/:id/translation        启动（force=true 重译；reparse=true 重新解析并重译）
   POST   /api/papers/:id/translation/cancel 取消
   GET    /api/papers/:id/translation/review   阅读器内的文本块坐标
   POST   /api/papers/:id/translation/retry    重译已保存的单个文本块
@@ -36,7 +36,10 @@ def start(ctx):
         return ctx.fail(400, str(exc))
     if not isinstance(body, dict):
         return ctx.fail(400, "请求体必须是对象")
-    result = ctx.services.translator.start(paper, force=bool(body.get("force")))
+    reparse = body.get("reparse", False)
+    if not isinstance(reparse, bool):
+        return ctx.fail(400, "reparse 必须是布尔值")
+    result = ctx.services.translator.start(paper, force=bool(body.get("force")), reparse=reparse)
     return ctx.json(200, {"ok": True, **result})
 
 
