@@ -12,8 +12,8 @@ export function openFeedback () {
   }, '×')
   const issue = h('a.btn', {
     href: ISSUE_URL, target: '_blank', rel: 'noopener noreferrer',
-    'aria-label': 'Issue（在新标签页打开 GitHub）', autofocus: true
-  }, 'Issue', h('img.feedback-github', { src: '/mark-github.svg', alt: '', width: 16, height: 16 }),
+    'aria-label': 'Issues（在新标签页打开 GitHub）', autofocus: true
+  }, 'Issues', h('img.feedback-github', { src: '/mark-github.svg', alt: '', width: 16, height: 16 }),
   h('span.feedback-icon', { html: NEW_TAB_ICON }))
   const writeFeedback = h('button.btn.primary', {
     type: 'button', onclick: () => {
