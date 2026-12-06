@@ -500,6 +500,7 @@ export function createAnnotationController (ctx) {
     let savedText = draft.note
     let savedColor = draft.color
     let persisted = !isDraft
+    let historyMarked = false
     let saveTimer = 0
 
     function applyChanges () {
@@ -529,9 +530,12 @@ export function createAnnotationController (ctx) {
         updatedAt: nowStamp()
       }
       const index = state.annotations.findIndex(a => a.id === next.id)
-      // 新建的便签在「第一次真正落库」时记一步；后续改文字/颜色用同一个 key 合并，
-      // 一次编辑只算一步，不会每 500ms 输入就塞一条历史。
-      if (!persisted) markHistory('annot-pop:' + next.id)
+      // 新建或编辑批注在本次弹窗「第一次真正落库」时记一步，
+      // 避免每 500ms 自动保存就塞多条历史，也确保修改已有批注可 Ctrl+Z 撤销。
+      if (!historyMarked) {
+        markHistory('annot-pop:' + next.id)
+        historyMarked = true
+      }
       if (index >= 0) state.annotations[index] = next
       else state.annotations.push(next)
       const firstSave = !persisted

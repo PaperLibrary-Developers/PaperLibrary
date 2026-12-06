@@ -531,7 +531,12 @@ class HttpPdfTest(Base):
         with urllib.request.urlopen(url, timeout=5) as resp:
             self.assertEqual(resp.status, 200)
             self.assertEqual(resp.read(), b"supplementary info")
-            self.assertIn("inline", resp.headers["Content-Disposition"])
+            disposition = resp.headers["Content-Disposition"]
+            encoded = quote("SI 说明.txt", safe="")
+            self.assertEqual(
+                disposition,
+                f'inline; filename="{encoded}"; filename*=UTF-8\'\'{encoded}',
+            )
 
 
 class DirectoryScanTest(Base):

@@ -239,10 +239,10 @@ class Ctx:
             disposition = "attachment" if download else "inline"
             # 只写 percent-encoded 的 filename= 会让中文名在某些浏览器里变成乱码；
             # RFC 5987 的 filename*=UTF-8'' 才是标准写法，两个都给最稳。
+            encoded = quote(name, safe="")
             headers["Content-Disposition"] = (
-                disposition + '; filename="'
-                + quote(name, safe="") + "; filename*=UTF-8''"
-                + quote(name, safe="") + '"'
+                disposition + '; filename="' + encoded
+                + '"; filename*=UTF-8\'\'' + encoded
             )
         headers["Cache-Control"] = cache or "no-cache"
         lowered = ctype.split(";", 1)[0].strip().lower()
