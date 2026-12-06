@@ -15,7 +15,7 @@ import re
 
 from paperlib.api.annotations import append_translation_notes
 from paperlib.api.paper_scope import require_paper
-from paperlib.domain.translate import TranslateError
+from paperlib.domain.translate import OUTPUT_WARNINGS, TranslateError
 
 
 def status(ctx):
@@ -138,8 +138,16 @@ def pdf(ctx):
     paper = require_paper(ctx)
     if not paper:
         return
-    target = ctx.services.translator.existing_pdf(paper)
+    # PDF.js follows its initial open with range requests. Recheck content on a
+    # whole/first-byte open; subsequent chunks can reuse a recent, stat-keyed hash.
+    continuation = re.fullmatch(r"bytes=[1-9][0-9]*-[0-9]*", ctx.headers.get("Range", "").strip())
+    target, status = ctx.services.translator.output(paper, verify=not continuation)
     if target is None:
         return ctx.fail(404, "还没有生成译文")
+    previous = ctx.query("previous") == "1"
+    if status != "current" and not previous:
+        return ctx.fail(409, OUTPUT_WARNINGS[status])
+    if previous and status == "current":
+        return ctx.fail(409, "旧译文已被替换，请刷新后打开当前译文")
     ctx.send_file(str(target), content_type="application/pdf",
-                  inline="translated.pdf", cache="no-cache")
+                  inline="previous-translation.pdf" if previous else "translated.pdf", cache="no-cache")

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -52,6 +52,22 @@ from paperlib.util import read_json, sanitize_file_name, write_json_atomic
 
 MINERU_CACHE_LIMIT = 3
 PROGRESS_CHECKPOINT_SECONDS = 0.5
+SOURCE_DIGEST_TTL = 30  # Backstop for filesystems with coarse or preserved timestamps.
+OUTPUT_WARNINGS = {
+    "stale": "原文已更换，旧译文已保留。请按当前原文重新翻译。",
+    "unverified": "无法核对旧译文的原文版本，旧译文已保留。请重新翻译以确认对应关系。",
+}
+_HASH = re.compile(r"[a-f0-9]{64}")
+
+
+def _file_stamp(path):
+    if path:
+        try:
+            st = Path(path).stat()
+            return (str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        except OSError:
+            pass
+    return None
 
 NON_RETRYABLE_ISSUES = {
     "overlapping_graphic", "missing_native_text_frame", "overlapping_frames", "missing_source",
@@ -145,6 +161,7 @@ class Translator:
         self._cancel = set()
         self._translation_slots = TranslationSlots(self._translation_limit)
         self._region_previews = set()
+        self._source_digests = OrderedDict()
 
     def _translation_limit(self):
         settings = getattr(self.services.llm, "settings", None)
@@ -224,12 +241,10 @@ class Translator:
         raw = read_json(self._state_path(paper_id), {})
         return raw if isinstance(raw, dict) else {}
 
-    def existing_pdf(self, paper, data=None):
+    def _stored_pdf(self, paper, data):
+        """Ownership only: never infer which version of the original these bytes translate."""
         if not paper_pdf_reference(paper):
             return None
-        if data is None:
-            with self._lock:
-                return self.existing_pdf(paper, self._read_state(paper.get("id")))
         target = self.pdf_path(paper)
         if target is None:
             return None
@@ -245,14 +260,86 @@ class Translator:
             return None
         return legacy
 
-    def state(self, paper):
+    def _source_digest(self, path, *, verify):
+        # Polls use metadata only after a stable content hash. A normal open/cache-hit
+        # decision re-reads bytes even on filesystems with coarse/unchanged timestamps.
+        stamp = _file_stamp(path)
+        if not stamp:
+            return ""
+        with self._lock:
+            cached = self._source_digests.get(stamp)
+            if not verify and cached and time.monotonic() - cached[0] < SOURCE_DIGEST_TTL:
+                self._source_digests.move_to_end(stamp)
+                return cached[1]
+        digest = sha256_file(path)
+        if not digest or _file_stamp(path) != stamp:
+            return ""
+        with self._lock:
+            self._source_digests[stamp] = (time.monotonic(), digest)
+            if len(self._source_digests) > 128:
+                self._source_digests.popitem(last=False)
+        return digest
+
+    def _output_source_hash(self, paper_id, target, data):
+        if "outputSourceHash" in data:
+            return data["outputSourceHash"]
+        # Previous releases paired each review with the hash of the translated PDF.
+        # Never manufacture historical provenance from today's original.
+        rev = data.get("outputRevision")
+        if not isinstance(rev, str) or not _HASH.fullmatch(rev):
+            return ""
+        review_path = self._review_dir(paper_id) / f"{rev}.json"
+        if not review_path.is_file() or sha256_file(target) != rev:
+            return ""
+        snapshot = read_json(review_path)
+        digest = snapshot.get("sourceHash") if isinstance(snapshot, dict) and snapshot.get("schema") == 1 else None
+        if not isinstance(digest, str) or not _HASH.fullmatch(digest):
+            return ""
+        with self._lock:
+            latest = self._read_state(paper_id)
+            if latest.get("outputRevision") == rev and latest.get("outputSource") == data.get("outputSource"):
+                try:
+                    self._write_state(paper_id, outputSourceHash=digest)
+                except OSError:
+                    pass  # Read-only storage: the verified snapshot still supplies provenance.
+        return digest
+
+    def output(self, paper, data=None, *, verify=False):
+        """Return (owned artifact, relationship to original); only 'current' is reusable."""
+        if data is None:
+            with self._lock:
+                data = self._read_state(paper["id"])
+        target = self._stored_pdf(paper, data)
+        if not target:
+            return None, "missing"
+        expected = self._output_source_hash(paper["id"], target, data)
+        if not isinstance(expected, str) or not _HASH.fullmatch(expected):
+            return target, "unverified"
+        actual = self._source_digest(self._original_pdf(paper), verify=verify)
+        if not actual:
+            return target, "unverified"
+        return target, "current" if actual == expected else "stale"
+
+    def existing_pdf(self, paper, data=None):
+        target, status = self.output(paper, data)
+        return target if status == "current" else None
+
+    def state(self, paper, *, verify=False):
         paper_id = str(paper.get("id"))
         with self._lock:
             data = self._read_state(paper_id)
             if data.get("state") == "running" and paper_id not in self._running:
                 data.update(state="failed", stage="failed", error="翻译任务已中断，请重新翻译")
-            has_pdf = self.existing_pdf(paper, data) is not None
+        target, status = self.output(paper, data, verify=verify)
+        has_pdf = status == "current"
+        data["outputStatus"] = status
+        data["outputWarning"] = OUTPUT_WARNINGS.get(status, "")
+        data["previousUrl"] = (f"/api/papers/{paper_id}/translation.pdf?previous=1"
+                               if target and not has_pdf else "")
+        if not has_pdf and target and data.get("state") == "done":
+            data.update(state="idle", stage="", progress=0, total=0)
         data.pop("outputSource", None)
+        data.pop("outputSourceHash", None)
         data.setdefault("state", "idle")
         data.setdefault("stage", "")
         data.setdefault("progress", 0)
@@ -290,23 +377,23 @@ class Translator:
             if self._read_state(paper_id).get("state") == "running" and paper_id in self._running:
                 self._cancel.add(paper_id)
                 self._write_state(paper_id, stage="cancelling")
-            return {"cancelled": True, "state": self.state(paper)}
+        return {"cancelled": True, "state": self.state(paper)}
 
     def remove(self, paper):
         paper_id = str(paper.get("id"))
         with self._lock:
             if paper_id in self._running:
                 raise TranslateError("翻译正在运行，请先取消或等待完成")
-            target = self.existing_pdf(paper)
+            target = self._stored_pdf(paper, self._read_state(paper_id))
             if target is not None:
                 target.unlink(missing_ok=True)
             self._write_state(paper_id, state="idle", stage="", progress=0, total=0,
                               pages=0, pagesDone=0, error="", translated=0, preservedOriginal=0, renderedCaptions=0,
                               uncoveredCaptions=0, uncoveredCaptionPages=[], concentrationReview={},
-                              warning="", seconds=0, outputSource=None, outputRevision="", retryBlock=None,
-                              reasoning=False)
+                              warning="", seconds=0, outputSource=None, outputSourceHash=None, outputRevision="",
+                              retryBlock=None, reasoning=False)
             self._clear_review(paper_id)
-            return self.state(paper)
+        return self.state(paper)
 
     def _should_cancel(self, paper_id):
         with self._lock:
@@ -316,13 +403,21 @@ class Translator:
 
     def start(self, paper, *, force=False, reparse=False):
         paper_id = str(paper.get("id"))
-        with self._lock:
-            state = self.state(paper)
-            if paper_id in self._running:
-                return {"started": False, "reason": "running", "state": state}
-            if state.get("exists") and not (force or reparse):
-                return {"started": False, "reason": "cached", "state": state}
-            return self._launch(paper, self._run, reparse)
+        while True:
+            # A large external PDF must not block checkpoints/cancellation of unrelated jobs.
+            state = self.state(paper, verify=not (force or reparse))
+            with self._lock:
+                if paper_id in self._running:
+                    result = {"started": False, "reason": "running"}
+                    break
+                if state.get("outputRevision") != self._read_state(paper_id).get("outputRevision"):
+                    continue  # Another job published/removed an artifact during verification.
+                if state["exists"] and not (force or reparse):
+                    return {"started": False, "reason": "cached", "state": state}
+                self._launch(paper, self._run, reparse)
+                result = {"started": True}
+                break
+        return {**result, "state": self.state(paper)}
 
     def _launch(self, paper, run, *args, block_id=None, region_token=None):
         paper_id = str(paper["id"])
@@ -336,7 +431,6 @@ class Translator:
             self._running.discard(paper_id)
             self._write_state(paper_id, state="failed", stage="failed", error=str(exc))
             raise
-        return {"started": True, "state": self.state(paper)}
 
     def _review_dir(self, paper_id):
         return self.root / str(paper_id) / "review"
@@ -349,9 +443,9 @@ class Translator:
                 except OSError:
                     pass
 
-    def _review_snapshot(self, paper):
-        target = self.existing_pdf(paper)
-        if target is None:
+    def _review_snapshot(self, paper, *, legacy_review=False):
+        target, status = self.output(paper)
+        if status != "current" and not (legacy_review and status == "unverified"):
             return None, "", None
         revision = sha256_file(target)
         snapshot = read_json(self._review_dir(paper["id"]) / f"{revision}.json") if revision else None
@@ -359,7 +453,7 @@ class Translator:
 
     def review(self, paper):
         with self._lock:
-            target, revision, snapshot = self._review_snapshot(paper)
+            target, revision, snapshot = self._review_snapshot(paper, legacy_review=True)
             if snapshot:
                 return {"revision": revision, "pages": snapshot["frames"]}
             # Older translations may have problem locations but lack replayable translations.
@@ -373,6 +467,10 @@ class Translator:
             if paper_id in self._running:
                 raise TranslateError("这篇文献正在翻译，请稍后再试")
             target, current, snapshot = self._review_snapshot(paper)
+            if not target:
+                status = self.output(paper)[1]
+                if status in OUTPUT_WARNINGS:
+                    raise TranslateError(OUTPUT_WARNINGS[status])
             if current != revision:
                 raise TranslateError("译文已更新，请重新打开译文后再试")
             if not snapshot:
@@ -384,8 +482,8 @@ class Translator:
             pdf_path = self._original_pdf(paper)
             if not pdf_path or sha256_file(pdf_path) != snapshot["sourceHash"]:
                 raise TranslateError("原文已更换，请重新生成译文")
-            return self._launch(paper, self._run_retry, pdf_path, snapshot, block_id, (target, current),
-                                block_id=block_id)
+            self._launch(paper, self._run_retry, pdf_path, snapshot, block_id, (target, current), block_id=block_id)
+        return {"started": True, "state": self.state(paper)}
 
     def inspect_region(self, paper, revision, page, rect):
         paper_id = str(paper["id"])
@@ -446,6 +544,9 @@ class Translator:
 
     def region_status(self, paper):
         paper_id = str(paper["id"])
+        if not self._region_path(paper_id).is_file():
+            return None
+        target = self.existing_pdf(paper)
         with self._lock:
             draft = self._read_region(paper_id)
             if not draft:
@@ -454,7 +555,6 @@ class Translator:
             state = self._read_state(paper_id)
             owns_writeback = state.get("regionToken") == token
             if owns_writeback and state.get("state") == "done":
-                target = self.existing_pdf(paper, state)
                 published = sha256_file(target) if target else ""
                 if published and state.get("outputRevision") == published:
                     return None
@@ -465,7 +565,7 @@ class Translator:
                 return self._region_public(draft, phase="applying")
             revision = state.get("outputRevision")
             if (paper_pdf_reference(paper) != draft["sourceFile"]
-                    or not self.existing_pdf(paper, state)
+                    or not target
                     or (revision and revision != draft["revision"] and not owns_writeback)):
                 return self._region_public(draft, phase="stale", message="原文或译文已更新。可复制已有译文，关闭后可重新框选。")
             if draft["phase"] == "ready" and "writebackIssue" not in draft:
@@ -572,8 +672,9 @@ class Translator:
                 issue = self._check_region_writeback(paper, draft)
             if issue:
                 raise TranslateError(issue)
-            return self._launch(paper, self._run_region_apply, pdf_path, snapshot, draft, (target, revision),
-                                block_id="region", region_token=token)
+            self._launch(paper, self._run_region_apply, pdf_path, snapshot, draft, (target, revision),
+                         block_id="region", region_token=token)
+        return {"started": True, "state": self.state(paper)}
 
     def _region_render_inputs(self, pdf_path, snapshot, draft):
         blocks = {block["id"]: block for block in snapshot["blocks"]}
@@ -993,6 +1094,9 @@ class Translator:
             if not revision:
                 raise TranslateError("译文无法读取，已停止保存")
             review_path = self._review_dir(paper_id) / f"{revision}.json"
+            source_stamp = _file_stamp(pdf_path)
+            if not source_stamp or self._source_digest(pdf_path, verify=True) != source_hash:
+                raise TranslateError("关联原文已变更，已停止保存")
             with self._lock:
                 if self._should_cancel(paper_id):
                     return
@@ -1000,7 +1104,7 @@ class Translator:
                 current = library.get(paper_id) if library is not None else paper
                 if (not current or paper_pdf_reference(current) != paper_pdf_reference(paper)
                         or (paper.get("endnote") and self._original_pdf(current) != pdf_path)
-                        or sha256_file(pdf_path) != source_hash):
+                        or _file_stamp(pdf_path) != source_stamp):
                     raise TranslateError("关联原文已变更，已停止保存")
                 if retry and sha256_file(base_path) != base_revision:
                     raise TranslateError("译文已更新，已停止写回")
@@ -1017,6 +1121,7 @@ class Translator:
                     concentrationReview=concentration_pages,
                     reasoning=report["reasoning"],
                     seconds=report["seconds"], outputSource=paper_pdf_reference(paper), outputRevision=revision,
+                    outputSourceHash=source_hash,
                 )
                 try:
                     staged_pdf.replace(out_pdf)

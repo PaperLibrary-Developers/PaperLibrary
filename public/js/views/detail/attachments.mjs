@@ -234,8 +234,11 @@ export function buildPdfAndAttachments ({
       '上传后文件会复制到数据目录的 papers/ 文件夹，之后无论原文件挪到哪里都能继续打开。也可以在编辑页填写「PDF 文件名」来关联 papers/ 目录里已有的文件。'),
     h('button.btn.primary', { type: 'button', onclick: () => uploadInput.click() }, '选择 PDF 文件上传')
   )
+  const previousMessage = h('span')
+  const previousDownload = h('a', { download: 'previous-translation.pdf' }, '下载旧译文')
+  const previousNotice = h('div.hint', { role: 'status', hidden: '' }, previousMessage, ' ', previousDownload)
   const pdfPanel = h('section.panel', { id: 'pdf-panel' },
-    h('div.panel-head.pdf-head', pdfTabBar, originalPdfActions), uploadInput, pdfBody
+    h('div.panel-head.pdf-head', pdfTabBar, originalPdfActions), previousNotice, uploadInput, pdfBody
   )
 
   /* ---------- 原文 / 译文切换（保留原版式的原位翻译） ---------- */
@@ -293,6 +296,10 @@ export function buildPdfAndAttachments ({
 
   function paintLangSwitch () {
     const hasTrans = !!translationInfo.exists
+    previousNotice.hidden = !translationInfo.previousUrl
+    previousMessage.textContent = translationInfo.outputWarning || ''
+    if (translationInfo.previousUrl) previousDownload.href = translationInfo.previousUrl
+    else previousDownload.removeAttribute('href')
     const translating = translationInfo.state === 'running'
     // 开关已经是「PDF」标签的一部分，标签在不在当前页都保留位置，只靠样式表达非活动态，
     // 避免切到 SI 标签页时标签条宽度跳变。翻译能力本身仍只在有 PDF 时可用。
@@ -316,7 +323,7 @@ export function buildPdfAndAttachments ({
       // 读屏：状态每隔几秒变一次，用 aria-live 播报会让辅助技术很吵，这里只在 title 里给全
       translateBtn.setAttribute('aria-label', '取消翻译（' + phase + '）')
     } else {
-      translateLabel.textContent = hasTrans ? '全文重译' : '全文翻译'
+      translateLabel.textContent = translationInfo.previousUrl ? '按当前原文重译' : (hasTrans ? '全文重译' : '全文翻译')
       translateBtn.replaceChildren(translateLabel)
       translateBtn.removeAttribute('aria-label')
     }
@@ -444,6 +451,7 @@ export function buildPdfAndAttachments ({
   function updateTranslationState (state) {
     const wasRunning = translationInfo.state === 'running'
     translationInfo = state
+    if (translationMode === 'trans' && !state.exists) switchLang('orig')
     paintLangSwitch()
     // 服务商限流自动降档：同一次降档只提示一次（后端把降到的并发数写在 throttledLimit 里）
     const throttled = Number(state.throttledLimit || 0)
@@ -770,6 +778,12 @@ export function buildPdfAndAttachments ({
       }
     })
     if (viewSignal.aborted) return null
+    // A direct PDF request may discover an external same-name replacement since
+    // the last status check. Replace the failed viewer with the original + notice.
+    if (!viewer && isTranslation) {
+      await refreshTranslationState()
+      if (viewSignal.aborted) return null
+    }
     activePdfViewer = viewer
     syncHeight()
     if (target) {
