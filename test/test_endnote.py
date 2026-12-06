@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 from zipfile import ZipFile
 
 from paperlib.adapters.endnote import read_library
+from paperlib.assets import sha256_file
 from test.test_api_smoke import ServerFixture
 
 
@@ -194,6 +195,72 @@ class EndNoteIntegrationTest(unittest.TestCase):
             self.assertEqual(self.fx.json("POST", "/api/endnote/create", {"path": str(target), "ids": pids})[0], 400)
             self.assertEqual(create.call_count, 1)
         self.assertEqual(set(home.iterdir()), {target, target.with_suffix(".Data")})
+
+    def test_same_name_replaced_pdf_never_serves_or_reuses_previous_translation(self):
+        import pymupdf
+
+        def pdf_bytes(version):
+            with pymupdf.open() as doc:
+                doc.new_page().insert_text((50, 70), f"Version {version} of the source paragraph for translation.")
+                return doc.tobytes(no_new_id=True)
+
+        original, replacement = pdf_bytes("A"), pdf_bytes("B")
+        self.assertEqual(len(original), len(replacement))
+        self.pdf.write_bytes(original)
+        source = self.connect(self.lib)
+        paper = next(p for p in self.items(source + ":all") if p["hasPdf"])
+        pid = paper["id"]
+        path = f"/api/papers/{pid}/translation"
+        url = path + ".pdf"
+        services = self.fx.services
+
+        def finished(expected):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                state = self.call("GET", path)["translation"]
+                if state["state"] == expected and pid not in services.translator._running:
+                    return state
+                time.sleep(0.02)
+            self.fail(f"Expected {expected}, got {state}")
+
+        with patch.object(services.mineru, "ready", return_value=False), \
+                patch.object(services.llm, "chat", return_value={"text": "第一版的译文。"}) as chat:
+            self.assertTrue(self.call("POST", path, {})["started"])
+            self.assertEqual(finished("done")["outputStatus"], "current")
+            with patch("paperlib.domain.translate.sha256_file", wraps=sha256_file) as hash_file:
+                status, _, previous = self.fx.call("GET", url)
+                self.assertEqual(status, 200)
+                for offset in (1, 10, 20):
+                    status, _, part = self.fx.call("GET", url, headers={"Range": f"bytes={offset}-{offset + 3}"})
+                    self.assertEqual((status, part), (206, previous[offset:offset + 4]))
+                self.assertEqual([Path(c.args[0]) for c in hash_file.call_args_list], [self.pdf])
+            self.assertEqual(self.call("POST", path, {})["reason"], "cached")
+            self.assertEqual(chat.call_count, 1)
+            # EndNote overwrites in place, preserving filename, file length and mtime.
+            stamp = self.pdf.stat()
+            self.pdf.write_bytes(replacement)
+            os.utime(self.pdf, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertEqual(self.fx.call("GET", url)[0], 409)  # no status/start first
+            state = self.call("GET", path)["translation"]
+            self.assertEqual((state["outputStatus"], state["exists"], state["url"], state["state"]),
+                             ("stale", False, "", "idle"))
+            self.assertEqual(self.fx.call("GET", state["previousUrl"])[2], previous)
+            with patch("paperlib.domain.translate.render_translated", side_effect=OSError("test: render failed")):
+                self.assertTrue(self.call("POST", path, {})["started"])  # not cached, no force required
+                failed = finished("failed")
+                self.assertEqual(failed["outputStatus"], "stale")
+                self.assertEqual(self.fx.call("GET", failed["previousUrl"])[2], previous)
+                self.assertEqual(self.fx.call("GET", url)[0], 409)
+            chat.return_value = {"text": "第二版的译文。"}
+            self.assertTrue(self.call("POST", path, {})["started"])
+            self.assertEqual(finished("done")["outputStatus"], "current")
+            status, _, updated = self.fx.call("GET", url)
+            self.assertEqual(status, 200)
+            self.assertNotEqual(updated, previous)
+            with pymupdf.open(stream=updated) as doc:
+                self.assertIn("第二版的译文。", doc[0].get_text())
+            self.assertEqual(self.fx.call("GET", state["previousUrl"])[0], 409)
+            self.assertEqual(self.call("POST", path, {})["reason"], "cached")
 
     def test_shared_original_and_existing_legacy_copy(self):
         source_hash = self.lib.read_bytes()

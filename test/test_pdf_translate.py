@@ -561,7 +561,8 @@ class TranslationRenderTest(unittest.TestCase):
 
             # Even a stale, already-filled translation cannot overwrite an unresolved caption.
             blocks[0]["translation"] = "浓度为30 μM。"
-            services = SimpleNamespace(runtime=SimpleNamespace(data_dir=Path(folder)), llm=llm)
+            services = SimpleNamespace(runtime=SimpleNamespace(data_dir=Path(folder)), llm=llm,
+                                       db=SimpleNamespace(path_for_paper_file=lambda _: source))
             translator = Translator(services)
             paper = {"id": "paper", "pdfFile": source.name}
             with patch("paperlib.domain.translate._font_dir", return_value=(None, None)):
@@ -1110,9 +1111,11 @@ class TranslationRenderTest(unittest.TestCase):
             legacy = translator.article_dir / "[Translated]same.pdf"
             legacy.write_bytes(b"legacy")
             translator._write_state("first", state="done", translated=1)
-            self.assertEqual(translator.existing_pdf(first), legacy)
+            self.assertEqual(translator.output(first), (legacy, "unverified"))
+            self.assertIsNone(translator.existing_pdf(first))
 
             papers.append(second)
+            self.assertEqual(translator.output(first), (None, "missing"))
             self.assertIsNone(translator.existing_pdf(first))
             self.assertIsNone(translator.existing_pdf(second))
             for paper in papers:
@@ -1120,10 +1123,10 @@ class TranslationRenderTest(unittest.TestCase):
                 output.parent.mkdir()
                 output.write_bytes(paper["id"].encode())
                 translator._write_state(paper["id"], state="done", outputSource=paper["pdfFile"])
-            self.assertEqual(translator.existing_pdf(first).read_bytes(), b"first")
-            self.assertEqual(translator.existing_pdf(second).read_bytes(), b"second")
+            self.assertEqual(translator.output(first), (translator.pdf_path(first), "unverified"))
+            self.assertEqual(translator.output(second), (translator.pdf_path(second), "unverified"))
             self.assertFalse(translator.remove(first)["exists"])
-            self.assertEqual(translator.existing_pdf(second).read_bytes(), b"second")
+            self.assertEqual(translator.output(second), (translator.pdf_path(second), "unverified"))
             self.assertEqual(legacy.read_bytes(), b"legacy")
 
     def test_failed_full_retranslation_preserves_current_translation(self):
