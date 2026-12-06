@@ -814,7 +814,9 @@ class Translator:
         with TemporaryDirectory(prefix=".parse-", dir=cache_dir) as working:
             working = Path(working)
             # Pin the exact bytes sent to MinerU; an EndNote PDF can be replaced outside PaperLibrary.
-            source = working / "input" / Path(pdf_path).name
+            # 中文名经 curl 上传时容易被本地代码页转坏；纯 ASCII 名保持原样，日志与缓存里好认
+            original_name = Path(pdf_path).name
+            source = working / "input" / (original_name if original_name.isascii() else "input.pdf")
             source.parent.mkdir()
             copyfile(pdf_path, source)
             if sha256_file(source) != source_hash:
