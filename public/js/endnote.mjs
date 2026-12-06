@@ -85,7 +85,9 @@ function collectionLink (id, text, count) {
   const label = h('span.fld-name', text)
   const link = h('a.endnote-link', {
     href: '#/all?' + new URLSearchParams({ collection: id }).toString(),
-    title: text, 'data-collection': id
+    title: text, 'data-collection': id,
+    // 窄屏时侧栏是浮层抽屉：点了分组要随手收起，否则遮罩盖着刚打开的结果。
+    onclick: () => document.dispatchEvent(new CustomEvent('sidebar:close'))
   }, label, count == null ? null : h('span.fld-count', String(count)))
   return link
 }

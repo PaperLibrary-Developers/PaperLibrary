@@ -989,6 +989,9 @@ const { h, toast, debounce } = util
     window.addEventListener('hashchange', () => scheduleRender())
     bindShortcuts()
     bindGlassHover()
+    // 侧栏里由子模块渲染的链接（EndNote 分组等）拿不到 closeDrawer，
+    // 用文档事件转达「点完了，把抽屉收起来」。
+    document.addEventListener('sidebar:close', () => closeDrawer({ deferFocus: true }))
     // 刷新侧栏和主页计数，并保留重扫发现的目录路径。
     document.addEventListener('folders:changed', ev => {
       const pending = activeFolderTree
