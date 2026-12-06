@@ -366,6 +366,32 @@ class TranslationFramesTest(unittest.TestCase):
         self.assertNotEqual(quantities("3 × 10<sup>−2</sup> mM"), quantities("3e-3 mM"))
         self.assertNotEqual(quantities("30 μM"), quantities("30 mM"))
 
+    def test_retryable_llm_error_retries_same_block(self):
+        llm = Mock()
+        llm.chat.side_effect = [
+            LLMError("读取响应超时（模型 90 秒内没有返回数据）", retryable=True),
+            {"text": "这一段的完整译文。"},
+        ]
+        block = {"id": "1", "source": "This paragraph must be translated completely."}
+        with patch.object(pdf_translate.time, "sleep"):
+            translate_blocks(llm, [block])
+        self.assertEqual(llm.chat.call_count, 2)
+        self.assertEqual(block["translation"], "这一段的完整译文。")
+
+    def test_hallucinated_placeholder_without_tokens_is_reported(self):
+        llm = Mock()
+        llm.chat.side_effect = [
+            {"text": "这一段⟦T1⟧的译文。"},
+            {"text": "这一段的完整译文。"},
+        ]
+        block = {"id": "1", "source": "This paragraph must be translated completely."}
+        translate_blocks(llm, [block])
+        self.assertEqual(llm.chat.call_count, 2)
+        self.assertEqual(block["translation"], "这一段的完整译文。")
+        # 纠正提示要明确告诉模型「原文没有占位编号」
+        second_prompt = llm.chat.call_args_list[1][0][0][1]["content"]
+        self.assertIn("没有任何占位符", second_prompt)
+
     def test_severe_truncation_is_retried_then_reported(self):
         llm = Mock()
         llm.chat.return_value = {"text": "实验结果。"}

@@ -1906,6 +1906,12 @@ def _translate_block(chat, block, timeout_ms, cancelled, reasoning, max_tokens):
                 return None
             if exc.rate_limited or exc.quota or exc.status in (401, 402, 403, 404):
                 raise
+            # 5xx / 读超时是临时故障（LLMError.retryable）：同一块重试比对整批报错划算，
+            # 重试次数与上面的占位符重试共用三次预算，避免死磕一个坏块。
+            if exc.retryable and attempt < 2:
+                print("[translate] 块 %s 临时失败，重试：%s" % (block["id"], exc))
+                time.sleep(0.6 * (attempt + 1))
+                continue
             print("[translate] 块 %s 翻译失败：%s" % (block["id"], exc))
             return "", "missing_translation"
         except Exception as exc:  # noqa: BLE001 - 单块失败留空，最后统一报告
@@ -1920,6 +1926,12 @@ def _translate_block(chat, block, timeout_ms, cancelled, reasoning, max_tokens):
                 missing = "、".join((expected - found).elements()) or "无"
                 extra = "、".join((found - expected).elements()) or "无"
                 prompt += "\n上次缺少占位 %s，多写占位 %s。请重新翻译，逐字复制所有指定占位。" % (missing, extra)
+            elif candidate:
+                # 原文这一块根本没有占位符，模型却自己编了 ⟦T1⟧：不给提示它会一直编
+                issue = "invalid_placeholders"
+                extra = "、".join(sorted(found.elements())) or "无"
+                prompt += ("\n原文本块没有任何占位符，请不要输出 ⟦T1⟧ 这类占位编号"
+                           "（上次多写了 %s）。请直接给出完整译文。" % extra)
             continue
         candidate = PLACEHOLDER.sub(lambda m: tokens[m.group(0)], candidate)
         candidate = re.sub(r"\s+", " ", candidate).strip()
