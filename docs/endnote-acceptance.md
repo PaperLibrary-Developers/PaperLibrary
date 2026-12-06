@@ -4,7 +4,7 @@
 
 ## 准备测试环境
 
-把 `C:\Users\Public\Documents\EndNote\Examples\Sample_Library_2025.enlx` 复制到本地测试目录，再在 EndNote 打开副本。EndNote 会创建同名的 `.enl` 和 `.Data`。也可以在 EndNote 新建测试库，创建「催化」和「基金」两个分组，把同一条有 PDF 的题录放入两组，再加入一条只有 DOI 的题录。
+把 `C:\Users\<username>\Documents\EndNote\Examples\Sample_Library_2025.enlx`（或 `%PUBLIC%\Documents\EndNote\Examples\Sample_Library_2025.enlx`）复制到本地测试目录，再在 EndNote 打开副本。EndNote 会创建同名的 `.enl` 和 `.Data`。也可以在 EndNote 新建测试库，创建「催化」和「基金」两个分组，把同一条有 PDF 的题录放入两组，再加入一条只有 DOI 的题录。
 
 如果要用隔离的 Nexus 数据目录，在仓库根目录的 PowerShell 中执行以下命令，再打开本机浏览器的 `http://127.0.0.1:46129`。
 

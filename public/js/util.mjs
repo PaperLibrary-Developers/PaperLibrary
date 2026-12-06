@@ -300,6 +300,96 @@ import * as htmlText from '/shared/html-text.mjs'
     })
   }
 
+  /**
+   * 多选一动作对话框（例如「合并导入 / 覆盖导入 / 取消」）。
+   * 按 Esc、点背景遮罩或路由切换 abort 一律解析为 null，绝不会误触发危险操作。
+   */
+  function choiceDialog (options) {
+    const opts = options || {}
+    const signal = opts.signal
+    if (signal && signal.aborted) return Promise.resolve(null)
+    const choices = Array.isArray(opts.choices) ? opts.choices : []
+    return new Promise(resolve => {
+      const previousFocus = document.activeElement
+      let settled = false
+      const close = answer => {
+        if (settled) return
+        settled = true
+        back.remove()
+        window.removeEventListener('keydown', onKey, true)
+        if (signal) signal.removeEventListener('abort', onAbort)
+        if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+        resolve(answer)
+      }
+      const onAbort = () => close(null)
+      const onKey = ev => {
+        if (ev.key !== 'Escape') return
+        const dialogs = document.querySelectorAll('.confirm-backdrop')
+        if (dialogs[dialogs.length - 1] !== back) return
+        ev.stopImmediatePropagation()
+        ev.preventDefault()
+        close(null)
+      }
+      const body = h('div', opts.body || '')
+      const buttons = choices.map(choice => {
+        const cls = choice.danger ? '.danger' : (choice.primary ? '.primary' : '')
+        return h('button.btn' + cls, {
+          type: 'button',
+          'data-choice': String(choice.value ?? ''),
+          onclick: () => close(choice.value)
+        }, choice.label || String(choice.value ?? ''))
+      })
+      const back = h('div.modal-back.confirm-backdrop', {
+        onclick: ev => { if (ev.target === back) close(null) }
+      },
+        h('div.modal', { role: 'dialog', 'aria-modal': 'true', 'aria-label': opts.title || '请选择' },
+          h('h3', opts.title || '请选择'),
+          body,
+          h('div.actions', buttons)
+        )
+      )
+      document.body.appendChild(back)
+      window.addEventListener('keydown', onKey, true)
+      if (signal) signal.addEventListener('abort', onAbort, { once: true })
+      const preferred = back.querySelector('.btn.primary') || back.querySelector('.btn:not(.danger)') || back.querySelector('.btn')
+      if (preferred) preferred.focus()
+    })
+  }
+
+  /** 仅允许 http: / https: 的外部链接，阻断 javascript:/data: 等危险协议 */
+  function safeHttpUrl (raw) {
+    if (typeof raw !== 'string') return ''
+    const trimmed = raw.trim()
+    if (!trimmed) return ''
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href
+    } catch {}
+    return ''
+  }
+
+  const OVERLAY_SELECTOR = [
+    'dialog[open]',
+    '.modal-back',
+    '.confirm-backdrop',
+    '.am-back',
+    '#cw-panel:not([hidden])',
+    '#copilot-dock:not([hidden])',
+    '.feedback-dialog[open]',
+    '.endnote-dialog[open]',
+    '.endnote-picker-lock[open]',
+    '.endnote-create-dialog[open]',
+    '.lv-pdf-translation-preview[open]',
+    '.lv-annot-pop'
+  ].join(', ')
+
+  /** 判断当前是否有打开的弹窗、浮层对话框或 Copilot 面板（用于拦截页面级快捷键） */
+  function hasOpenOverlay (root) {
+    const doc = root || (typeof document !== 'undefined' ? document : null)
+    if (!doc || typeof doc.querySelector !== 'function') return false
+    return !!doc.querySelector(OVERLAY_SELECTOR)
+  }
+
   /* ---------------- 卡片元信息 ---------------- */
 
   const TYPE_LABELS = {
@@ -356,8 +446,8 @@ import * as htmlText from '/shared/html-text.mjs'
   const exported = {
     h, append, fromHtml, mount, on, rich,
     escapeHtml, toPlainText, formatDate, relTime, fileSize, debounce, throttle, copyText, deburr,
-    safeFileName, normalizeTagInput, splitTagInput, replace, truncate,
-    toast, confirmDialog,
+    safeFileName, safeHttpUrl, hasOpenOverlay, normalizeTagInput, splitTagInput, replace, truncate,
+    toast, confirmDialog, choiceDialog,
     typeLabel, statusLabel, authorsText, starsHtml,
     TYPE_LABELS, STATUS_LABELS
   }
@@ -365,8 +455,8 @@ import * as htmlText from '/shared/html-text.mjs'
   export {
     h, append, fromHtml, mount, on, rich,
     escapeHtml, toPlainText, formatDate, relTime, fileSize, debounce, throttle, copyText, deburr,
-    safeFileName, normalizeTagInput, splitTagInput, replace, truncate,
-    toast, confirmDialog,
+    safeFileName, safeHttpUrl, hasOpenOverlay, normalizeTagInput, splitTagInput, replace, truncate,
+    toast, confirmDialog, choiceDialog,
     typeLabel, statusLabel, authorsText, starsHtml,
     TYPE_LABELS, STATUS_LABELS
   }

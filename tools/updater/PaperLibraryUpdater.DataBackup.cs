@@ -30,7 +30,7 @@ internal static partial class UpdaterHelper
     {
         "library.db", "library.db-wal", "library.db-shm",
         "prefs.json", "settings.json", "sources.json",
-        "library.db-journal", "websearch.json",
+        "library.db-journal", "websearch.json", "mineru.json",
     };
 
     private static int BackupDataCommand(Dictionary<string, string> options, HelperLog log,
@@ -276,12 +276,16 @@ internal static partial class UpdaterHelper
                 string target = System.IO.Path.Combine(dataDir, item.Key);
                 if (item.Value == null)
                 {
-                    File.Delete(target);
+                    RetryIo(delegate { if (File.Exists(target)) File.Delete(target); }, target,
+                            "restore-data", DefaultFileRetryMaxMs, DefaultFileRetryDelayMs, log);
                     continue;
                 }
                 string staged = System.IO.Path.Combine(tempDir, item.Key);
-                if (File.Exists(target)) File.Replace(staged, target, null);
-                else File.Move(staged, target);
+                RetryIo(delegate
+                {
+                    if (File.Exists(target)) File.Replace(staged, target, null);
+                    else File.Move(staged, target);
+                }, target, "restore-data", DefaultFileRetryMaxMs, DefaultFileRetryDelayMs, log);
             }
             log.Write("data restored from " + backupDir);
         }

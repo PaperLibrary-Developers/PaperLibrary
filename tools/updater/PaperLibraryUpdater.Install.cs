@@ -251,7 +251,8 @@ internal static partial class UpdaterHelper
                     }
                     if (programBackupDone || (programBackupStarted && HasProgramBackupEntries(backupDir)))
                     {
-                        RestoreProgram(programRoot, backupDir, !programBackupDone, log);
+                        RestoreProgram(programRoot, backupDir, !programBackupDone, log,
+                                       fileRetryMaxMs, fileRetryDelayMs);
                         restored = true;
                     }
                     WriteState(statePath, "failed", newVersion, oldVersion, staging, dataBackupDir,
@@ -738,7 +739,9 @@ internal static partial class UpdaterHelper
         log.Write("state: " + phase);
     }
 
-    private static void RestoreProgram(string programRoot, string backupDir, bool partial, HelperLog log)
+    private static void RestoreProgram(string programRoot, string backupDir, bool partial, HelperLog log,
+                                       int retryMaxMs = DefaultFileRetryMaxMs,
+                                       int retryDelayMs = DefaultFileRetryDelayMs)
     {
         ValidateBackupPath(programRoot, backupDir);
         string marker = System.IO.Path.Combine(backupDir, "backup.json");
@@ -767,16 +770,17 @@ internal static partial class UpdaterHelper
             {
                 string name = System.IO.Path.GetFileName(entry);
                 if (!string.Equals(name, "data", StringComparison.OrdinalIgnoreCase) && !names.Contains(name))
-                    DeleteProgramEntry(entry);
+                    DeleteProgramEntry(entry, retryMaxMs, retryDelayMs, log);
             }
             foreach (string name in names)
-                RestoreProgramEntry(programRoot, backupDir, name, true);
+                RestoreProgramEntry(programRoot, backupDir, name, true, retryMaxMs, retryDelayMs, log);
         }
         else if (partial && Directory.Exists(backupDir))
         {
             // Backup was interrupted before replacement. Restore only files that were moved.
             foreach (string entry in Directory.GetFileSystemEntries(backupDir))
-                RestoreProgramEntry(programRoot, backupDir, System.IO.Path.GetFileName(entry), false);
+                RestoreProgramEntry(programRoot, backupDir, System.IO.Path.GetFileName(entry), false,
+                                    retryMaxMs, retryDelayMs, log);
         }
         else
         {
@@ -787,20 +791,85 @@ internal static partial class UpdaterHelper
         log.Write("program restored from " + backupDir);
     }
 
-    private static void DeleteProgramEntry(string path)
+    private static void ClearReadOnlyAttributes(string path)
     {
-        if (Directory.Exists(path)) Directory.Delete(path, true);
-        else File.Delete(path);
+        try
+        {
+            if (File.Exists(path))
+            {
+                FileAttributes attrs = File.GetAttributes(path);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+            }
+            else if (Directory.Exists(path))
+            {
+                foreach (string file in Directory.GetFiles(path, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        FileAttributes attrs = File.GetAttributes(file);
+                        if ((attrs & FileAttributes.ReadOnly) != 0)
+                            File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
     }
 
-    private static void RestoreProgramEntry(string programRoot, string backupDir, string name, bool replace)
+    private static void RetryRestoreIo(Action action, string path, string phase,
+                                       int retryMaxMs, int retryDelayMs, HelperLog log)
+    {
+        int accessBudgetMs = Math.Min(retryMaxMs, 5000);
+        Stopwatch accessWatch = Stopwatch.StartNew();
+        int accessAttempt = 0;
+        while (true)
+        {
+            try
+            {
+                RetryIo(action, path, phase, retryMaxMs, retryDelayMs, log);
+                return;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                ClearReadOnlyAttributes(path);
+                accessAttempt++;
+                if (accessWatch.ElapsedMilliseconds >= accessBudgetMs) throw;
+                log.Write("retry " + phase + " access-denied attempt=" + accessAttempt
+                          + " wait=" + retryDelayMs + "ms path=" + path + " error=" + ex.Message);
+                Thread.Sleep(retryDelayMs);
+            }
+        }
+    }
+
+    private static void DeleteProgramEntry(string path, int retryMaxMs, int retryDelayMs, HelperLog log)
+    {
+        if (!File.Exists(path) && !Directory.Exists(path)) return;
+        ClearReadOnlyAttributes(path);
+        RetryRestoreIo(delegate
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, true);
+            else if (File.Exists(path)) File.Delete(path);
+        }, path, "restore-delete", retryMaxMs, retryDelayMs, log);
+    }
+
+    private static void RestoreProgramEntry(string programRoot, string backupDir, string name, bool replace,
+                                            int retryMaxMs, int retryDelayMs, HelperLog log)
     {
         string source = System.IO.Path.Combine(backupDir, name);
         if (!File.Exists(source) && !Directory.Exists(source)) return;
         string target = System.IO.Path.Combine(programRoot, name);
-        if (replace) DeleteProgramEntry(target);
-        if (Directory.Exists(source)) Directory.Move(source, target);
-        else File.Move(source, target);
+        if (replace) DeleteProgramEntry(target, retryMaxMs, retryDelayMs, log);
+        RetryRestoreIo(delegate
+        {
+            if (Directory.Exists(source)) Directory.Move(source, target);
+            else if (File.Exists(source)) File.Move(source, target);
+        }, source, "restore-move", retryMaxMs, retryDelayMs, log);
     }
 
     private static bool IsCandidateProcess(string programRoot, int pid)

@@ -49,6 +49,9 @@ TITLE_NOISE = [re.compile(p, re.I) for p in (
     r"^abstract\b",
     r"^keywords?\b",
     r"^introduction\b",
+    r"^摘\s*要[:：\s]",
+    r"^关\s*键\s*词[:：\s]",
+    r"^(中图分类号|文献标[志识]码|文章编号|收稿日期|基金项目|作者简介)[:：\s]",
     r"^contents? lists?\b",
     r"^journal homepage\b",
     r"^volume \d",
@@ -151,22 +154,22 @@ def extract_dois_across_lines(lines):
             if not re.fullmatch(r"\d+", piece):
                 break
             joined += piece
-            merged = extract_dois([joined])
-            if merged and len(merged[0]) > len(head):
-                out.append(merged[0])
-                break
+        merged = extract_dois([joined])
+        if merged and len(merged[0]) > len(head) and merged[0] not in out:
+            out.append(merged[0])
     return out
 
 
 def score_title_line(line, index):
     """单行像个标题吗？给个分数（越大越像，<=-100 表示直接淘汰）。"""
     s = str(line or "").strip()
-    if len(s) < 12 or len(s) > 300:
+    has_cjk = bool(re.search(r"[\u4e00-\u9fa5]", s))
+    if len(s) < (6 if has_cjk else 12) or len(s) > 300:
         return -100
     if any(rx.search(s) for rx in TITLE_NOISE):
         return -100
     score = max(0, 12 - int(index or 0))
-    letters = len(re.findall(r"[A-Za-z]", s))
+    letters = len(re.findall(r"[A-Za-z\u4e00-\u9fa5]", s))
     digits = len(re.findall(r"\d", s))
     if letters / max(1, len(s)) < 0.5:
         return -100
@@ -178,13 +181,13 @@ def score_title_line(line, index):
         score += 3
     if re.search(r"[:：]", s):
         score += 1
-    if re.search(r"[.!?]\s*$", s):
+    if re.search(r"[.!?。！？]\s*$", s):
         score -= 2
     if looks_like_author_line(s):
         return -100
     if re.match(r"^\d+\s", s):
         score -= 6
-    if re.search(r"[\u4e00-\u9fa5]", s) and len(s) >= 6:
+    if has_cjk and len(s) >= 6:
         score += 4
     return score
 
@@ -277,11 +280,11 @@ def title_candidates(lines, limit=6):
         nxt = slice_lines[i + 1] if i + 1 < len(slice_lines) else ""
         if not cur or not nxt:
             continue
-        if len(cur) < 18:
+        if len(cur) < (6 if re.search(r"[\u4e00-\u9fa5]", cur) else 18):
             continue
         if looks_like_author_line(cur) or looks_like_name_list(cur) or looks_like_journal_name(cur):
             continue
-        if re.search(r"[.!?,;]$", cur):
+        if re.search(r"[.!?,;。！？，；]$", cur):
             continue  # 已经写完了
         if re.search(r"\b(and|of|the|for|with|in|on|to|by|using|from|via|or|a|an)$", cur, re.I):
             continue
@@ -291,7 +294,8 @@ def title_candidates(lines, limit=6):
             continue
         if looks_like_author_line(nxt) or looks_like_name_list(nxt):
             continue
-        merged = cur + " " + nxt
+        sep = "" if (re.search(r"[\u4e00-\u9fa5]$", cur) and re.match(r"^[\u4e00-\u9fa5]", nxt)) else " "
+        merged = cur + sep + nxt
         if len(merged) > 200 or not is_plausible_title(merged):
             continue
         if score_title_line(merged, i) < 0:
@@ -425,7 +429,8 @@ def title_from_file_name(file):
 def is_plausible_title(line):
     """「像个标题」的最低门槛：别比文件名还差就行（避免 3 个词的短标题被误判成不可信）。"""
     s = str(line or "").strip()
-    if len(s) < 18:
+    has_cjk = bool(re.search(r"[\u4e00-\u9fa5]", s))
+    if len(s) < (8 if has_cjk else 18):
         return False
     if looks_like_journal_name(s):
         return False
@@ -434,7 +439,7 @@ def is_plausible_title(line):
     if looks_like_author_line(s) or looks_like_name_list(s):
         return False
     words = len(s.split())
-    return words >= 3 or bool(re.search(r"[\u4e00-\u9fa5]", s))
+    return words >= 3 or has_cjk
 
 
 __all__ = [

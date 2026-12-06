@@ -103,7 +103,9 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
     const importInput = h('input', {
       type: 'file', accept: '.json,application/json', style: { display: 'none' },
       onchange: async ev => {
-        const file = ev.target.files && ev.target.files[0]
+        const inputEl = ev.target
+        const file = inputEl.files && inputEl.files[0]
+        inputEl.value = ''
         if (!file) return
         let payload
         try {
@@ -112,19 +114,31 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
           toast('这个文件不是合法 JSON：' + err.message, 'error')
           return
         }
+        if (!payload || typeof payload !== 'object') {
+          toast('这个文件不是有效的题录备份结构', 'error')
+          return
+        }
         const count = Array.isArray(payload) ? payload.length : (payload.papers ? payload.papers.length : 0)
-        const overwrite = await confirmDialog({
+        const mode = await util.choiceDialog({
           title: '导入文献',
+          signal: ctx.signal,
           body: h('div',
             h('p', { text: `文件里有 ${count} 条记录。` }),
             h('p', { text: '「合并」：只补充库里没有的，同 DOI 或同标题的跳过。' }),
             h('p', { text: '「覆盖」：同 DOI 或同标题的记录用文件里的内容替换。' })
           ),
-          okText: '合并导入',
-          cancelText: '覆盖导入'
+          choices: [
+            { value: 'cancel', label: '取消' },
+            { value: 'overwrite', label: '覆盖导入', danger: true },
+            { value: 'merge', label: '合并导入', primary: true }
+          ]
         })
+        if (mode !== 'merge' && mode !== 'overwrite') return
         try {
-          const res = await api.importJson(Object.assign({}, payload, { overwrite: !overwrite }))
+          const body = Array.isArray(payload)
+            ? { papers: payload, overwrite: mode === 'overwrite' }
+            : Object.assign({}, payload, { overwrite: mode === 'overwrite' })
+          const res = await api.importJson(body)
           const r = res.result
           toast(`导入完成：新增 ${r.added} 条，更新 ${r.updated} 条，跳过 ${r.skipped} 条`)
           await refreshMeta()
@@ -628,9 +642,9 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
           if (muModelMenu.contains(ev.target) || muModelBtn.contains(ev.target)) return
           setMuMenu(false)
         }
-        document.addEventListener('click', muOutside)
-        document.addEventListener('keydown', muKey)
-        document.addEventListener('focusin', muFocusIn)
+        document.addEventListener('click', muOutside, { signal: ctx.signal })
+        document.addEventListener('keydown', muKey, { signal: ctx.signal })
+        document.addEventListener('focusin', muFocusIn, { signal: ctx.signal })
       } else if (!open && muOutside) {
         document.removeEventListener('click', muOutside)
         document.removeEventListener('keydown', muKey)
@@ -640,6 +654,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
         muFocusIn = null
       }
     }
+    ctx.signal.addEventListener('abort', () => setMuMenu(false), { once: true })
     function chooseMuModel (value) {
       setMuModel(value)
       setMuMenu(false)
@@ -987,12 +1002,14 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
     )
 
     async function saveWebSettings (extra) {
+      const rawCap = String(fExaCap.value ?? '').trim()
+      const parsedCap = rawCap === '' ? NaN : Number(rawCap)
       const patch = Object.assign({
         exaApiKey: fExaKey.value.trim(),
         useInChat: !!fExaUseChat.checked,
         allowDeep: false,
         numResults: Number(fExaNum.value) || 4,
-        monthlyCapUsd: Number(fExaCap.value) || 3
+        monthlyCapUsd: Number.isFinite(parsedCap) && parsedCap >= 0 ? parsedCap : 3
       }, extra || {})
       const res = await api.webSaveSettings(patch)
       fExaKey.value = ''
@@ -1151,6 +1168,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
     }
     const modelSection = createAiModelsSection({
       ai,
+      signal: ctx.signal,
       onChange: res => {
         if (!res || !res.settings) return
         paintAiStatus(res.settings, res.ready)
@@ -1193,8 +1211,10 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
               const translationConcurrency = readTranslationConcurrency()
               if (translationConcurrency === null) return
               try {
+                const rawTemp = String(fTemp.value ?? '').trim()
+                const parsedTemp = rawTemp === '' ? NaN : Number(rawTemp)
                 const res = await api.aiSaveSettings({
-                  temperature: Number(fTemp.value) || 0.3,
+                  temperature: Number.isFinite(parsedTemp) ? parsedTemp : 0.3,
                   translationConcurrency,
                   promptTemplate: fPrompt.value,
                   autoSummaryZh: !!fAutoSummary.checked
@@ -1227,6 +1247,9 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
     let pollTimer = null
     let readyInfo = null
     let installing = false
+    let lastUpdatePhase = 'idle'
+    const isUpdateRunningPhase = phase =>
+      ['checking', 'downloading', 'verifying', 'verified', 'extracting'].includes(phase)
 
     const updateRow = (label, value) => h('div.update-line',
       h('span.update-k', label),
@@ -1247,6 +1270,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
         pollTimer = null
       }
     }
+    ctx.signal.addEventListener('abort', stopStatusPoll, { once: true })
 
     const updateCheckBtn = h('button.btn', {
       id: 'update-check-btn',
@@ -1271,12 +1295,20 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       type: 'button',
       onclick: () => {
         stopStatusPoll()
-        setUpdateStatus('已稍后：更新任务在后台继续，下次打开设置页可查看进度', '')
-        showUpdateActions(h('button.btn.sm.ghost', {
-          id: 'update-resume-btn',
-          type: 'button',
-          onclick: () => { startStatusPoll() }
-        }, '查看进度'))
+        if (isUpdateRunningPhase(lastUpdatePhase)) {
+          setUpdateStatus('已稍后：更新任务在后台继续，下次打开设置页可查看进度', '')
+          showUpdateActions(h('button.btn.sm.ghost', {
+            id: 'update-resume-btn',
+            type: 'button',
+            onclick: () => { startStatusPoll() }
+          }, '查看进度'))
+        } else if (lastUpdatePhase === 'ready') {
+          setUpdateStatus('已稍后安装，保持当前版本；随时可点击「立即安装」', '')
+          showUpdateActions(updateInstallBtn)
+        } else {
+          setUpdateStatus('已稍后处理，保持当前版本', '')
+          showUpdateActions()
+        }
       }
     }, '稍后')
 
@@ -1327,6 +1359,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
         if (!isWebViewHost()) {
           installing = false
           updateInstallBtn.disabled = false
+          lastUpdatePhase = 'ready'
           setUpdateStatus('安装包已准备好' + (appliedTag ? '：' + appliedTag : '') +
             '。' + fallbackInstallMessage(), '')
           showUpdateActions(updateLaterBtn)
@@ -1340,6 +1373,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       } catch (err) {
         installing = false
         updateInstallBtn.disabled = false
+        lastUpdatePhase = 'ready'
         const code = err && err.code ? '（' + err.code + '）' : ''
         setUpdateStatus('安装未启动' + code + '：' + (err && err.message ? err.message : '未知错误'), 'err')
         showUpdateActions(updateInstallBtn, updateLaterBtn)
@@ -1429,7 +1463,8 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       } else if (phase !== 'failed' && phase !== 'cancelled') {
         updateProgress.replaceChildren()
       }
-      const running = ['checking', 'downloading', 'verifying', 'verified', 'extracting'].includes(phase)
+      const running = isUpdateRunningPhase(phase)
+      lastUpdatePhase = phase || 'idle'
       if (running) showUpdateActions(updateCancelBtn, updateLaterBtn)
       else if (phase === 'ready') showUpdateActions(updateInstallBtn, updateLaterBtn)
       else if (phase === 'failed') showUpdateActions(updateRetryBtn, updateLaterBtn)
@@ -1595,10 +1630,11 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
           '自动下载默认关闭；开启后只自动下载，不会静默安装，下载完成仍需点击「立即安装」。')
       ))
 
-    // 进入设置页时恢复正在进行的下载/已准备好的状态（只读查询，不启动任务）
+    // 进入设置页时恢复正在进行的下载/已准备好的状态（只读查询，不启动任务；若后台仍在下载则自动接续轮询）
     api.updateStatus().then(snapshot => {
-      if (isStale()) return
+      if (isStale() || !snapshot) return
       if (snapshot.phase !== 'idle') renderStatus(snapshot)
+      if (isUpdateRunningPhase(snapshot.phase)) startStatusPoll()
     }).catch(() => {})
 
     const navigation = settingsNavigation([

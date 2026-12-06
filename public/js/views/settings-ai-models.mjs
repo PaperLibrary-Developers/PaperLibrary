@@ -46,9 +46,32 @@ function field (label, control, hint) {
   return h('div.field', h('label', label), control, hint || null)
 }
 
+/**
+ * 解析上下文窗口 / 最大输出 token 简写（与后端 model_config.py 口径一致）：
+ *   1M / 1m -> 1048576 (1024 * 1024)
+ *   384K / 384k -> 393216 (384 * 1024)
+ *   1.5M -> 1572864
+ *   128,000 / 128000 -> 128000
+ */
+export function parseTokenShorthand (raw) {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0
+  }
+  const cleaned = String(raw == null ? '' : raw).replace(/[,\s_]+/g, '').trim()
+  if (!cleaned) return 0
+  const match = /^(\d+(?:\.\d+)?|\.\d+)([kKmM])?(?:[bB]|tokens?)?$/i.exec(cleaned)
+  if (!match) return 0
+  const num = Number(match[1])
+  if (!Number.isFinite(num) || num <= 0) return 0
+  const unit = (match[2] || '').toLowerCase()
+  const factor = unit === 'm' ? 1048576 : (unit === 'k' ? 1024 : 1)
+  return Math.round(num * factor)
+}
+
 /* ---------------- 模型编辑器（服务商弹窗里再叠一层） ---------------- */
 
-function openModelDialog ({ model, protocol, onSave, canRemove }) {
+function openModelDialog ({ model, protocol, onSave, canRemove, signal }) {
+  if (signal && signal.aborted) return { close () {}, isDone: () => false }
   const draft = clone(model) || { id: '', name: '', contextWindow: 0, maxOutput: 0, inputTypes: ['text'] }
   draft.reasoning = draft.reasoning || { enabled: false, levels: defaultLevels(protocol) }
   if (!Array.isArray(draft.reasoning.levels) || !draft.reasoning.levels.length) {
@@ -57,8 +80,8 @@ function openModelDialog ({ model, protocol, onSave, canRemove }) {
 
   const fId = h('input.input', { type: 'text', value: draft.id || '', placeholder: 'deepseek-flash' })
   const fName = h('input.input', { type: 'text', value: draft.name || '', placeholder: '显示名称（可留空）' })
-  const fCtx = h('input.input', { type: 'text', inputmode: 'numeric', value: draft.contextWindow ? String(draft.contextWindow) : '', placeholder: '1M / 128000' })
-  const fOut = h('input.input', { type: 'text', inputmode: 'numeric', value: draft.maxOutput ? String(draft.maxOutput) : '', placeholder: '384K / 8192' })
+  const fCtx = h('input.input', { type: 'text', value: draft.contextWindow ? String(draft.contextWindow) : '', placeholder: '1M / 128000' })
+  const fOut = h('input.input', { type: 'text', value: draft.maxOutput ? String(draft.maxOutput) : '', placeholder: '384K / 8192' })
   const typeBoxes = INPUT_TYPES.map(([value, label]) => {
     const box = h('input.check', { type: 'checkbox', checked: (draft.inputTypes || []).includes(value) })
     return { value, box, node: h('label.am-check', box, label) }
@@ -137,8 +160,8 @@ function openModelDialog ({ model, protocol, onSave, canRemove }) {
     if (!/^[a-zA-Z0-9._:/-]+$/.test(id)) { error.textContent = '模型 ID 只能是字母、数字与 . _ : / -'; return }
     draft.id = id
     draft.name = fName.value.trim() || id
-    draft.contextWindow = Number(String(fCtx.value).replace(/[^\d]/g, '')) || 0
-    draft.maxOutput = Number(String(fOut.value).replace(/[^\d]/g, '')) || 0
+    draft.contextWindow = parseTokenShorthand(fCtx.value)
+    draft.maxOutput = parseTokenShorthand(fOut.value)
     draft.inputTypes = typeBoxes.filter(item => item.box.checked).map(item => item.value)
     if (!draft.inputTypes.length) draft.inputTypes = ['text']
     draft.reasoning.enabled = !!reasonToggle.checked
@@ -192,9 +215,11 @@ function openModelDialog ({ model, protocol, onSave, canRemove }) {
   function close () {
     if (!dialog.isConnected) return
     document.removeEventListener('keydown', onKey, true)
+    if (signal) signal.removeEventListener('abort', close)
     dialog.remove()
   }
   document.addEventListener('keydown', onKey, true)
+  if (signal) signal.addEventListener('abort', close, { once: true })
   document.body.appendChild(dialog)
   setTimeout(() => fId.focus(), 40)
   return { close, isDone: () => done }
@@ -202,7 +227,8 @@ function openModelDialog ({ model, protocol, onSave, canRemove }) {
 
 /* ---------------- 可用模型选择器（获取可用模型之后） ---------------- */
 
-function openModelPicker ({ items, existing, onPick }) {
+function openModelPicker ({ items, existing, onPick, signal }) {
+  if (signal && signal.aborted) return
   const chosen = new Set()
   const query = h('input.input.am-pick-search', { type: 'text', placeholder: '搜索模型' })
   const list = h('div.am-pick-list')
@@ -326,17 +352,21 @@ function openModelPicker ({ items, existing, onPick }) {
   function close () {
     if (!dialog.isConnected) return
     document.removeEventListener('keydown', onKey, true)
+    if (signal) signal.removeEventListener('abort', close)
     dialog.remove()
   }
   document.addEventListener('keydown', onKey, true)
+  if (signal) signal.addEventListener('abort', close, { once: true })
   document.body.appendChild(dialog)
   setTimeout(() => query.focus(), 40)
 }
 
 /* ---------------- 服务商编辑器 ---------------- */
 
-function openProviderDialog ({ provider, presets, protocols, existingIds, onSave }) {
+function openProviderDialog ({ provider, presets, protocols, existingIds, onSave, signal }) {
+  if (signal && signal.aborted) return
   const isEdit = !!(provider && provider.id)
+  const originalId = isEdit ? String(provider.id || '').toLowerCase() : ''
   const draft = isEdit
     ? clone(provider)
     : { id: '', name: '', preset: '', protocol: 'openai-chat', baseURL: '', apiKey: '', models: [] }
@@ -386,6 +416,7 @@ function openProviderDialog ({ provider, presets, protocols, existingIds, onSave
                 model,
                 protocol: draft.protocol,
                 canRemove: true,
+                signal,
                 onSave: next => {
                   if (next === null) draft.models.splice(index, 1)
                   else draft.models[index] = next
@@ -401,6 +432,7 @@ function openProviderDialog ({ provider, presets, protocols, existingIds, onSave
                 model: { ...clone(model), id: '', name: '' },   // 复制：带参数但不带 id/名称
                 protocol: draft.protocol,
                 canRemove: false,
+                signal,
                 onSave: next => { if (next) draft.models.push(next); paintModels() }
               })
             }
@@ -436,6 +468,7 @@ function openProviderDialog ({ provider, presets, protocols, existingIds, onSave
       items,
       existing: new Set(draft.models.map(model => model.id)),
       protocol: protocolSelect.value,
+      signal,
       onPick: picked => {
         let added = 0
         for (const item of picked) {
@@ -519,6 +552,7 @@ function openProviderDialog ({ provider, presets, protocols, existingIds, onSave
                   model: null,
                   protocol: draft.protocol,
                   canRemove: false,
+                  signal,
                   onSave: next => { if (next) draft.models.push(next); paintModels() }
                 })
               }, '+ 添加模型')
@@ -554,7 +588,8 @@ function openProviderDialog ({ provider, presets, protocols, existingIds, onSave
       error.textContent = 'Provider ID 只能用小写字母、数字和 . _ - ，且以小写字母或数字开头'
       return
     }
-    if (!isEdit && existingIds.includes(id)) {
+    const takenIds = (existingIds || []).map(x => String(x || '').toLowerCase()).filter(x => x !== originalId)
+    if (takenIds.includes(id)) {
       error.textContent = '已经有同名的 Provider ID：' + id
       return
     }
@@ -593,9 +628,11 @@ function openProviderDialog ({ provider, presets, protocols, existingIds, onSave
   function close () {
     if (!dialog.isConnected) return
     document.removeEventListener('keydown', onKey, true)
+    if (signal) signal.removeEventListener('abort', close)
     dialog.remove()
   }
   document.addEventListener('keydown', onKey, true)
+  if (signal) signal.addEventListener('abort', close, { once: true })
   document.body.appendChild(dialog)
   paint()
   paintModels()
@@ -604,7 +641,7 @@ function openProviderDialog ({ provider, presets, protocols, existingIds, onSave
 
 /* ---------------- 面板主体 ---------------- */
 
-export function createAiModelsSection ({ ai, onChange }) {
+export function createAiModelsSection ({ ai, onChange, signal }) {
   const state = {
     providers: clone(ai.providers) || [],
     active: clone(ai.activeModel) || { provider: '', model: '' },
@@ -653,12 +690,13 @@ export function createAiModelsSection ({ ai, onChange }) {
         if (activeMenu.contains(ev.target) || activeBtn.contains(ev.target)) return
         setActiveMenu(false)
       }
-      document.addEventListener('click', menuOutside)
+      document.addEventListener('click', menuOutside, signal ? { signal } : undefined)
     } else if (!open && menuOutside) {
       document.removeEventListener('click', menuOutside)
       menuOutside = null
     }
   }
+  if (signal) signal.addEventListener('abort', () => setActiveMenu(false), { once: true })
 
   function allModels () {
     const rows = []
@@ -745,6 +783,7 @@ export function createAiModelsSection ({ ai, onChange }) {
               presets: state.presets,
               protocols: state.protocols,
               existingIds: state.providers.map(item => item.id),
+              signal,
               onSave: next => saveProvider(next, provider.id)
             })
           }, '编辑'),
@@ -757,7 +796,8 @@ export function createAiModelsSection ({ ai, onChange }) {
                 title: '删除「' + (provider.name || provider.id) + '」？',
                 body: '这个服务商下的模型会一起删掉。已经生成的总结和译文不受影响。',
                 okText: '删除',
-                danger: true
+                danger: true,
+                signal
               })
               if (!ok) return
               await saveProviders(state.providers.filter(item => item.id !== provider.id))
@@ -793,6 +833,7 @@ export function createAiModelsSection ({ ai, onChange }) {
       presets: state.presets,
       protocols: state.protocols,
       existingIds: state.providers.map(item => item.id),
+      signal,
       onSave: draft => saveProvider(draft, '')
     })
   }, '+ 添加模型提供商')

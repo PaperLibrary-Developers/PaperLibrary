@@ -100,10 +100,62 @@ internal static partial class UpdaterHelper
         }
     }
 
+    private static bool ShouldRelaunchOnRecover(Dictionary<string, string> options, out bool explicitRelaunch)
+    {
+        explicitRelaunch = false;
+        if (options.ContainsKey("no-relaunch"))
+        {
+            string rawNo = Opt(options, "no-relaunch").Trim();
+            if (!string.Equals(rawNo, "false", StringComparison.OrdinalIgnoreCase) && rawNo != "0")
+                return false;
+        }
+        if (options.ContainsKey("relaunch"))
+        {
+            string raw = Opt(options, "relaunch").Trim();
+            if (string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase) || raw == "0")
+                return false;
+            explicitRelaunch = true;
+            return true;
+        }
+        return true;
+    }
+
+    private static int TryLaunchRecoveredApp(string programRoot, HelperLog log)
+    {
+        if (!File.Exists(System.IO.Path.Combine(programRoot, "PaperLibrary.exe"))) return 0;
+        try
+        {
+            Process oldProc = LaunchApplication(programRoot, log);
+            return oldProc.Id;
+        }
+        catch (Exception ex)
+        {
+            log.Write("recover relaunch failed: " + ex.Message);
+            return 0;
+        }
+    }
+
     private static int RecoverCommand(Dictionary<string, string> options, HelperLog log)
     {
         string programRoot = RequiredPath(options, "program-root");
         ValidateProgramRoot(programRoot);
+        int waitPid = IntOption(options, "wait-pid", 0, 0, int.MaxValue);
+        int pidWait = IntOption(options, "timeout-pid", DefaultLauncherWaitSeconds, 0, 3600);
+        int lockWait = IntOption(options, "timeout-lock", DefaultLockWaitSeconds, 0, 3600);
+        int retryMaxMs;
+        int retryDelayMs;
+        ReadFileRetryOptions(options, out retryMaxMs, out retryDelayMs);
+        bool explicitRelaunch;
+        bool relaunch = ShouldRelaunchOnRecover(options, out explicitRelaunch);
+
+        if (waitPid > 0)
+        {
+            log.Write("recover waiting for caller pid=" + waitPid + " timeout=" + pidWait + "s");
+            if (!WaitForPidExit(waitPid, pidWait, 100, log))
+                throw new HelperFailure("launcher-timeout",
+                    "等待启动器退出超时（" + pidWait + " 秒），无法执行恢复");
+        }
+
         string updatesDir = System.IO.Path.Combine(programRoot, "data", "updates");
         Directory.CreateDirectory(updatesDir);
         string lockPath = System.IO.Path.Combine(updatesDir, "install.lock");
@@ -120,11 +172,13 @@ internal static partial class UpdaterHelper
 
         if (!File.Exists(journalPath))
         {
+            int relaunchedPid = explicitRelaunch ? TryLaunchRecoveredApp(programRoot, log) : 0;
             Console.WriteLine(Obj(
                 JB("ok", true),
                 J("command", "recover"),
                 JB("recovered", false),
                 J("reason", "no-journal"),
+                J("oldLaunchedPid", (long)relaunchedPid),
                 J("log", log.Path)));
             return 0;
         }
@@ -145,12 +199,14 @@ internal static partial class UpdaterHelper
             throw new HelperFailure("recovery-failed", "上次恢复未完成，请检查日志与保留的备份：" + journalPath);
         if (phase == "success" || phase == "failed")
         {
+            int relaunchedPid = explicitRelaunch ? TryLaunchRecoveredApp(programRoot, log) : 0;
             Console.WriteLine(Obj(
                 JB("ok", true),
                 J("command", "recover"),
                 JB("recovered", false),
                 J("reason", "journal-" + phase),
                 J("phase", phase),
+                J("oldLaunchedPid", (long)relaunchedPid),
                 J("log", log.Path)));
             return 0;
         }
@@ -182,12 +238,22 @@ internal static partial class UpdaterHelper
             }
             if (phase == "replace" || phase == "verify" || phase == "launch")
             {
-                RestoreProgram(programRoot, backupDir, false, log);
+                if (waitPid > 0 && lockWait > 0)
+                {
+                    string lockedFile;
+                    WaitForFileLocks(programRoot, Math.Min(lockWait, 15), 200, log, out lockedFile);
+                }
+                RestoreProgram(programRoot, backupDir, false, log, retryMaxMs, retryDelayMs);
                 restored = true;
             }
             else if (phase == "backup" && HasProgramBackupEntries(backupDir))
             {
-                RestoreProgram(programRoot, backupDir, true, log);
+                if (waitPid > 0 && lockWait > 0)
+                {
+                    string lockedFile;
+                    WaitForFileLocks(programRoot, Math.Min(lockWait, 15), 200, log, out lockedFile);
+                }
+                RestoreProgram(programRoot, backupDir, true, log, retryMaxMs, retryDelayMs);
                 restored = true;
             }
             else if (phase != "prepare" && phase != "backup")
@@ -228,18 +294,8 @@ internal static partial class UpdaterHelper
             RemoveInstallLock(lockPath);
         }
 
-        if (File.Exists(System.IO.Path.Combine(programRoot, "PaperLibrary.exe")))
-        {
-            try
-            {
-                Process oldProc = LaunchApplication(programRoot, log);
-                oldPid = oldProc.Id;
-            }
-            catch (Exception ex)
-            {
-                log.Write("recover relaunch failed: " + ex.Message);
-            }
-        }
+        if (relaunch)
+            oldPid = TryLaunchRecoveredApp(programRoot, log);
 
         PruneProgramBackups(programRoot, backupDir, log);
         WriteState(statePath, "failed", version, fromVersion, staging, dataBackupDir, backupDir,

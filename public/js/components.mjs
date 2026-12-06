@@ -72,15 +72,21 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
       const title = opts.title || (value ? '我的评分：' + value + ' / 5（在详情页打分）' : '还没评分（在详情页打分）')
       return h('span.stars', { title: title, html: starsHtml(value) })
     }
-    const wrap = h('span.stars.interactive', { title: '点击打分（再点一次清除）' })
+    const current = Math.max(0, Math.min(5, Number(rating) || 0))
+    const wrap = h('span.stars.interactive', { role: 'group', 'aria-label': '文献评分', title: '点击打分（再点一次清除）' })
     for (let i = 1; i <= 5; i++) {
-      wrap.appendChild(h('span', {
+      const active = current === i
+      wrap.appendChild(h('button.star-rate-btn', {
+        type: 'button',
+        'aria-label': active ? `清除 ${i} 星评分` : `打 ${i} 分`,
+        'aria-pressed': active ? 'true' : 'false',
         onclick: ev => {
           ev.stopPropagation()
-          const next = (Number(rating) || 0) === i ? 0 : i
+          const next = current === i ? 0 : i
           opts.onChange(next)
-        }
-      }, i <= (Number(rating) || 0) ? '★' : '☆'))
+        },
+        onkeydown: ev => ev.stopPropagation()
+      }, i <= current ? '★' : '☆'))
     }
     return wrap
   }
@@ -141,12 +147,24 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
   }
 
   function paperCheckbox (paper, opts) {
-    return h('label.paper-select', { title: '选择文献' },
+    let lastShift = false
+    return h('label.paper-select', {
+      title: '选择文献（按住 Shift 点击可连选）',
+      onclick: ev => ev.stopPropagation()
+    },
       h('input.check', {
         type: 'checkbox', checked: opts.selected,
         'data-paper-check': paper.id,
         'aria-label': `选择《${paper.title}》`,
-        onchange: ev => opts.onSelect(paper.id, ev.target.checked)
+        onclick: ev => {
+          lastShift = !!ev.shiftKey
+          ev.stopPropagation()
+        },
+        onchange: ev => {
+          const shiftKey = lastShift || !!ev.shiftKey
+          lastShift = false
+          opts.onSelect(paper.id, ev.target.checked, { shiftKey })
+        }
       }))
   }
 
@@ -278,7 +296,13 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
       ))
       wrap.appendChild(suggest)
     }
-    wrap.getTags = () => tags.slice()
+    wrap.getTags = () => {
+      if (input.value && input.value.trim()) {
+        util.splitTagInput(input.value).forEach(add)
+        input.value = ''
+      }
+      return tags.slice()
+    }
     return wrap
   }
 
@@ -303,12 +327,16 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
     }
     sync()
 
+    let loadSeq = 0
     async function load () {
+      const seq = ++loadSeq
       textEl.textContent = '加载中…'
       try {
         const res = await api.cite(paperId, current)
+        if (seq !== loadSeq) return
         textEl.textContent = res.text
       } catch (err) {
+        if (seq !== loadSeq) return
         textEl.textContent = '生成失败：' + err.message
       }
     }

@@ -139,21 +139,23 @@ class UpdateService:
     # ---------- 检查 ----------
 
     def check(self) -> dict:
-        return self.checker.check()
+        result = self.checker.check()
+        notes_mod.reset_failure_backoff()
+        return result
 
     # ---------- 各版更新说明（公告正文） ----------
 
-    def notes(self) -> dict:
-        """读取各版 Release 更新说明（TTL 内走缓存，网络失败降级，不抛错）。"""
-        return notes_mod.load(self.data_dir)
+    def notes(self, *, refresh: bool = False, force: bool = False) -> dict:
+        """读取各版 Release 更新说明（TTL 内走缓存，refresh/force 时绕过缓存与失败退避）。"""
+        return notes_mod.load(self.data_dir, force=bool(refresh or force))
 
     # ---------- 状态 ----------
 
     def _snapshot_locked(self, started=None) -> dict:
         state = dict(self._state or {})
-        ready = dict(self._ready or {})
-        phase = "ready" if ready else (state.get("phase") or self._phase or "idle")
         running = bool(self._active or (self._thread is not None and self._thread.is_alive()))
+        ready = {} if running else dict(self._ready or {})
+        phase = "ready" if ready else (state.get("phase") or self._phase or "idle")
         version = self._version or ready.get("version") or ""
         # 下载线程按块把进度写进 download-state.json；查询时读一次最新文件，
         # 否则 UI 轮询只能看到启动时的 0 字节（P2-06 字段正确但进度不刷新）。
@@ -208,6 +210,8 @@ class UpdateService:
         with self._lock:
             if self._active or (self._thread is not None and self._thread.is_alive()):
                 return self._snapshot_locked(started=False)
+            cancel_event = threading.Event()
+            self._cancel_event = cancel_event
             self._active = True
             self._phase = "checking"
             checking = dict(self._state or store_mod.default_state(self._version))
@@ -218,24 +222,39 @@ class UpdateService:
             result, data, raw = self.checker.check_with_manifest()
         except Exception:
             with self._lock:
-                self._active = False
-                self._phase = "idle"
-                self._state = store_mod.default_state(self._version)
+                if cancel_event.is_set():
+                    return self._snapshot_locked(started=False)
+                if self._cancel_event is cancel_event:
+                    self._active = False
+                    self._phase = "idle"
+                    self._state = store_mod.default_state(self._version)
             raise
+        notes_mod.reset_failure_backoff()
         self._last_check_at = self._now()
 
         if not result.get("available"):
             with self._lock:
-                self._active = False
-                self._phase = "idle"
-                self._state = store_mod.default_state(self._version)
+                if cancel_event.is_set():
+                    return self._snapshot_locked(started=False)
+                if self._cancel_event is cancel_event:
+                    self._active = False
+                    self._phase = "idle"
+                    self._state = store_mod.default_state(self._version)
             raise NoUpdateError(result.get("reason") or "no-update",
                                 result.get("message") or "当前已是最新版本，没有可下载的更新")
 
         version = str(data["version"])
         asset = data["assets"]["full"]
         with self._lock:
-            if self._active is False:  # 检查期间被其它调用抢先启动/停止（防御）
+            if cancel_event.is_set() or self._cancel_event is not cancel_event or self._active is False:
+                if cancel_event.is_set() and self._cancel_event is cancel_event:
+                    state = store_mod.default_state(version)
+                    state.update({"phase": "cancelled", "code": "cancelled",
+                                  "error": "已取消下载，临时文件已清理"})
+                    self._active = False
+                    self._phase = "cancelled"
+                    self._state = state
+                    self._ready = {}
                 return self._snapshot_locked(started=False)
             paths = self.store.paths(version)
             ready = self.store.read_ready(version)
@@ -247,8 +266,9 @@ class UpdateService:
                 self._active = False
                 return self._snapshot_locked(started=False)
 
-            # 开始新的下载前清掉旧的安装标记，避免启动器读到过期的 apply.json
+            # 开始新的下载前清掉旧的安装标记与内存 ready，避免启动器读到过期的 apply.json
             self.store.clear_apply()
+            self._ready = {}
             same_version_part = (self._version == version and paths.part.is_file())
             if same_version_part:
                 self.store.ensure(version)
@@ -259,43 +279,63 @@ class UpdateService:
             self._version = version
             self._phase = "downloading"
             self._state = self.store.read_state(version)
-            self._cancel_event = threading.Event()
-            cancel_event = self._cancel_event
             self._thread = threading.Thread(target=self._run_pipeline,
                                             args=(version, asset, cancel_event),
                                             name="paperlib-update-download", daemon=True)
             self._thread.start()
             return self._snapshot_locked(started=True)
 
+    def _mark_cancelled(self, version: str) -> None:
+        if version:
+            self.store.discard(version)
+        state = store_mod.default_state(version)
+        state.update({"phase": "cancelled", "code": "cancelled",
+                      "error": "已取消下载，临时文件已清理"})
+        with self._lock:
+            self._phase = "cancelled"
+            self._state = state
+            self._ready = {}
+
     def _run_pipeline(self, version: str, asset: dict, cancel_event=None) -> None:
+        def check_cancelled() -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise download_mod.DownloadCancelled()
+
         try:
+            check_cancelled()
             with self._lock:
+                check_cancelled()
                 self._phase = "downloading"
                 self._state = self.store.read_state(version)
             self._downloader(self.store, version, asset, cancel_event=cancel_event)
+            check_cancelled()
             with self._lock:
+                check_cancelled()
                 self._phase = "verifying"
                 self._state = self.store.read_state(version)
+                self.store.update_state(version, phase="verifying", error="", code="")
+                self._state = self.store.read_state(version)
             self._verifier(self.store, version, public_key=self.public_key)
+            check_cancelled()
             with self._lock:
+                check_cancelled()
                 self._phase = "extracting"
+                self.store.update_state(version, phase="extracting", error="", code="")
                 self._state = self.store.read_state(version)
             ready = self._extractor(self.store, version, public_key=self.public_key)
+            check_cancelled()
             with self._lock:
+                check_cancelled()
                 self._ready = ready
                 self._phase = "ready"
                 self._state = self.store.read_state(version)
         except download_mod.DownloadCancelled:
             # 方案 B：取消即删；文件已由下载层/这里删除，状态只保留在内存（重启后回到 idle）
-            self.store.discard(version)
-            state = store_mod.default_state(version)
-            state.update({"phase": "cancelled", "code": "cancelled",
-                          "error": "已取消下载，临时文件已清理"})
-            with self._lock:
-                self._phase = "cancelled"
-                self._state = state
-                self._ready = {}
+            self._mark_cancelled(version)
         except Exception as exc:  # noqa: BLE001 - 失败原因优先由各阶段写入，缺省再兜底
+            if cancel_event is not None and cancel_event.is_set():
+                self._mark_cancelled(version)
+                return
             code = str(getattr(exc, "code", "error") or "error")
             message = str(getattr(exc, "message", "") or exc)
             try:
@@ -311,8 +351,9 @@ class UpdateService:
                 self._state = state
         finally:
             with self._lock:
-                self._active = False
-                self._thread = None
+                if self._thread is threading.current_thread() or self._thread is None:
+                    self._active = False
+                    self._thread = None
 
     # ---------- 应用（写 apply.json，供启动器退出时安装；本步不执行替换） ----------
 
@@ -336,11 +377,22 @@ class UpdateService:
             event = self._cancel_event
             thread = self._thread
             active = self._active
-            if event is None or not active:
+            if not active and (thread is None or not thread.is_alive()):
                 return self._snapshot_locked()
-            event.set()
-        if thread is not None:
-            thread.join(timeout)
+            if event is not None:
+                event.set()
+            if thread is None:
+                if self._version:
+                    self.store.discard(self._version)
+                state = store_mod.default_state(self._version)
+                state.update({"phase": "cancelled", "code": "cancelled",
+                              "error": "已取消下载，临时文件已清理"})
+                self._active = False
+                self._phase = "cancelled"
+                self._state = state
+                self._ready = {}
+                return self._snapshot_locked()
+        thread.join(timeout)
         return self.snapshot()
 
     def apply(self) -> dict:

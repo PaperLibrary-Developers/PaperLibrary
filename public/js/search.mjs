@@ -159,7 +159,7 @@
     const facetOn = ['years', 'authors', 'venues', 'types', 'tags'].some(k => (f[k] || []).length)
     return !!(s.q || s.author || s.venue || s.keyword ||
       s.yearFrom || s.yearTo || (s.tags || []).length ||
-      s.hasPdf || facetOn ||
+      s.starred || s.hasPdf || facetOn ||
       (s.type && s.type !== 'all'))
   }
 

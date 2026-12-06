@@ -231,9 +231,17 @@ export function setShellHooks (hooks) {
    */
   function queryToParams () {
     const q = state.query
-    const text = q.qRaw != null && q.qRaw !== '' ? q.qRaw : (q.q || '')
+    const raw = q.qRaw != null && q.qRaw !== '' ? q.qRaw : (q.q || '')
+    const parsedRaw = searchSyntax.parse(raw)
+    const activeTags = Array.isArray(q.tags) ? q.tags.filter(Boolean) : []
+    const rawMatchesState = parsedRaw.text === String(q.q || '').trim() &&
+      parsedRaw.tags.length === activeTags.length &&
+      parsedRaw.tags.every((t, idx) => t === activeTags[idx])
+    const text = rawMatchesState
+      ? raw.trim()
+      : [String(q.q || '').trim(), ...activeTags.map(t => '#' + t)].filter(Boolean).join(' ').trim()
     const extra = (q.extraTags || []).filter(Boolean)
-    const combined = [text.trim(), ...extra.map(t => '#' + t)].filter(Boolean).join(' ').trim()
+    const combined = [text, ...extra.map(t => '#' + t)].filter(Boolean).join(' ').trim()
     return {
       q: combined,
       collection: q.collection || '',

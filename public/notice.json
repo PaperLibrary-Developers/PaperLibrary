@@ -1,19 +1,18 @@
 {
   "_comment": "本文件只负责运营位（promo/action/image）、总开关 enabled 与断网兜底文案。公告正文（标题/日期/要点）自动取自 GitHub Release 的 releases.atom（GET /api/update/notes），正常情况下改 Release 正文即可，不必改这里。",
-  "id": "2026-11-v2.0.0",
+  "id": "2026-12-v2.2.0",
   "enabled": true,
-  "badge": "重大更新 · v2.0",
-  "date": "2026-11-24",
-  "title": "PaperLibrary HELIX v2.0 已就绪",
+  "badge": "重大更新 · v2.2",
+  "date": "2026-12-06",
+  "title": "PaperLibrary HELIX v2.2 已就绪",
   "image": "",
-  "body": "所有文献、笔记与配置均保存在本机 data/ 目录，升级不会影响已有数据。本版改名为 HELIX，同时带来一轮较大的界面与能力更新：",
+  "body": "所有文献、笔记与配置均保存在本机 data/ 目录，升级不会影响已有数据。v2.2 带来 EndNote 文献库联动、原版式 PDF 全文翻译与全新视觉体验：",
   "bullets": [
-    "主页改为文件夹卡片入口：子文件夹标签页、面包屑返回与「含子文件夹」范围一并可用",
-    "图表随入库自动按图注提取，图表画廊可直接跳到原文对应的图与页",
-    "PDF 阅读升级：补充材料标签页与逐份批注，字体映射异常时自动回退本机 OCR",
-    "全文检索与分面提速，正文索引随导入增量刷新；重复文件可按内容指纹找回卡片",
-    "安全加固：API Key 走 Windows DPAPI 加密，本机 HTTP 增加 CSRF 与 DNS 重绑定防护",
-    "更新助手与启动器改用内置 JSON 解析、.doc 改纯 Python 解析，降低杀软误报"
+    "EndNote 文献库联动：连接已有 .enl 库自动同步分组与共享原位 PDF，或从本库一键新建并连接 EndNote 库",
+    "PDF 原版式全文翻译与框选重译：接入 MinerU 版面解析并自动复用缓存，精准保护公式、科学单位（如 μM/mM）与内嵌字形",
+    "多服务商大模型目录：支持 DeepSeek、Claude、OpenAI、Gemini、Kimi、通义千问与本地 Ollama，按模型独立配置推理档位",
+    "Liquid Glass 视觉与双栏设置：默认启用通透液态玻璃界面（可切换经典样式），设置页升级为左导航右详情双栏布局",
+    "内置反馈与安全加固：侧栏新增「✎ 反馈」直达维护者，全部 API Key 均经 Windows DPAPI 本机加密保存"
   ],
   "action": {
     "label": "更新说明",

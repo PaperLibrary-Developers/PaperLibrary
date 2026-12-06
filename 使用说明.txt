@@ -1,15 +1,17 @@
 PaperLibrary HELIX（HELIX 文献库）
 =================================
 
-一、启动（双击 PaperLibrary.exe）
+一、启动与核心功能（双击 PaperLibrary.exe）
   双击后：稍等片刻（首次启动约几秒）→ 打开 PaperLibrary 窗口（标题栏带版本号），
-          界面就在这个窗口里（内置 Microsoft Edge WebView2，不再打开外部浏览器标签页）。
-  服务在后台运行（pythonw，无控制台窗口）；关闭窗口时会保存数据、停止服务并释放端口。
-  自动停止：如果没有窗口/网页连着，30 秒后服务会自己保存数据并退出
+          界面就在这个窗口里（内置 Microsoft Edge WebView2，默认采用 Liquid Glass 界面样式，
+          不再打开外部浏览器标签页）。
+  服务在后台运行（python.exe 后台无窗口进程，无控制台黑框）；关闭窗口时会先保存数据、
+  停止后台服务并释放端口。重复双击 PaperLibrary.exe 会直接唤起已有窗口，不会重复起服务。
+  自动停止：浏览器模式下如果没有窗口/网页连着，30 秒后服务会自己保存数据并退出
             （想改时间：启动参数 --idle-exit 秒数，0 = 不自动停）。
   仍想用浏览器：在命令行运行
             runtime\portable\python.exe -m paperlib --port 4321
-          会像以前一样用默认浏览器打开 http://127.0.0.1:4321/ 。
+          会用默认浏览器打开 http://127.0.0.1:4321/ 。
 
   根目录只有一个可见的启动入口：PaperLibrary（双击）。它下面还有一个隐藏文件
   PaperLibrary.exe.config —— 那是 .NET 运行配置，不是启动器，双击它不会启动程序；
@@ -20,16 +22,24 @@ PaperLibrary HELIX（HELIX 文献库）
             「含子文件夹」开关决定是否把子目录文献一起列出；同级文件夹可拖拽排序。
   整理文献：左侧栏「分类文件夹」里，点标题可折叠/展开，＋ 新建目录、⚙ 管理（改名/删除）；
             改单篇的分类：列表里每篇最左边（星标右边）的文件夹按钮，或卡片/详情页里的分类胶囊；
-            改多篇：列表顶部「批量」→ 勾选 → 底部条「移动到目录」；
+            改多篇：勾选文献 → 选择栏「移动到目录」；
             导入或编辑文献时也能选目录，还支持一次把整批放进同一个目录。
-  不会操作时：点左侧栏底部、「使用文档」上面的「💬 智能问答助手」，
-            左下角会弹出对话框，问完点 ✕ 或再点一次入口收起，页面上不留浮标。
-            没配大模型时是离线问答：问操作、问库藏都能答，还带四条快捷提问；
-            配了大模型后还能自由提问，它会检索库内文献回答并给出引用来源。
-  不会用的时候：点左侧栏最下方的「📖 使用文档」，里面有完整的新手手册
-                （环境准备 → 逐步操作 → 参数解释 → 排错 → 示例）。
-  版本更新：设置与备份 → 关于与更新 → 检查更新；下载完成后点「立即安装」。
-            安装只替换程序文件，data\ 原样保留，失败会回滚到旧版本。
+  EndNote 联动：左侧栏「EndNote → 管理」（或「设置与备份 → 资产与备份 → EndNote 文献库」）
+            可拖入/浏览连接已有 .enl 库，自动同步分组集与题录并原位读取 PDF（不重复拷盘）；
+            在列表或详情页还可点「新建 EndNote 库」（需先退出 EndNote 桌面程序）将题录与 PDF
+            一键建库并自动连接，或点「导出 EndNote 题录」生成 .enw 导入已有库。
+  PDF 全文翻译：文献详情页左侧 PDF 栏点「全文翻译」（或「全文重译」），生成保留原版式的中文 PDF，
+            可在 PDF 标签内随时切换「原文 / 翻译」（各自独立保存批注），并支持工具栏「框选重译」
+            及公式、科学单位（如 μM/mM）与内嵌字形保真。在「设置与备份 → API服务 → MinerU API」
+            配置 Token 后可启用高精度版面解析并自动复用缓存（未配置时自动退回本地 PyMuPDF）。
+  不会操作时：点左侧栏底部「💬 智能问答助手」，左下角会弹出对话框，问完点 ✕、按 Esc
+            或再点一次入口收起，页面上不留浮标。没配大模型时是离线问答（问操作、问库藏都能答）；
+            配好大模型（支持 DeepSeek / Claude / OpenAI / Gemini / Kimi / 通义千问 / Ollama 等
+            多服务商目录）后可自由检索库内文献提问并查看引用来源。
+  查阅手册与反馈：左侧栏底部有「📖 使用文档」（内置完整新手手册）与「✎ 反馈」（可打开
+            GitHub Issue 或直接在应用内填写并提交问题与建议）。
+  版本更新：设置与备份 → 关于 → 关于与更新 → 检查更新；下载并校验完成后点「立即安装」。
+            安装只替换程序文件，data\ 原样保留，中途失败会自动回滚到旧版本。
 
   如果窗口没有出现：
     · 看 data\logs\launcher.log 里的原因
@@ -49,28 +59,39 @@ PaperLibrary HELIX（HELIX 文献库）
   说明：同一份文件点过一次「运行」后不会再弹；用 PowerShell 的 Expand-Archive 或系统
   自带的 tar 解压通常不会带上该标记（资源管理器解压会）。代码签名证书才能从根本上消除。
 
-三、数据位置
-  data\library.db          文献库（SQLite，唯一真源）
-  data\article\papers\     原文 PDF
-  data\article\attachments\ 补充材料
-  data\images\             图表图片
-  data\prefs.json          界面偏好
-  data\settings.json       大模型配置（API Key 用 Windows DPAPI 加密，绑定当前账户与机器）
-  data\websearch.json      网络检索配置（Exa）
-  data\sources.json        外部题录源配置（OpenAlex）
-  data\backups\            自动备份
-  data\webview2\           内置窗口的缓存与窗口内偏好（可删，删了会重置）
-  data\logs\               启动/运行日志
+三、数据位置与迁移
+  data\library.db               文献库（SQLite，唯一真源）
+  data\article\papers\          原文 PDF（按分类目录存放）
+  data\article\attachments\     补充材料（SI）
+  data\article\TranslatedPDF\   PDF 全文翻译生成的中文译本
+  data\fulltext\                正文提取缓存
+  data\translations\            全文翻译状态、框选重译草稿与 MinerU 解析缓存
+  data\images\                  提取的图表图片
+  data\prefs.json               界面偏好（默认视图、Liquid Glass / 经典样式、明暗模式等）
+  data\settings.json            多服务商大模型配置（API Key 用 Windows DPAPI 加密，绑定当前账户与机器）
+  data\mineru.json              MinerU 版面解析配置（Token 用 Windows DPAPI 加密）
+  data\websearch.json           网络检索配置（Exa，API Key 用 Windows DPAPI 加密）
+  data\sources.json             学术检索源配置（OpenAlex，API Key 用 Windows DPAPI 加密）
+  data\backups\                 自动备份与清理出的重复副本
+  data\updates\                 在线更新下载、暂存与安装回滚日志
+  data\webview2\                内置窗口的缓存与窗口内偏好（可删，删了会重置）
+  data\logs\                    启动/运行日志（排错先看 launcher.log）
 
+  换电脑迁移提醒：JSON 备份只含题录、笔记、AI 总结与对话记录，不含 PDF 原文；
+  完整迁移请关闭程序后直接复制整个 data\ 目录（请勿将 data\ 放入 OneDrive 等实时同步盘）。
   迁移旧库：把旧的 data\library.json（Sci-lib）或 data\papers.db（PaperLibrary）
   放到 data\ 下，启动时会自动合并；建议先备份整个 data\ 目录。
 
-四、离线
-  入库、检索、阅读 PDF、引用、图表浏览、深度分析（无 Key 本地降级）、Obsidian 导出
-  均可离线使用。联网功能（外部检索、题录抓取、大模型总结/对话）需要网络与相应 Key。
+四、离线与联网边界
+  入库、分类整理、题录与全文检索、阅读 PDF 与批注、引用复制、图表浏览、横向对比、
+  深度分析（无 Key 本地降级）、JSON / BibTeX / Markdown / EndNote 导出与本地 EndNote 库联动
+  均可离线使用。外部学术/网页检索、DOI 题录抓取、大模型总结/对话/全文翻译、MinerU 云端解析、
+  在线检查更新与应用内反馈提交需要网络连接（及相应的 API Key / Token）。
 
 五、隐私
-  data\ 目录只在本机，不会上传。分享或发布时不要包含 data\ 与 runtime\（如有 API Key）。
+  服务仅监听本机 127.0.0.1，data\ 目录只在本机，不会静默上传。只有你主动发起 AI 调用、
+  MinerU 版面解析、联网检索，或在「✎ 反馈」里主动点确认提交（经 Formspree 发送标题与描述）时，
+  相应内容才会发往对应服务。分享或发布程序目录前请删除 data\。
 
 六、常见问题
   打不开页面/窗口空白：先看 data\logs\launcher.log；确认已装 WebView2 运行时；确认 4321 没有被别的程序占用；

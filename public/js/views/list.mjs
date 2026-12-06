@@ -395,6 +395,8 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
         title: '移除该筛选',
         onclick: () => {
           state.query.tags = state.query.tags.filter(t => t !== tag)
+          state.query.extraTags = (state.query.extraTags || []).filter(t => t !== tag)
+          state.query.qRaw = [state.query.q || '', ...state.query.tags.map(t => '#' + t)].filter(Boolean).join(' ')
           state.query.page = 1
           setHash(listRoute, queryToParams())
         }
@@ -511,9 +513,26 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
           if (filterByTag) filterByTag(tag, { resetType: true, resetStarred: true })
         },
         onFolder: paper => changeFolder(paper),
-        onSelect: (id, checked) => {
+        onSelect: (id, checked, meta) => {
+          const shift = !!(meta && meta.shiftKey)
+          if (shift && lastSelectedId && lastSelectedId !== id) {
+            const ids = items.map(item => item.id)
+            const a = ids.indexOf(lastSelectedId)
+            const b = ids.indexOf(id)
+            if (a >= 0 && b >= 0) {
+              const [start, end] = a < b ? [a, b] : [b, a]
+              for (let idx = start; idx <= end; idx++) {
+                if (checked) selected.add(ids[idx])
+                else selected.delete(ids[idx])
+              }
+              lastSelectedId = id
+              updateSelection()
+              return
+            }
+          }
           if (checked) selected.add(id)
           else selected.delete(id)
+          lastSelectedId = id
           updateSelection()
         }
       }
@@ -581,6 +600,74 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
       })
     }
 
+    let lastSelectedId = null
+
+    function openBulkTagDialog () {
+      const targetIds = [...selected]
+      if (!targetIds.length) return
+      const previousFocus = document.activeElement
+      const tagControl = components.tagInput([], {
+        placeholder: '输入标签后按回车；粘贴「a, b, c」会一次加三个',
+        suggestions: (getState().tags || []).slice(0, 16)
+      })
+      let submitting = false
+      const close = () => {
+        if (!back.isConnected) return
+        back.remove()
+        window.removeEventListener('keydown', onKey, true)
+        ctx.signal?.removeEventListener('abort', close)
+        if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+      }
+      const onKey = ev => {
+        if (ev.key !== 'Escape') return
+        ev.stopImmediatePropagation()
+        ev.preventDefault()
+        close()
+      }
+      const okBtn = h('button.btn.primary', {
+        type: 'button',
+        onclick: async () => {
+          if (submitting) return
+          const tags = tagControl.getTags()
+          if (!tags.length) {
+            toast('请先输入或选择至少一个标签', 'warn')
+            tagControl.querySelector('input')?.focus()
+            return
+          }
+          submitting = true
+          okBtn.disabled = true
+          try {
+            await api.bulk(targetIds, { tags })
+            close()
+            toast(`已为 ${targetIds.length} 篇文献添加标签`)
+            selected.clear()
+            refreshMeta().then(() => load()).catch(() => load())
+          } catch (err) {
+            submitting = false
+            okBtn.disabled = false
+            toast(err.message, 'error')
+          }
+        }
+      }, '添加标签')
+      const back = h('div.modal-back', {
+        onclick: ev => { if (ev.target === back) close() }
+      },
+        h('div.modal', { role: 'dialog', 'aria-modal': 'true', 'aria-label': '批量添加标签' },
+          h('h3', `给选中的 ${targetIds.length} 篇文献添加标签`),
+          h('div.hint', '新标签会并入每篇文献已有的标签，不会覆盖原有标签。'),
+          tagControl,
+          h('div.actions',
+            h('button.btn', { type: 'button', onclick: () => close() }, '取消'),
+            okBtn
+          )
+        )
+      )
+      document.body.appendChild(back)
+      window.addEventListener('keydown', onKey, true)
+      ctx.signal?.addEventListener('abort', close, { once: true })
+      setTimeout(() => tagControl.querySelector('input')?.focus(), 30)
+    }
+
     function updateSelection () {
       for (const checkbox of results.querySelectorAll('input[data-paper-check]')) {
         checkbox.checked = selected.has(checkbox.dataset.paperCheck)
@@ -609,18 +696,15 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
 
       selectionActions.replaceChildren(
         endnoteExportButton([...selected]),
+        selected.size >= 2 && selected.size <= 8
+          ? action('⇄ 横向对比', {
+            title: '把选中的 2–8 篇文献带进横向对比',
+            run: () => go('compare', { ids: [...selected] })
+          })
+          : null,
         action('加标签', {
           title: '给选中的文献批量添加标签',
-          run: async () => {
-            const tag = window.prompt('给选中的文献添加标签（多个用逗号分隔）：')
-            if (!tag) return
-            try {
-              await api.bulk([...selected], { tags: tag })
-              toast('已添加标签')
-              selected.clear()
-              refreshMeta().then(() => load())
-            } catch (err) { toast(err.message, 'error') }
-          }
+          run: () => openBulkTagDialog()
         }),
         action('★ 收藏', {
           title: '把选中的文献加入收藏（再点一次可取消）',
@@ -641,12 +725,15 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
           run: () => moveSelectedToFolder()
         }),
         action('复制引用', {
-          title: '复制选中第一条的 GB/T 7714 引用',
+          title: `复制选中的全部 ${selected.size} 条文献的 GB/T 7714 引用`,
           run: async () => {
+            const ids = [...selected]
+            if (!ids.length) return
             try {
-              const text = await api.cite([...selected][0], 'gb')
-              const ok = await util.copyText(text.text)
-              toast(ok ? '已复制第一条的 GB/T 7714 引用' : '复制失败', ok ? '' : 'error')
+              const results = await Promise.all(ids.map(id => api.cite(id, 'gb')))
+              const joined = results.map(r => String((r && r.text) || '').trim()).filter(Boolean).join('\n')
+              const ok = await util.copyText(joined)
+              toast(ok ? `已复制 ${ids.length} 条文献的 GB/T 7714 引用` : '复制失败', ok ? '' : 'error')
             } catch (err) { toast(err.message, 'error') }
           }
         }),
@@ -654,21 +741,38 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
           danger: true,
           title: '删除选中的文献',
           run: async () => {
+            const count = selected.size
             const ok = await confirmDialog({
-              title: '删除选中的文献？',
-              body: `将删除 ${selected.size} 条文献记录，其中关联的 PDF 文件也会一起删除。此操作不可撤销。`,
-              okText: '确认删除',
+              title: `永久删除选中的 ${count} 篇文献？`,
+              signal: ctx.signal,
+              body: h('div', { style: { display: 'grid', gap: '6px' } },
+                h('p', { style: { margin: 0 }, text: `即将永久删除这 ${count} 条文献记录，包括读书笔记、AI 总结、对话与 PDF 批注。` }),
+                h('p', { style: { margin: 0, color: 'var(--danger)' }, text: '关联在本地数据目录（papers/ 与附件目录）中的 PDF 原文及补充材料文件也会一并从磁盘删除，此操作不可撤销！' })
+              ),
+              okText: '永久删除',
               danger: true
             })
             if (!ok) return
+            const targets = [...selected]
+            let deletedCount = 0
             try {
-              for (const id of [...selected]) await api.deletePaper(id)
-              toast('已删除 ' + selected.size + ' 条')
-              selected.clear()
-              foldersUi.notifyChanged()
-              load()
-              refreshMeta()
-            } catch (err) { toast(err.message, 'error') }
+              for (const id of targets) {
+                await api.deletePaper(id)
+                selected.delete(id)
+                deletedCount++
+              }
+              toast('已删除 ' + deletedCount + ' 条')
+            } catch (err) {
+              toast((deletedCount ? `已删除 ${deletedCount} 条，其余失败：` : '') + err.message, 'error')
+            } finally {
+              if (deletedCount > 0) {
+                foldersUi.notifyChanged()
+                load()
+                refreshMeta()
+              } else {
+                updateSelection()
+              }
+            }
           }
         })
       )

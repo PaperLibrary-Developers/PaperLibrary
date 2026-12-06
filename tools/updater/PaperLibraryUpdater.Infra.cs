@@ -344,19 +344,34 @@ internal static partial class UpdaterHelper
 
     private static string ResolveCommand(Dictionary<string, string> options, List<string> positional)
     {
+        if (options.ContainsKey("help")) return "help";
+        if (positional.Count > 0) return positional[0].ToLowerInvariant();
         if (options.ContainsKey("version")) return "version";
         if (options.ContainsKey("self-check")) return "self-check";
-        if (options.ContainsKey("help")) return "help";
         if (options.ContainsKey("hold")) return "hold";
-        if (options.ContainsKey("wait-pid")) return "wait-pid";
         if (options.ContainsKey("plan-replace")) return "plan-replace";
         if (options.ContainsKey("backup-program")) return "backup-program";
         if (options.ContainsKey("replace-program")) return "replace-program";
         if (options.ContainsKey("backup-data")) return "backup-data";
         if (options.ContainsKey("install")) return "install";
         if (options.ContainsKey("recover")) return "recover";
-        if (positional.Count > 0) return positional[0].ToLowerInvariant();
+        if (options.ContainsKey("wait-pid")) return "wait-pid";
         return "help";
+    }
+
+    private static bool IsFlagOnlyOption(string name, string nextArg)
+    {
+        if (string.Equals(name, "relaunch", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "no-relaunch", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "version", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "self-check", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "help", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.Equals(nextArg, "true", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(nextArg, "false", StringComparison.OrdinalIgnoreCase)
+                && nextArg != "1" && nextArg != "0";
+        }
+        return false;
     }
 
     private static bool ParseArgs(string[] args, out Dictionary<string, string> options,
@@ -388,7 +403,9 @@ internal static partial class UpdaterHelper
                     error = "empty option name";
                     return false;
                 }
-                if (value.Length == 0 && i + 1 < args.Length && !(args[i + 1] ?? "").StartsWith("--", StringComparison.Ordinal))
+                if (value.Length == 0 && i + 1 < args.Length
+                    && !(args[i + 1] ?? "").StartsWith("--", StringComparison.Ordinal)
+                    && !IsFlagOnlyOption(name, args[i + 1] ?? ""))
                 {
                     value = args[i + 1];
                     i++;
@@ -585,7 +602,8 @@ internal static partial class UpdaterHelper
         Console.Error.WriteLine("                                  copy library.db + settings into data/backups/update-X (default keep 1)");
         Console.Error.WriteLine("  install --program-root DIR --staging DIR [--old-version Y] [--new-version X] [--launcher-pid PID] [--backup DIR] [--port 4321]");
         Console.Error.WriteLine("                                  full install: wait, backup data/program, replace, launch, health, rollback");
-        Console.Error.WriteLine("  recover --program-root DIR     resume an interrupted install from journal.json");
+        Console.Error.WriteLine("  recover --program-root DIR [--wait-pid PID] [--relaunch|--no-relaunch]");
+        Console.Error.WriteLine("                                  resume an interrupted install from journal.json");
         Console.Error.WriteLine("options:");
         Console.Error.WriteLine("  --updater-home DIR   override %LOCALAPPDATA%\\PaperLibrary\\updater");
         Console.Error.WriteLine("  --log FILE           log file (default <updater-home>\\logs\\updater.log)");

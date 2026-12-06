@@ -151,13 +151,17 @@ class UpdateStore:
             pass
 
     def prune_other_versions(self, keep_version: str) -> list[str]:
-        """删除其它版本的更新目录（阶段 2A 策略：只保留当前目标版本）。"""
+        """删除其它版本的更新目录（阶段 2A 策略：只保留当前目标版本，跳过 backups 等非版本目录）。"""
         keep = self.version_dir(keep_version).name
         removed: list[str] = []
         if not self.updates_dir.is_dir():
             return removed
         for child in sorted(self.updates_dir.iterdir()):
-            if not child.is_dir() or child.name == keep:
+            if not child.is_dir() or child.name == keep or child.name.lower() == "backups":
+                continue
+            try:
+                version_mod.semver(child.name)
+            except version_mod.VersionError:
                 continue
             shutil.rmtree(child, ignore_errors=True)
             removed.append(child.name)

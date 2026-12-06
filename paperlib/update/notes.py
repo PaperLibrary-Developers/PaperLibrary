@@ -17,6 +17,7 @@ TTL 6 小时；同一进程内命中 TTL 不再请求网络。
 from __future__ import annotations
 
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
@@ -48,6 +49,14 @@ _WS_RE = re.compile(r"\s+")
 
 # 进程级失败时间戳：避免每次打开公告都重复等满超时
 _last_failure_ts = 0.0
+_failure_lock = threading.Lock()
+
+
+def reset_failure_backoff() -> None:
+    """清除更新说明拉取失败退避标记，供手动重试或恢复联网后立即拉取。"""
+    global _last_failure_ts
+    with _failure_lock:
+        _last_failure_ts = 0.0
 
 
 class NotesError(Exception):
@@ -361,19 +370,27 @@ def _result(entries, source: str, fetched_at: str) -> dict:
     }
 
 
-def load(data_dir, fetch=None, now=None, ttl: float = CACHE_TTL_SECONDS) -> dict:
+def load(data_dir, fetch=None, now=None, ttl: float = CACHE_TTL_SECONDS,
+         *, force: bool = False, refresh: bool = False) -> dict:
     """读取各版更新说明：TTL 内用缓存，过期则拉取并累积；失败降级缓存。
 
+    force/refresh=True（或 ttl<=0）表示显式手动刷新：跳过缓存 TTL 与 30 分钟失败退避。
     返回固定 5 键：{ok, source, fetchedAt, current, history}；
     source ∈ github / cache / stale-cache / none。
     """
     global _last_failure_ts
+    manual = bool(force or refresh or ttl <= 0)
     now_ts = time.time() if now is None else float(now)
     cached = read_cache(data_dir)
-    if cached["entries"] and cached["fetchedAtTs"] and now_ts - cached["fetchedAtTs"] < ttl:
+    if not manual and cached["entries"] and cached["fetchedAtTs"] and 0 <= now_ts - cached["fetchedAtTs"] < ttl:
         return _result(cached["entries"], "cache", cached["fetchedAt"])
-    # 失败退避窗口内不再发起网络请求（有缓存用缓存，没缓存直说没有）
-    if _last_failure_ts and now_ts - _last_failure_ts < FAIL_BACKOFF_SECONDS:
+    # 失败退避窗口内不再自动发起网络请求（显式手动刷新除外）
+    with _failure_lock:
+        if manual:
+            _last_failure_ts = 0.0
+        in_backoff = (not manual and bool(_last_failure_ts)
+                      and 0 <= now_ts - _last_failure_ts < FAIL_BACKOFF_SECONDS)
+    if in_backoff:
         if cached["entries"]:
             return _result(cached["entries"], "stale-cache", cached["fetchedAt"])
         return _result([], "none", "")
@@ -383,11 +400,13 @@ def load(data_dir, fetch=None, now=None, ttl: float = CACHE_TTL_SECONDS) -> dict
         raw = fetch_notes()
         fresh = parse_feed(raw, _now_iso(now_ts))
     except Exception:  # noqa: BLE001 - 网络/解析失败一律降级，不阻塞公告
-        _last_failure_ts = now_ts
+        with _failure_lock:
+            _last_failure_ts = now_ts
         if cached["entries"]:
             return _result(cached["entries"], "stale-cache", cached["fetchedAt"])
         return _result([], "none", "")
-    _last_failure_ts = 0.0
+    with _failure_lock:
+        _last_failure_ts = 0.0
     merged = merge_entries(cached["entries"], fresh)
     if not merged:
         return _result([], "none", "")
@@ -397,3 +416,8 @@ def load(data_dir, fetch=None, now=None, ttl: float = CACHE_TTL_SECONDS) -> dict
     except OSError:
         pass  # 缓存写不进去不影响本次返回
     return _result(merged, "github", fetched_at)
+
+
+def refresh(data_dir, fetch=None, now=None) -> dict:
+    """手动刷新各版更新说明：绕过本地缓存 TTL 与 30 分钟失败退避窗口。"""
+    return load(data_dir, fetch=fetch, now=now, force=True)

@@ -78,6 +78,17 @@ def _span_blocks(textpage, fixes):
     return blocks
 
 
+def has_repair_candidate_font(page):
+    """Fast font-table check before extracting native spans on non-suspect pages."""
+    if not FONT_GLYPH_REPAIRS:
+        return False
+    try:
+        return any(_SUBSET.sub("", base) in FONT_GLYPH_REPAIRS
+                   for _xref, _ext, _kind, base, *_ in page.get_fonts(full=True))
+    except (RuntimeError, ValueError, OSError):
+        return False
+
+
 def native_span_blocks(page):
     """DICT blocks for a native region, preserving original geometry and styling."""
     fixes = _verified_characters(page)
