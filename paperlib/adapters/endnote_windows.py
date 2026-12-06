@@ -162,7 +162,7 @@ class _Session:
         self.process = _Process()
 
     def start(self, executable, seed):
-        name = "NexusEndNote-" + uuid4().hex
+        name = "PaperLibraryEndNote-" + uuid4().hex
         self.desktop = self.create_desktop(name, None, None, 0, 0x1FF, None)
         if not self.desktop:
             raise c.WinError(c.get_last_error())
