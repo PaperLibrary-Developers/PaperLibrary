@@ -13,7 +13,7 @@ from paperlib.util import now_iso
 def _local(ctx):
     if ip_address(ctx.handler.client_address[0]).is_loopback:
         return True
-    ctx.fail(403, "请在运行 Nexus 的本机管理 EndNote 连接")
+    ctx.fail(403, "EndNote 连接只能在这台运行 PaperLibrary 的电脑上管理")
     return False
 
 

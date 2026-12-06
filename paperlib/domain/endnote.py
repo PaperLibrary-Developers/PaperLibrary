@@ -137,7 +137,7 @@ class EndNote:
             raise EndNoteReadError("保存位置已有同名 .enl 文件或 .Data 文件夹，请换一个库名")
         if any(os.path.normcase(source["path"]) == os.path.normcase(str(target))
                for source in self.state["sources"].values()):
-            raise EndNoteReadError("该路径已在 Nexus 登记，请换一个库名")
+            raise EndNoteReadError("该路径已在 PaperLibrary 里登记，请换一个库名")
 
         pdfs, missing_pdfs = {}, []
         for paper in papers:
@@ -176,7 +176,7 @@ class EndNote:
             with self._lock:
                 if any(os.path.normcase(source["path"]) == os.path.normcase(str(target))
                        for source in self.state["sources"].values()):
-                    raise EndNoteReadError("该路径已在 Nexus 登记，请换一个库名")
+                    raise EndNoteReadError("该路径已在 PaperLibrary 里登记，请换一个库名")
                 data.rename(sidecar)
                 try:
                     staged.rename(target)

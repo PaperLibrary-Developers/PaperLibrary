@@ -328,7 +328,7 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     },
     createEndNote: (path, ids) => request('POST', '/api/endnote/create', { body: { path, ids } }),
     endNoteDropPaths: async files => {
-      const noHostMessage = '拖入文件需使用 Nexus 桌面版；当前可粘贴路径或点「浏览」'
+      const noHostMessage = '拖入文件需在桌面应用里使用；当前可粘贴路径或点「浏览」'
       if (!globalThis.paperlibraryEndNoteBatch ||
           typeof globalThis.chrome?.webview?.postMessageWithAdditionalObjects !== 'function') {
         throw new ApiError(noHostMessage, 0)

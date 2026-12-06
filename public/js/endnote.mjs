@@ -77,7 +77,7 @@ export function endnoteExportButton (ids) {
       lock?.remove()
       action.disabled = false
     }
-  }, { title: '新建 EndNote 文献库，复制 PDF 并自动连接到 Nexus' })
+  }, { title: '新建 EndNote 文献库，复制 PDF 并自动连接到 PaperLibrary' })
   return h('span.endnote-export-actions', action, download)
 }
 
@@ -308,7 +308,7 @@ export function endNoteSettings (signal) {
     return h('section.endnote-source',
       h('div.endnote-source-title', h('strong', source.name), h('span.badge', source.connected ? '已连接' : '已断开')),
       h('div.hint.endnote-path', source.path),
-      h('div.hint', `EndNote 共 ${source.total} 条题录` + (source.hidden || source.duplicates ? ` · Nexus 显示 ${source.count} 条` : '') +
+      h('div.hint', `EndNote 共 ${source.total} 条题录` + (source.hidden || source.duplicates ? ` · PaperLibrary 显示 ${source.count} 条` : '') +
         (source.duplicates ? ` · 合并显示 ${source.duplicates} 条重复题录` : '') +
         (source.hidden ? ` · 隐藏 ${source.hidden} 条` : '') +
         (source.lastSyncedAt ? ` · 最近同步 ${new Date(source.lastSyncedAt).toLocaleString()}` : '')),
