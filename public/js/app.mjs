@@ -3,6 +3,7 @@
       依赖方向是单向的：views/components → shell/app-api；app.mjs → shell/app-api + views（注册路由），
       所以不存在循环依赖。state 本体在 state/store.mjs。 */
 import * as util from './util.mjs'
+import { glassPalette, isGlassPalette } from './state/glass-palette.mjs'
 import * as searchSyntax from './search.mjs'
 import { api } from './api.mjs'
 import { getState, patch, persistPrefs, subscribe } from './state/store.mjs'
@@ -75,6 +76,13 @@ const { h, toast, debounce } = util
       syncThemeButton(document.getElementById('theme-toggle'))
     }
     if (root.dataset.skin !== skin) root.dataset.skin = skin
+    const palette = glassPalette(state.prefs.glassPalette)
+    if (root.dataset.glassPalette !== palette) root.dataset.glassPalette = palette
+    const group = document.getElementById('appearance-palette')
+    if (group) {
+      group.hidden = group.disabled = skin !== 'glass'
+      for (const radio of group.querySelectorAll('input')) radio.checked = radio.value === palette
+    }
     const themeSelect = document.getElementById('appearance-theme')
     const skinSelect = document.getElementById('appearance-skin')
     if (themeSelect) themeSelect.value = theme
@@ -879,6 +887,7 @@ const { h, toast, debounce } = util
     // 服务端偏好（跨浏览器保留主题、公告已读状态等）
     const initialTheme = state.prefs.theme
     const initialSkin = state.prefs.skin
+    const initialPalette = state.prefs.glassPalette
     const prefsReady = api.getPrefs().then(res => {
       const server = res.prefs || {}
       const appearance = {}
@@ -887,6 +896,9 @@ const { h, toast, debounce } = util
       }
       if (state.prefs.skin === initialSkin && (server.skin === 'classic' || server.skin === 'glass')) {
         appearance.skin = server.skin
+      }
+      if (state.prefs.glassPalette === initialPalette && isGlassPalette(server.glassPalette)) {
+        appearance.glassPalette = server.glassPalette
       }
       if (Object.keys(appearance).length) {
         patch({ prefs: appearance })
