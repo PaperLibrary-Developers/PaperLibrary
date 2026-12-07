@@ -69,12 +69,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $message = git log -1 --format=%s
           if ($LASTEXITCODE -ne 0) { throw 'Missing source checkout' }
-          if (-not $message.Contains('[glass-test-package]')) { exit 0 }
+          if (-not $message.Contains('[glass-palettes-package]')) { exit 0 }
           $archives = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'package') -Filter 'PaperLibrary-smoke.zip' -Recurse)
           if ($archives.Count -ne 1) { throw 'Expected exactly one verified package' }
           $stage = Join-Path $env:RUNNER_TEMP 'glass-test-delivery'
           $null = New-Item -Path $stage -ItemType Directory
-          $zip = Join-Path $stage 'PaperLibrary-Liquid-Glass-Windows-x64.zip'
+          $zip = Join-Path $stage 'PaperLibrary-Liquid-Glass-Palettes-Windows-x64.zip'
           Copy-Item -LiteralPath $archives[0].FullName $zip
           $start = @'
           @echo off
@@ -101,24 +101,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot add isolation launcher' }
           $cert = @'
           -----BEGIN CERTIFICATE-----
-          MIIDOTCCAiGgAwIBAgIUZK3Z0e7MFvY45EYQ0F4ywHgxV+YwDQYJKoZIhvcNAQEL
-          BQAwLDEqMCgGA1UEAwwhUGFwZXJMaWJyYXJ5LUdsYXNzLVRlc3QtVHJhbnNwb3J0
-          MB4XDTI2MTIwNzEyNTUwN1oXDTI2MTIxMDEyNTUwN1owLDEqMCgGA1UEAwwhUGFw
-          ZXJMaWJyYXJ5LUdsYXNzLVRlc3QtVHJhbnNwb3J0MIIBIjANBgkqhkiG9w0BAQEF
-          AAOCAQ8AMIIBCgKCAQEAzR9sK2Rfbg1UzeLAa9blL/CPUOq9KUUiYMtehJ2sz5+E
-          AHP+D7RRCnZmrvOt0gkLGG3abNI0vBHsvDjAzCVWEyANB+J0GdLe8feC76j0gDLM
-          RVwCRA3j6D7F1PZ/8vi8xCiMThNl5HY45rlIRa5S9tcsQMfjichCig3KxmodAV0u
-          59BVsTjjpjExeE3IHWWxVicQmHdCh69N6Pnu/ayuSMujZOL4XZAdCy9VBFx3xcH1
-          UdCPSBO3O5qSFZA/6fNHAzQhfNYiVZb+wltkn4WwrbOPzEQYuPkrxJDm8KYYCu7q
-          QwaTb09bCVX8hleXLxCio3i3RFnt23CFb8ag1BqDMQIDAQABo1MwUTAdBgNVHQ4E
-          FgQU4Gt/PW+55iC4+9Wp6HXSE8HcJKEwHwYDVR0jBBgwFoAU4Gt/PW+55iC4+9Wp
-          6HXSE8HcJKEwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAZLec
-          O+JY9Y0CW0Qrubcoe/Hmtg9ZEukYd3E1vHgSitqhia+6h6JuOOaBkxxRAVd31IlL
-          mU4w1KTDb19Jlm0sfX5bLY3xknCcQcQj+4AWSG/STIk+O5l7mC6SPcNLxuVGq1yg
-          2Kd/viHYpvNPpTjApAp9uJ5Vo3liiHwV50NahD/qaF6mO9oA6G25P06q376ahGW1
-          SNt0c5As15USqx66Wp7NdvakTOEKXpPzUBK6CMSYym6Q02AeVw2rkrs9O+hhgJF+
-          lHB5tlIZ0hfBl22hSBmUe3rfTVlN5pu0ropHEQNXfxpFRz10GUXZwwlU/5+eSYC3
-          t5l5bZIlW8xLx0yWMQ==
+          MIIDPzCCAiegAwIBAgIUcbBClGdBtlVg4QaA/rjPL5z11PUwDQYJKoZIhvcNAQEL
+          BQAwLzEtMCsGA1UEAwwkUGFwZXJMaWJyYXJ5LVBhbGV0dGVzLVRlc3QtVHJhbnNw
+          b3J0MB4XDTI2MTIwNzEzMjgwNVoXDTI2MTIxMDEzMjgwNVowLzEtMCsGA1UEAwwk
+          UGFwZXJMaWJyYXJ5LVBhbGV0dGVzLVRlc3QtVHJhbnNwb3J0MIIBIjANBgkqhkiG
+          9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsp5mEwVHjuqOAV9rCssyzP97OULJavquGThN
+          8pCePm7wCmwr15g1IWhNj0QCTINJSzkr9NbN99Fn8oyezyFnP+7j3W1V00VZYAM0
+          /qD7PA0f2LJIcFSTBYrgUw6YYS73qOwoigG14dj0AseMFfeY9nHxNrq0axevP9IT
+          a6CJQMdpw9k3jwUdqTjIwVAH3C+n+63Gb2EyqE0Sw9Sz5LhYYepWrMxv3O2okd1t
+          1xMCtyvSqn38UnluEp2LPDY6DQzVAVaI6DHMcfUOfkocads9EU2Xj/lfstR4ucOd
+          +zMfYzEtf2G1zSiHg/9L2tEH8axk1In8pursdwCjwhCZ2Ph3jwIDAQABo1MwUTAd
+          BgNVHQ4EFgQU9gh5IuHLVWSmqUabt7I8DdgfTWowHwYDVR0jBBgwFoAU9gh5IuHL
+          VWSmqUabt7I8DdgfTWowDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+          AQEAidnSxISWDQk9qY9NzWW0WzL+3JtBFHAsu91O/BQdqxB5fJUD6v3Gf7NG24xa
+          OuXOPmKeaTdyVABpcJOHkYuZZ+aGUecoBEhdMkfsEgXslLR4JQC+x/qYARkLw13s
+          ZJ5QlKJGL4iMPZeAt6UGzVaM57BCBMFVZcUoG+kqHMZSCJsX8JCfD27LG6oi76Dg
+          4Zu+UYuKs2huvsFt0tlw96PAnBQb3VPqXXPNS4b1CrVo999TN7I7M2JPpsetb2sX
+          u7+DeXxL3/MtjOmw6VK710J3peTCMAjSOwK3etUVOS7jSSldbvW5dsx9hWhi2FxV
+          nK3F2VGHKoLbdsAxaB618DNIFw==
           -----END CERTIFICATE-----
           '@
           $pub = Join-Path $stage 'recipient.pem'
@@ -133,7 +133,7 @@ jobs:
         if: steps.make-test-package.outputs.ready == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: liquid-glass-windows-test-delivery
+          name: liquid-glass-palettes-test-delivery
           path: |
             ${{ runner.temp }}/glass-test-delivery/delivery.cms
             ${{ runner.temp }}/glass-test-delivery/zip.sha256

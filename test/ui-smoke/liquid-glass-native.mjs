@@ -197,7 +197,7 @@ async function captureEvidence ({ ws: target, state }, dir) {
       await until(condition, route)
     }
     async function snap (file, description) {
-      await ev("document.querySelector('#notice-ok-btn')?.click()")
+      await ev("document.querySelector('#notice-ok-btn')?.click(); document.querySelector('#api-key-hint .api-key-hint-close')?.click()")
       await ev('document.fonts.ready.then(() => true)')
       await ev(`(() => { for (const a of document.getAnimations()) if (a.animationName === 'glass-ambient-drift') { a.pause(); a.currentTime = 0; } return true })()`)
       await delay(300)
@@ -253,6 +253,56 @@ async function captureEvidence ({ ws: target, state }, dir) {
     await until("document.documentElement.dataset.theme === 'night'", 'dark theme')
     await delay(1650)
     await snap('03-home-dark.png', '深色首页，使用应用原有切换按钮。')
+    if (manifest.variant === 'candidate') {
+      const rootPalette = "document.documentElement.dataset.glassPalette"
+      const selector = '#appearance-palette input[name="glass-palette"]'
+      const settingsReady = "!!document.querySelector(" + JSON.stringify(selector) + ")"
+      const homeReady = "!!document.querySelector('#outlet .fld-home-title')"
+      const getLook = () => ev(`(() => {
+        const button = document.querySelector('#topbar .btn.primary')
+        const material = getComputedStyle(document.body,'::before')
+        return { palette: ${rootPalette}, theme: document.documentElement.dataset.theme,
+          glow: material.backgroundImage, duration: material.animationDuration,
+          button: button && getComputedStyle(button).backgroundImage }
+      })()`)
+      await ev("document.getElementById('theme-toggle').click()")
+      await until("document.documentElement.dataset.theme === 'paper'", 'light theme before palette comparisons')
+      manifest.probes.palettes = {}
+      for (const [key, caption] of [['mint', '薄荷青'], ['mist', '海雾蓝'], ['wisteria', '藤花紫']]) {
+        await go('#/settings?panel=prefs', settingsReady)
+        const id = selector + '[value="' + key + '"]'
+        await ev("document.querySelector(" + JSON.stringify(id) + ").click()")
+        await until(rootPalette + " === " + JSON.stringify(key), 'visible palette ' + key)
+        if (key === 'wisteria') {
+          let stored = null
+          for (let i = 0; i < 25; ++i) {
+            stored = (await json(base + '/api/prefs')).prefs?.glassPalette
+            if (stored === key) break
+            await delay(120)
+          }
+          if (stored !== key) throw new Error('Palette was not persisted by the packaged application')
+          await call('Page.reload', { ignoreCache: true })
+          await until(settingsReady + ' && ' + rootPalette + ' === ' + JSON.stringify(key), 'persisted palette after reload')
+          if (!await ev('document.querySelector(' + JSON.stringify(id) + ').checked')) throw new Error('Persisted radio not checked')
+          manifest.probes.paletteSavedAfterReload = true
+          await snap('07-palette-settings.png', '设置里的玻璃色系切换')
+        }
+        await go('#/', homeReady)
+        const look = manifest.probes.palettes[key] = await getLook()
+        if (!look.glow.includes('gradient(') || !look.button || look.duration !== '36s') throw new Error('Palette/glow tokens not applied: ' + key)
+        const order = { mint: '04', mist: '05', wisteria: '06' }[key]
+        await snap(order + '-' + key + '-light.png', caption + '浅色首页')
+      }
+      const looks = Object.values(manifest.probes.palettes)
+      if (new Set(looks.map(v => v.glow)).size !== 3 || new Set(looks.map(v => v.button)).size !== 3) {
+        throw new Error('Palette changes failed to recolor both glow and primary button')
+      }
+      await ev("document.getElementById('theme-toggle').click()")
+      await until("document.documentElement.dataset.theme === 'night' && " + rootPalette + " === 'wisteria'", 'dark theme kept chosen palette')
+      manifest.probes.wisteriaDark = await getLook()
+      if (manifest.probes.wisteriaDark.glow === manifest.probes.palettes.wisteria.glow) throw new Error('Dark glow should differ from the light glow')
+      await snap('08-wisteria-dark.png', '藤花紫深色首页')
+    }
     manifest.complete = true
   } catch (err) {
     manifest.complete = false
