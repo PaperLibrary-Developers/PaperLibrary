@@ -44,12 +44,12 @@ html[data-skin="glass"] {
   --glass-button-outline: #809db255;
   --glass-button-shadow: #29436419;
   --glass-button-blur: blur(4px) saturate(118%);
-  --glass-button-tint: #72d0b647;
-  --glass-button-tint-hover: #9be2cd9c;
-  --glass-button-tint-highlight: #f1fff877;
-  --glass-button-tint-edge: #69c8b02c;
-  --glass-button-tint-rim: #f1fff9ed;
-  --glass-button-tint-outline: #438e7957;
+  --glass-button-tint: color-mix(in srgb, var(--lens-foot) 34%, transparent);
+  --glass-button-tint-hover: color-mix(in srgb, var(--lens-face) 58%, transparent);
+  --glass-button-tint-highlight: color-mix(in srgb, var(--lens-face) 15%, #ffffff70);
+  --glass-button-tint-edge: color-mix(in srgb, var(--lens-foot) 18%, transparent);
+  --glass-button-tint-rim: color-mix(in srgb, var(--lens-face) 18%, #fff);
+  --glass-button-tint-outline: color-mix(in srgb, var(--lens-stroke) 42%, transparent);
   --glass-button-tint-ink: var(--accent-text);
   --glass-shadow: 0 8px 24px #31537c20, 0 2px 6px #31537c0c, inset 0 1px 0 var(--glass-rim);
   --glass-sidebar-tint: #f1faff99;
@@ -61,13 +61,13 @@ html[data-skin="glass"] {
   --glass-hover-fill: #f4fbff55;
   --glass-hover-edge: #ffffffa3;
   --glass-page-ambient:
-    radial-gradient(ellipse 84% 76% at 3% 6%, #76d1df91, transparent 77%),
-    radial-gradient(ellipse 82% 73% at 97% 0%, #b0b2f29c, transparent 78%),
-    radial-gradient(ellipse 77% 76% at 9% 100%, #9ab4ef9e, transparent 82%),
-    radial-gradient(ellipse 68% 75% at 98% 98%, #8edcdea0, transparent 80%);
+    radial-gradient(ellipse 84% 76% at 3% 6%, var(--glow-nw), transparent 77%),
+    radial-gradient(ellipse 82% 73% at 97% 0%, var(--glow-ne), transparent 78%),
+    radial-gradient(ellipse 77% 76% at 9% 100%, var(--glow-sw), transparent 82%),
+    radial-gradient(ellipse 68% 75% at 98% 98%, var(--glow-se), transparent 80%);
   --glass-reader-ambient:
-    radial-gradient(ellipse at 5% 0, #c8e5ef 0, transparent 54%),
-    radial-gradient(ellipse at 94% 0, #dce1fa 0, transparent 57%);
+    radial-gradient(ellipse at 5% 0, var(--glow-reader-a) 0, transparent 54%),
+    radial-gradient(ellipse at 94% 0, var(--glow-reader-b) 0, transparent 57%);
 }
 
 html[data-skin="glass"][data-theme="night"] {
@@ -105,12 +105,12 @@ html[data-skin="glass"][data-theme="night"] {
   --glass-button-lower-rim: #c7dcff37;
   --glass-button-outline: #a7c4e14d;
   --glass-button-shadow: #030b1738;
-  --glass-button-tint: #a0ebd739;
-  --glass-button-tint-hover: #adeddd80;
-  --glass-button-tint-highlight: #d4ffef39;
-  --glass-button-tint-edge: #90dec424;
-  --glass-button-tint-rim: #d6fff28a;
-  --glass-button-tint-outline: #a5e9d367;
+  --glass-button-tint: color-mix(in srgb, var(--lens-foot) 28%, transparent);
+  --glass-button-tint-hover: color-mix(in srgb, var(--lens-face) 45%, transparent);
+  --glass-button-tint-highlight: color-mix(in srgb, var(--lens-face) 21%, transparent);
+  --glass-button-tint-edge: color-mix(in srgb, var(--lens-foot) 16%, transparent);
+  --glass-button-tint-rim: color-mix(in srgb, var(--lens-face) 54%, transparent);
+  --glass-button-tint-outline: color-mix(in srgb, var(--lens-face) 42%, transparent);
   --glass-shadow: 0 8px 24px #040a1555, 0 2px 6px #040a153d, inset 0 1px 0 var(--glass-rim);
   --glass-sidebar-tint: #192b44b8;
   --glass-sidebar-edge: #a8cef36b;
@@ -120,14 +120,93 @@ html[data-skin="glass"][data-theme="night"] {
   --glass-hover-light: #c7e6ff66;
   --glass-hover-fill: #92c0fc24;
   --glass-hover-edge: #d2ecff57;
-  --glass-page-ambient:
-    radial-gradient(ellipse 84% 76% at 3% 6%, #35819aab, transparent 77%),
-    radial-gradient(ellipse 82% 73% at 97% 0%, #6466ad86, transparent 78%),
-    radial-gradient(ellipse 77% 76% at 9% 100%, #6364a791, transparent 82%),
-    radial-gradient(ellipse 68% 75% at 98% 98%, #2e798287, transparent 80%);
-  --glass-reader-ambient:
-    radial-gradient(ellipse at 5% 0, #203f53 0, transparent 54%),
-    radial-gradient(ellipse at 94% 0, #2d3255 0, transparent 57%);
+
+}
+
+/* Pigments change; the same four light sources keep their shape and 36s path. */
+html[data-skin="glass"] {
+  --lens-face: #9edfc4;
+  --lens-foot: #86cbb0;
+  --lens-ink: #164535;
+  --lens-stroke: #326e55;
+  --glow-nw: #76d1df91;
+  --glow-ne: #b0b2f29c;
+  --glow-sw: #9ab4ef9e;
+  --glow-se: #8edcdea0;
+  --glow-reader-a: #c8e5ef;
+  --glow-reader-b: #dce1fa;
+}
+html[data-skin="glass"][data-theme="night"] {
+  --lens-face: #93d1b9;
+  --lens-foot: #78bca3;
+  --lens-ink: #13362c;
+  --lens-stroke: #477762;
+  --glow-nw: #35819aab;
+  --glow-ne: #6466ad86;
+  --glow-sw: #6364a791;
+  --glow-se: #2e798287;
+  --glow-reader-a: #203f53;
+  --glow-reader-b: #2d3255;
+}
+html[data-skin="glass"][data-glass-palette="mist"] {
+  --lens-face: #a9cfee;
+  --lens-foot: #88b8e1;
+  --lens-ink: #193d62;
+  --lens-stroke: #456f99;
+  --glow-nw: #83c3ecad;
+  --glow-ne: #acbee9a8;
+  --glow-sw: #90aff2a6;
+  --glow-se: #b3dfefa4;
+  --glow-reader-a: #c6e2f8;
+  --glow-reader-b: #d7e4f8;
+  --accent: #28699a;
+  --accent-soft: #d9ebf8;
+  --accent-text: #214f79;
+}
+html[data-skin="glass"][data-glass-palette="mist"][data-theme="night"] {
+  --lens-face: #9abfdc;
+  --lens-foot: #7da9ce;
+  --lens-ink: #132f49;
+  --lens-stroke: #527394;
+  --glow-nw: #325b90b8;
+  --glow-ne: #445d9e99;
+  --glow-sw: #374e968f;
+  --glow-se: #3179899f;
+  --glow-reader-a: #203c54;
+  --glow-reader-b: #263d60;
+  --accent: #95cef7;
+  --accent-soft: #233d59;
+  --accent-text: #c1e2fd;
+}
+html[data-skin="glass"][data-glass-palette="wisteria"] {
+  --lens-face: #d7c3eb;
+  --lens-foot: #bca5d8;
+  --lens-ink: #443154;
+  --lens-stroke: #79608e;
+  --glow-nw: #c99ce5a6;
+  --glow-ne: #dbb4dca6;
+  --glow-sw: #afa3e6a0;
+  --glow-se: #cbb8edb0;
+  --glow-reader-a: #e9d8f0;
+  --glow-reader-b: #ded9f5;
+  --accent: #805397;
+  --accent-soft: #eee4f6;
+  --accent-text: #67407e;
+}
+html[data-skin="glass"][data-glass-palette="wisteria"][data-theme="night"] {
+  --lens-face: #c5afd7;
+  --lens-foot: #ad92c5;
+  --lens-ink: #382a45;
+  --lens-stroke: #775f8c;
+  --glow-nw: #67467bb4;
+  --glow-ne: #79516f9c;
+  --glow-sw: #504986a0;
+  --glow-se: #6d528c9a;
+  --glow-reader-a: #3d304d;
+  --glow-reader-b: #33304b;
+  --accent: #d2aeea;
+  --accent-soft: #48354d;
+  --accent-text: #e8cff7;
 }
 
 html[data-skin="glass"] {
@@ -702,7 +781,7 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
   }
 }
 
-/* HELIX optics. The original page light field above is intentionally unchanged.
+/* HELIX optics. The original light-field geometry and motion are preserved.
    Paint the optical material on controls, not paper text, figures or the PDF canvas. */
 @media screen and (not (forced-colors: active)) and (not (prefers-contrast: more)) and (not (prefers-reduced-transparency: reduce)) {
   html[data-skin="glass"] {
@@ -710,13 +789,13 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
     --optic-key: #ffffffed;
     --optic-edge: #46697872;
     --optic-lower: #638ca296;
-    --optic-reflect: #d2fff7;
+    --optic-reflect: color-mix(in srgb, var(--lens-face) 46%, white);
     --optic-shadow: #1437472b;
     --optic-clear: #feffff5c;
     --optic-well: #557c831a;
-    --optic-ink: #173f48;
-    --optic-sel: #c3e9e0;
-    --optic-aqua: #397c79;
+    --optic-ink: var(--lens-ink);
+    --optic-sel: color-mix(in srgb, var(--lens-face) 66%, white);
+    --optic-aqua: var(--accent-text);
     --optic-solid: #e6efef;
   }
   html[data-skin="glass"][data-theme="night"] {
@@ -724,13 +803,13 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
     --optic-key: #d9f1ffad;
     --optic-edge: #092136a8;
     --optic-lower: #6b99cf83;
-    --optic-reflect: #c0ffeaa3;
+    --optic-reflect: color-mix(in srgb, var(--lens-face) 65%, transparent);
     --optic-shadow: #020b1b82;
     --optic-clear: #b9e2ff22;
     --optic-well: #071d2e5c;
     --optic-ink: #e0f4f6;
-    --optic-sel: #284e50;
-    --optic-aqua: #9eddd0;
+    --optic-sel: color-mix(in srgb, var(--lens-face) 25%, var(--bg));
+    --optic-aqua: var(--accent-text);
     --optic-solid: #233849;
   }
 
@@ -806,13 +885,13 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
   html[data-skin="glass"] .hero-search { border-radius: 24px; overflow: visible; }
   html[data-skin="glass"] .hero-search .panel-body { padding: 16px; }
   html[data-skin="glass"] :is(#topbar, .hero-search) .btn.primary:not(:disabled) {
-    color: #fff;
-    background: linear-gradient(172deg, #8be8d4 -42%, #167a74 35%, #115451 79%, #257f79);
-    border: 1px solid #236c66; border-radius: 999px;
-    box-shadow: inset 0 1px 1px #e4fff3dc, inset 0 -2px 2px #80ded19c, 0 3px 5px var(--optic-shadow);
+    color: var(--lens-ink);
+    background: linear-gradient(172deg, color-mix(in srgb, var(--lens-face) 55%, white) 0%, var(--lens-face) 42%, var(--lens-foot) 84%, var(--lens-face));
+    border: 1px solid var(--lens-stroke); border-radius: 999px;
+    box-shadow: inset 0 1px 1px #ffffffcf, inset 0 -2px 2px color-mix(in srgb, var(--lens-face) 74%, transparent), 0 3px 5px var(--optic-shadow);
   }
   html[data-skin="glass"] :is(#topbar, .hero-search) .btn.primary:not(:disabled):hover {
-    background: linear-gradient(172deg, #b9ffed -45%, #1d827a 35%, #115451 80%, #318e88);
+    background: linear-gradient(172deg, color-mix(in srgb, var(--lens-face) 36%, white), var(--lens-face) 58%, var(--lens-foot));
   }
   html[data-skin="glass"] .hero-search #search-tabs {
     display: inline-grid; grid-template-columns: 1fr 1fr;
@@ -869,3 +948,18 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
 @media (prefers-reduced-motion: no-preference) {
   html[data-skin="glass"] .hero-search #search-tabs::before { transition: transform .28s cubic-bezier(.23,1,.32,1); }
 }
+
+
+/* The native radios retain arrow navigation and a selection mark without relying on hue. */
+.palette-field { margin: 0; padding: 0; min-width: 0; border: 0; grid-column: 1 / -1; }
+.palette-field[hidden] { display: none; }
+.palette-field legend { font-weight: 600; font-size: 13px; margin-bottom: 7px; padding: 0; }
+.palette-options { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.palette-option {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 4px 12px;
+  border: 1px solid var(--border-strong); border-radius: 999px;
+  color: var(--text); background-color: var(--surface); cursor: pointer;
+}
+.palette-option:has(:checked) { background-color: var(--accent-soft); border-color: var(--accent); font-weight: 650; }
+.palette-option:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.palette-option input { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); }

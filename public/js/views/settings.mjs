@@ -1,5 +1,6 @@
 /* 设置页（ESM：原 IIFE 脚本平移而来，保留原缩进便于与历史版本逐行对照） */
 import * as util from '../util.mjs'
+import { GLASS_PALETTES, glassPalette } from '../state/glass-palette.mjs'
 import { api } from '../api.mjs'
 import { notifyChanged as refreshFolders, parentOf } from '../folders.mjs'
 import { getState } from '../state/store.mjs'
@@ -84,11 +85,23 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       h('option', { value: 'glass', selected: state.prefs.skin === 'glass' }, 'Liquid Glass')
     )
 
+    const paletteGroup = h('fieldset.palette-field', {
+      id: 'appearance-palette', hidden: state.prefs.skin !== 'glass', disabled: state.prefs.skin !== 'glass',
+      'aria-describedby': 'palette-help'
+    }, h('legend', '玻璃色系'),
+    h('div.palette-options', ...Object.entries(GLASS_PALETTES).map(([value, label]) =>
+      h('label.palette-option', h('input', {
+        type: 'radio', name: 'glass-palette', value, checked: glassPalette(state.prefs.glassPalette) === value,
+        onchange: ev => { if (ev.target.checked) savePrefs({ glassPalette: value }, { silent: true }) }
+      }), label))),
+    h('div.hint', { id: 'palette-help' }, '按钮、选中态和背景光晕一起换色，明暗模式不变。'))
+
     const prefPanel = h('div.form-grid',
       h('div.field', h('label', { for: 'appearance-view' }, '默认视图'), viewSelect),
       h('div.field', h('label', { for: 'appearance-page-size' }, '每页条数'), sizeSelect),
       h('div.field', h('label', { for: 'appearance-skin' }, '界面样式'), skinSelect),
       h('div.field', h('label', { for: 'appearance-theme' }, '明暗模式'), themeSelect),
+      paletteGroup,
       h('div.field', h('label', '快捷键'),
         h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', paddingTop: '5px' } },
           h('span.kbd', 'Ctrl+K'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '搜索'),
@@ -1602,7 +1615,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
     }).catch(() => {})
 
     const navigation = settingsNavigation([
-      { id: 'prefs', title: '外观与偏好', hint: '默认视图 · 每页条数 · 主题 · 快捷键', content: prefPanel },
+      { id: 'prefs', title: '外观与偏好', hint: '默认视图 · 每页条数 · 主题与玻璃色系 · 快捷键', content: prefPanel },
       { id: 'assets', title: '资产与备份', hint: '原文与补充材料 · EndNote · 导出与备份', children: [
         { id: 'assets-pdf', title: '原文与补充材料', content: pdfPanel },
         { id: 'endnote', title: 'EndNote 文献库', content: endNoteSettings(ctx.signal) },
