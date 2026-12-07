@@ -884,14 +884,33 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
   }
   html[data-skin="glass"] .hero-search { border-radius: 24px; overflow: visible; }
   html[data-skin="glass"] .hero-search .panel-body { padding: 16px; }
+  /* Keep the middle of these action buttons clear; put the glass sheen on
+     the edges and set the label independently of the translucent paint. */
   html[data-skin="glass"] :is(#topbar, .hero-search) .btn.primary:not(:disabled) {
+    --cta-face: color-mix(in srgb, var(--lens-foot) 26%, transparent);
+    --cta-hover: color-mix(in srgb, var(--lens-foot) 38%, transparent);
+    --cta-gleam: #fff5;
+    --cta-edge: color-mix(in srgb, var(--lens-face) 19%, transparent);
+    --cta-stroke: color-mix(in srgb, var(--lens-stroke) 84%, transparent);
     color: var(--lens-ink);
-    background: linear-gradient(172deg, color-mix(in srgb, var(--lens-face) 55%, white) 0%, var(--lens-face) 42%, var(--lens-foot) 84%, var(--lens-face));
-    border: 1px solid var(--lens-stroke); border-radius: 999px;
-    box-shadow: inset 0 1px 1px #ffffffcf, inset 0 -2px 2px color-mix(in srgb, var(--lens-face) 74%, transparent), 0 3px 5px var(--optic-shadow);
+    background-color: var(--cta-face);
+    background-image: linear-gradient(172deg, var(--cta-gleam), transparent 43% 68%, var(--cta-edge));
+    border-color: var(--cta-stroke);
+    border-radius: 999px;
+    box-shadow: inset 0 1px 1px var(--optic-key), inset 0 -2px 2px var(--cta-edge), 0 2px 4px var(--optic-shadow);
   }
-  html[data-skin="glass"] :is(#topbar, .hero-search) .btn.primary:not(:disabled):hover {
-    background: linear-gradient(172deg, color-mix(in srgb, var(--lens-face) 36%, white), var(--lens-face) 58%, var(--lens-foot));
+  html[data-skin="glass"][data-theme="night"] :is(#topbar, .hero-search) .btn.primary:not(:disabled) {
+    --cta-face: color-mix(in srgb, var(--lens-foot) 14%, transparent);
+    --cta-hover: color-mix(in srgb, var(--lens-foot) 26%, transparent);
+    --cta-gleam: color-mix(in srgb, var(--lens-face) 13%, transparent);
+    --cta-edge: color-mix(in srgb, var(--lens-face) 17%, transparent);
+    --cta-stroke: color-mix(in srgb, var(--accent) 60%, transparent);
+    color: var(--accent-text);
+  }
+  @media (hover: hover) {
+    html[data-skin="glass"] :is(#topbar, .hero-search) .btn.primary:hover:not(:disabled) {
+      background-color: var(--cta-hover);
+    }
   }
   html[data-skin="glass"] .hero-search #search-tabs {
     display: inline-grid; grid-template-columns: 1fr 1fr;
