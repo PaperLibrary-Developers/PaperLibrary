@@ -701,3 +701,171 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
     transform: none;
   }
 }
+
+/* HELIX optics. The original page light field above is intentionally unchanged.
+   Paint the optical material on controls, not paper text, figures or the PDF canvas. */
+@media screen and (not (forced-colors: active)) and (not (prefers-contrast: more)) and (not (prefers-reduced-transparency: reduce)) {
+  html[data-skin="glass"] {
+    --optic-pane: #e6f2f54f;
+    --optic-key: #ffffffed;
+    --optic-edge: #46697872;
+    --optic-lower: #638ca296;
+    --optic-reflect: #d2fff7;
+    --optic-shadow: #1437472b;
+    --optic-clear: #feffff5c;
+    --optic-well: #557c831a;
+    --optic-ink: #173f48;
+    --optic-sel: #c3e9e0;
+    --optic-aqua: #397c79;
+    --optic-solid: #e6efef;
+  }
+  html[data-skin="glass"][data-theme="night"] {
+    --optic-pane: #1e354f95;
+    --optic-key: #d9f1ffad;
+    --optic-edge: #092136a8;
+    --optic-lower: #6b99cf83;
+    --optic-reflect: #c0ffeaa3;
+    --optic-shadow: #020b1b82;
+    --optic-clear: #b9e2ff22;
+    --optic-well: #071d2e5c;
+    --optic-ink: #e0f4f6;
+    --optic-sel: #284e50;
+    --optic-aqua: #9eddd0;
+    --optic-solid: #233849;
+  }
+
+  /* A coherent thick bevel: two separated highlights, a lower caustic and
+     a contact shadow. The centre stays clear rather than glowing white. */
+  html[data-skin="glass"] :is(.topbar, .sidebar, .hero-search, .fld-panel) {
+    --optic-bevel: inset 0 1px 1px var(--optic-key), inset 1px 0 1px var(--optic-key),
+      inset -1px -2px 1px var(--optic-lower), inset 0 -4px 3px -2px var(--optic-reflect),
+      inset 0 0 0 4px var(--optic-clear), 0 2px 2px var(--optic-shadow), 0 9px 22px -8px var(--optic-shadow);
+    border: 1px solid var(--optic-edge);
+    box-shadow: var(--optic-bevel);
+    background-color: var(--optic-solid);
+    background-image: linear-gradient(153deg, var(--optic-clear), transparent 32% 68%, var(--optic-clear));
+  }
+  @supports (backdrop-filter: blur(1px)) {
+    html[data-skin="glass"] :is(.sidebar, .topbar, .hero-search) {
+      background-color: var(--optic-pane);
+      backdrop-filter: blur(8px) saturate(125%);
+    }
+    html[data-skin="glass"] .fld-panel { background-color: var(--glass-dense); }
+  }
+  @supports (backdrop-filter: url("#pl-optical-rim")) {
+    html[data-skin="glass"] .topbar,
+    html[data-skin="glass"] .hero-search {
+      /* Only two surfaces sample the backdrop; not one filter per paper/card.
+         The CSS-only coat above remains visible if a compositor drops SVG. */
+      backdrop-filter: url("#pl-optical-rim") blur(1.25px) saturate(118%);
+    }
+  }
+
+  html[data-skin="glass"] .sidebar .nav-item {
+    border: 1px solid transparent;
+    border-radius: 12px;
+    padding-block: 6px;
+  }
+  html[data-skin="glass"] .sidebar .nav-item.active {
+    background: linear-gradient(165deg, var(--optic-clear), transparent 54%),
+      linear-gradient(0deg, var(--optic-well), transparent 36%), var(--optic-sel);
+    border: 1px solid var(--optic-edge);
+    border-radius: 12px;
+    box-shadow: inset 0 1px 1px var(--optic-key), inset 0 -2px 1px var(--optic-reflect),
+      0 2px 4px var(--optic-shadow);
+    color: var(--optic-ink);
+  }
+  html[data-skin="glass"] .sidebar .nav-item.active .count {
+    color: var(--optic-ink);
+    border: 1px solid var(--optic-edge);
+    padding: 0 6px; border-radius: 9px;
+    font-size: 11px; min-width: 18px; text-align: center;
+  }
+
+  html[data-skin="glass"] .topbar { padding: 9px 13px; border-radius: 25px; }
+  html[data-skin="glass"] :is(.topbar .search-wrap .input, #search-page-input) {
+    color: var(--optic-ink);
+    border-radius: 999px; border: 1px solid var(--optic-edge);
+    background: linear-gradient(180deg, var(--optic-well), transparent 45%), var(--optic-clear);
+    box-shadow: inset 0 2px 3px var(--optic-shadow), inset 0 -1px 1px var(--optic-key),
+      0 1px 0 var(--optic-key);
+  }
+  html[data-skin="glass"] .search-lens-field {
+    position: relative;
+  }
+  html[data-skin="glass"] .search-lens-field::before {
+    content: ""; position: absolute; left: 15px; top: 50%;
+    width: 17px; height: 17px; transform: translateY(-50%);
+    background: var(--optic-aqua); pointer-events: none;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cg fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='5.7'/%3E%3Cpath d='m12.5 12.5 5.5 5.5'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  html[data-skin="glass"] #search-page-input { height: 42px; padding-inline: 41px 13px; }
+  html[data-skin="glass"] :is(.topbar .search-wrap .input, #search-page-input):focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  html[data-skin="glass"] .hero-search { border-radius: 24px; overflow: visible; }
+  html[data-skin="glass"] .hero-search .panel-body { padding: 16px; }
+  html[data-skin="glass"] :is(#topbar, .hero-search) .btn.primary:not(:disabled) {
+    color: #fff;
+    background: linear-gradient(172deg, #8be8d4 -42%, #167a74 35%, #115451 79%, #257f79);
+    border: 1px solid #236c66; border-radius: 999px;
+    box-shadow: inset 0 1px 1px #e4fff3dc, inset 0 -2px 2px #80ded19c, 0 3px 5px var(--optic-shadow);
+  }
+  html[data-skin="glass"] :is(#topbar, .hero-search) .btn.primary:not(:disabled):hover {
+    background: linear-gradient(172deg, #b9ffed -45%, #1d827a 35%, #115451 80%, #318e88);
+  }
+  html[data-skin="glass"] .hero-search #search-tabs {
+    display: inline-grid; grid-template-columns: 1fr 1fr;
+    gap: 0; position: relative; isolation: isolate; width: max-content; max-width: 100%;
+    padding: 3px; border-radius: 999px; border: 1px solid var(--optic-edge);
+    background: var(--optic-well);
+    box-shadow: inset 0 1px 2px var(--optic-shadow), 0 1px 0 var(--optic-key);
+  }
+  html[data-skin="glass"] .hero-search #search-tabs::before {
+    content: ""; position: absolute; inset: 3px auto 3px 3px; width: calc((100% - 6px) / 2);
+    z-index: -1; pointer-events: none; border-radius: inherit;
+    background: linear-gradient(150deg, var(--optic-clear), transparent 68%), var(--optic-sel);
+    box-shadow: inset 0 1px 1px var(--optic-key), inset 0 -2px 1px var(--optic-reflect),
+      0 0 0 1px var(--optic-edge), 0 2px 3px var(--optic-shadow);
+  }
+  html[data-skin="glass"] .hero-search #search-tabs[data-source="web"]::before { transform: translateX(100%); }
+  html[data-skin="glass"] .hero-search #search-tabs .search-tab {
+    padding: 6px 13px; min-height: 31px; border: 0; border-radius: 999px;
+    box-shadow: none; background: transparent; color: var(--muted);
+  }
+  html[data-skin="glass"] .hero-search #search-tabs .search-tab.active { color: var(--optic-ink); font-weight: 700; }
+
+  /* Navigation cards, not an illustration: solid title, cast glass folder,
+     and the existing folder count. No changes to scientific content surfaces. */
+  html[data-skin="glass"] .fld-home-card {
+    --folder-tab: #79bdaf; --folder-sheet: #c0e7de; --folder-front: #518f83;
+    background: linear-gradient(148deg, var(--optic-clear), transparent 52%),
+      color-mix(in srgb, var(--surface) 47%, transparent);
+    border: 1px solid var(--optic-edge); border-radius: 18px;
+    box-shadow: inset 0 1px 1px var(--optic-key), inset -1px -2px 1px var(--optic-clear),
+      0 4px 9px -4px var(--optic-shadow);
+  }
+  html[data-skin="glass"] .fld-home-card:nth-child(3n+2) { --folder-tab: #9c9bd1; --folder-sheet: #e0def5; --folder-front: #767aac; }
+  html[data-skin="glass"] .fld-home-card:nth-child(3n) { --folder-tab: #80b3cf; --folder-sheet: #d1e5f3; --folder-front: #5d8dab; }
+  html[data-skin="glass"] .fld-home-card--uncat { border-style: dashed; }
+  html[data-skin="glass"] .fld-home-card:not(.fld-home-card--uncat, .fld-home-card--new) .fld-home-ico {
+    position: relative; background: transparent;
+    width: 49px; height: 40px;
+  }
+  html[data-skin="glass"] .fld-home-card:not(.fld-home-card--uncat, .fld-home-card--new) .fld-home-ico-svg {
+    position: absolute; inset: 3px 5px 4px 3px; background: linear-gradient(120deg, var(--folder-tab),var(--folder-front));
+    clip-path: polygon(0 12%,6% 0,39% 0,49% 18%,94% 18%,100% 27%,100% 100%,0 100%);
+    border-radius: 5px;
+  }
+  html[data-skin="glass"] .fld-home-card:not(.fld-home-card--uncat, .fld-home-card--new) .fld-home-ico-svg svg { visibility: hidden; }
+  html[data-skin="glass"] .fld-home-card:not(.fld-home-card--uncat, .fld-home-card--new) .fld-home-ico::after {
+    content: ""; position: absolute; inset: 13px 3px 4px 4px; border-radius: 4px 5px 6px 5px;
+    background: linear-gradient(160deg, #ffffffb8, #ffffff08 55%), linear-gradient(20deg, var(--folder-front), var(--folder-sheet));
+    border: 1px solid color-mix(in srgb, var(--folder-front) 75%, transparent);
+    transform: skewX(-8deg); transform-origin: 50% 100%;
+    box-shadow: 0 -3px 0 -1px #f2fffc, inset 0 1px 0 #fffd, inset 0 -1px 1px #fffa, 0 2px 3px var(--optic-shadow);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-skin="glass"] .hero-search #search-tabs::before { transition: transform .28s cubic-bezier(.23,1,.32,1); }
+}
