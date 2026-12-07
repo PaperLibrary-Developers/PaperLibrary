@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 820" preserveAspectRatio="none">
+  <defs>
+    <filter id="cloud" x="-30%" y="-90%" width="160%" height="280%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".006 .011" numOctaves="2" seed="7" result="wind"/>
+      <feDisplacementMap in="SourceGraphic" in2="wind" scale="76" xChannelSelector="R" yChannelSelector="G"/>
+      <feGaussianBlur stdDeviation="23"/>
+    </filter>
+    <filter id="wisp" x="-30%" y="-110%" width="160%" height="320%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <linearGradient id="fade" x2="1" y2=".25">
+      <stop stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".23" stop-color="#fff" stop-opacity=".78"/>
+      <stop offset=".77" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".25"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="url(#fade)" stroke-linecap="round">
+    <g filter="url(#cloud)">
+      <path d="M-85 677 C130 691 238 525 456 571 S694 701 839 615 942 409 1130 385 1291 426 1489 291" stroke-width="117"/>
+      <path d="M28 814 C414 802 518 622 772 675 S1038 746 1130 622 1217 551 1448 567" stroke-width="64" opacity=".66"/>
+    </g>
+    <path d="M38 739 C287 739 433 545 614 585 S833 684 939 552 1082 362 1282 392 1438 316 1493 280" stroke-width="35" opacity=".7" filter="url(#wisp)"/>
+    <path d="M356 795 C605 754 704 681 849 723 S1097 711 1174 618 1320 535 1445 512" stroke-width="22" opacity=".45" filter="url(#wisp)"/>
+  </g>
+</svg>
