@@ -241,11 +241,41 @@ html[data-skin="glass"][data-glass-palette="mono"][data-theme="night"] {
   --accent-soft: #363636;
   --accent-text: #ebebeb;
 }
+html[data-skin="glass"][data-glass-palette="amber"] {
+  --lens-face: #f5d494;
+  --lens-foot: #dcad69;
+  --lens-ink: #50300c;
+  --lens-stroke: #885b25;
+  --glow-nw: #ecc278bd;
+  --glow-ne: #f6efd6bb;
+  --glow-sw: #f3d3a2c9;
+  --glow-se: #dea25cae;
+  --glow-reader-a: #f5dfba;
+  --glow-reader-b: #ebd7bc;
+  --accent: #865820;
+  --accent-soft: #f8ebd4;
+  --accent-text: #6a4015;
+}
+html[data-skin="glass"][data-glass-palette="amber"][data-theme="night"] {
+  --lens-face: #e3c28a;
+  --lens-foot: #c9a068;
+  --lens-ink: #38271a;
+  --lens-stroke: #936f43;
+  --glow-nw: #785736c9;
+  --glow-ne: #514329b2;
+  --glow-sw: #5d4632b6;
+  --glow-se: #885d35a6;
+  --glow-reader-a: #47392b;
+  --glow-reader-b: #3b3229;
+  --accent: #e4bf86;
+  --accent-soft: #483b2a;
+  --accent-text: #f4dbb1;
+}
 
 /* A neutral substrate keeps the warm and graphite lenses from sitting on an
    unrelated blue shell. Reading surfaces stay neutral; no filter touches art,
    PDF pages, annotations or status colors. Legacy pigments use their old shell. */
-html[data-skin="glass"]:is([data-glass-palette="mono"]) {
+html[data-skin="glass"]:is([data-glass-palette="mono"], [data-glass-palette="amber"]) {
   --bg: color-mix(in srgb, var(--glow-reader-a) 30%, #fafafa);
   --surface: #fff;
   --surface-2: #f7f7f7;
@@ -262,7 +292,7 @@ html[data-skin="glass"]:is([data-glass-palette="mono"]) {
   --shadow-1: 0 2px 4px #2424240a, 0 5px 14px #24242408;
   --shadow-2: 0 8px 24px #24242422, 0 2px 5px #24242412;
 }
-html[data-skin="glass"]:is([data-glass-palette="mono"])[data-theme="night"] {
+html[data-skin="glass"]:is([data-glass-palette="mono"], [data-glass-palette="amber"])[data-theme="night"] {
   --bg: color-mix(in srgb, var(--glow-reader-b) 27%, #101010);
   --surface: #212121;
   --surface-2: #292929;
@@ -883,7 +913,7 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
 
 
   /* All new lenses share one optical material; pigment only tints its rim. */
-  html[data-skin="glass"]:is([data-glass-palette="mono"]) {
+  html[data-skin="glass"]:is([data-glass-palette="mono"], [data-glass-palette="amber"]) {
     --optic-pane: color-mix(in srgb, var(--glow-reader-a) 30%, transparent);
     --optic-key: #ffffffed;
     --optic-edge: color-mix(in srgb, var(--lens-stroke) 42%, transparent);
@@ -907,7 +937,7 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
     --glass-button-shadow: var(--optic-shadow);
     --glass-shadow: 0 8px 24px var(--optic-shadow), inset 0 1px 0 var(--glass-rim);
   }
-  html[data-skin="glass"]:is([data-glass-palette="mono"])[data-theme="night"] {
+  html[data-skin="glass"]:is([data-glass-palette="mono"], [data-glass-palette="amber"])[data-theme="night"] {
     --optic-pane: color-mix(in srgb, var(--glow-reader-b) 55%, transparent);
     --optic-key: #f2f2f2ad;
     --optic-edge: #090909a8;
