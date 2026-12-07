@@ -1174,6 +1174,7 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 
 /* 搜索页：本地库 / 网络检索 两个 Tab（沿用 read-tab 的观感，但更宽、可换行） */
 #search-tabs { margin-top: 2px; }
+#search-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .search-tab {
   border: 1px solid var(--border); background: var(--surface); color: var(--muted);
   font: inherit; font-size: 13.5px; padding: 6px 15px; border-radius: 99px; cursor: pointer;
