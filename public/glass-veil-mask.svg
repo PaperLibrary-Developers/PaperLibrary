@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 820" preserveAspectRatio="none">
+  <defs>
+    <filter id="soft" x="-20%" y="-35%" width="140%" height="170%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+    <filter id="fold" x="-10%" y="-24%" width="120%" height="148%">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+    <linearGradient id="silk" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".42" stop-color="#fff" stop-opacity=".9"/>
+      <stop offset=".77" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".34"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#silk)">
+    <path filter="url(#soft)" d="M-102 842 C223 840 334 734 494 619 C681 484 746 579 963 418 C1141 286 1220 163 1457 127 L1457 314 C1255 291 1187 349 1026 465 C838 601 653 584 521 684 C290 852 171 833 -102 875Z"/>
+    <path filter="url(#fold)" opacity=".56" d="M-12 834 C273 812 375 739 543 634 C702 535 838 555 1022 444 C1222 319 1324 205 1448 197 L1448 218 C1311 218 1225 333 1021 462 C824 578 689 558 544 653 C309 807 218 838 -12 842Z"/>
+  </g>
+</svg>
