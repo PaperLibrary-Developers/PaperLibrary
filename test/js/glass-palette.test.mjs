@@ -42,3 +42,34 @@ test('both appearance modes supply four glow colors and readable primary-button 
     assert.equal(glows.size, Object.keys(GLASS_PALETTES).length)
   }
 })
+
+test('the selector retains the original IDs first and labels monochrome as a glass pigment', () => {
+  assert.deepEqual(Object.entries(GLASS_PALETTES), [
+    ['mint', '薄荷青'], ['mist', '海雾蓝'], ['wisteria', '藤花紫'],
+    ['mono', '经典黑白'], ['amber', '琥珀金'], ['rose', '烟霞玫瑰'], ['olive', '鼠尾草橄榄']
+  ])
+})
+
+test('monochrome optics start with achromatic pigment and keep light sources distinct', () => {
+  for (const theme of ['', '[data-theme="night"]']) {
+    const selector = 'html[data-skin="glass"][data-glass-palette="mono"]' + theme
+    const body = css.split(selector + ' {')[1].split('}')[0]
+    const colors = [...body.matchAll(/#([\da-f]{2})([\da-f]{2})([\da-f]{2})(?:[\da-f]{2})?;/gi)]
+    assert.equal(colors.length, 13)
+    for (const [, r, g, b] of colors) assert.ok(r === g && g === b, selector)
+    const sources = [...body.matchAll(/--glow-(?:nw|ne|sw|se): #(\w{6})/g)].map(m => m[1])
+    assert.equal(new Set(sources).size, 4)
+  }
+})
+
+test('new palette inks contrast on the neutral reading surface and active pill in both modes', () => {
+  const ratio = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05)
+  for (const [theme, surface] of [['', '#ffffff'], ['[data-theme="night"]', '#212121']]) {
+    for (const id of ['mono', 'amber', 'rose', 'olive']) {
+      const body = css.split('html[data-skin="glass"][data-glass-palette="' + id + '"]' + theme + ' {')[1].split('}')[0]
+      const pigment = key => luminance(body.match(new RegExp('--' + key + ': (#[0-9a-f]{6});'))[1])
+      assert.ok(ratio(pigment('accent-text'), pigment('accent-soft')) >= 4.5, id + ': active pill')
+      assert.ok(ratio(pigment('accent'), luminance(surface)) >= 3, id + ': focus ring')
+    }
+  }
+})

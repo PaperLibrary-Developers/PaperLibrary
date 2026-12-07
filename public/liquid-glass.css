@@ -209,6 +209,164 @@ html[data-skin="glass"][data-glass-palette="wisteria"][data-theme="night"] {
   --accent-text: #e8cff7;
 }
 
+
+/* Lens, four light sources, reader surround and interaction ink for each pigment. */
+html[data-skin="glass"][data-glass-palette="mono"] {
+  --lens-face: #e3e3e3;
+  --lens-foot: #bababa;
+  --lens-ink: #282828;
+  --lens-stroke: #606060;
+  --glow-nw: #a5a5a5b0;
+  --glow-ne: #ffffffc4;
+  --glow-sw: #e7e7e7bd;
+  --glow-se: #939393ab;
+  --glow-reader-a: #e9e9e9;
+  --glow-reader-b: #d2d2d2;
+  --accent: #555555;
+  --accent-soft: #e3e3e3;
+  --accent-text: #323232;
+}
+html[data-skin="glass"][data-glass-palette="mono"][data-theme="night"] {
+  --lens-face: #cbcbcb;
+  --lens-foot: #a4a4a4;
+  --lens-ink: #242424;
+  --lens-stroke: #797979;
+  --glow-nw: #686868aa;
+  --glow-ne: #262626be;
+  --glow-sw: #333333b8;
+  --glow-se: #77777795;
+  --glow-reader-a: #383838;
+  --glow-reader-b: #242424;
+  --accent: #c8c8c8;
+  --accent-soft: #363636;
+  --accent-text: #ebebeb;
+}
+html[data-skin="glass"][data-glass-palette="amber"] {
+  --lens-face: #f5d494;
+  --lens-foot: #dcad69;
+  --lens-ink: #50300c;
+  --lens-stroke: #885b25;
+  --glow-nw: #ecc278bd;
+  --glow-ne: #f6efd6bb;
+  --glow-sw: #f3d3a2c9;
+  --glow-se: #dea25cae;
+  --glow-reader-a: #f5dfba;
+  --glow-reader-b: #ebd7bc;
+  --accent: #865820;
+  --accent-soft: #f8ebd4;
+  --accent-text: #6a4015;
+}
+html[data-skin="glass"][data-glass-palette="amber"][data-theme="night"] {
+  --lens-face: #e3c28a;
+  --lens-foot: #c9a068;
+  --lens-ink: #38271a;
+  --lens-stroke: #936f43;
+  --glow-nw: #785736c9;
+  --glow-ne: #514329b2;
+  --glow-sw: #5d4632b6;
+  --glow-se: #885d35a6;
+  --glow-reader-a: #47392b;
+  --glow-reader-b: #3b3229;
+  --accent: #e4bf86;
+  --accent-soft: #483b2a;
+  --accent-text: #f4dbb1;
+}
+html[data-skin="glass"][data-glass-palette="rose"] {
+  --lens-face: #f2c8cb;
+  --lens-foot: #dba5ac;
+  --lens-ink: #532d37;
+  --lens-stroke: #895761;
+  --glow-nw: #eca5b3b8;
+  --glow-ne: #f6d8cdb8;
+  --glow-sw: #e6bab8bf;
+  --glow-se: #d997a7b1;
+  --glow-reader-a: #f4dadc;
+  --glow-reader-b: #ecd7d2;
+  --accent: #935367;
+  --accent-soft: #f8e4e8;
+  --accent-text: #703c4d;
+}
+html[data-skin="glass"][data-glass-palette="rose"][data-theme="night"] {
+  --lens-face: #dfb7ba;
+  --lens-foot: #c99aa1;
+  --lens-ink: #40252e;
+  --lens-stroke: #936770;
+  --glow-nw: #7b4559c7;
+  --glow-ne: #573a38b8;
+  --glow-sw: #593a48bc;
+  --glow-se: #865161aa;
+  --glow-reader-a: #49303a;
+  --glow-reader-b: #402e30;
+  --accent: #e9b0be;
+  --accent-soft: #503541;
+  --accent-text: #f5d6de;
+}
+html[data-skin="glass"][data-glass-palette="olive"] {
+  --lens-face: #dbe0b2;
+  --lens-foot: #b9c18a;
+  --lens-ink: #343a1e;
+  --lens-stroke: #697147;
+  --glow-nw: #bdcc90bc;
+  --glow-ne: #efeac7be;
+  --glow-sw: #dbd8a6c0;
+  --glow-se: #a4b67fb8;
+  --glow-reader-a: #e4e9cc;
+  --glow-reader-b: #d9dfbd;
+  --accent: #636d37;
+  --accent-soft: #e9edd8;
+  --accent-text: #4a552a;
+}
+html[data-skin="glass"][data-glass-palette="olive"][data-theme="night"] {
+  --lens-face: #c2cba4;
+  --lens-foot: #a5b37e;
+  --lens-ink: #2a341c;
+  --lens-stroke: #748159;
+  --glow-nw: #596640bf;
+  --glow-ne: #464832bb;
+  --glow-sw: #444e36b5;
+  --glow-se: #6f7850aa;
+  --glow-reader-a: #3a412f;
+  --glow-reader-b: #343b29;
+  --accent: #c1cc9e;
+  --accent-soft: #3a4230;
+  --accent-text: #e0e9c5;
+}
+
+/* A neutral substrate keeps the warm and graphite lenses from sitting on an
+   unrelated blue shell. Reading surfaces stay neutral; no filter touches art,
+   PDF pages, annotations or status colors. Legacy pigments use their old shell. */
+html[data-skin="glass"]:is([data-glass-palette="mono"], [data-glass-palette="amber"], [data-glass-palette="rose"], [data-glass-palette="olive"]) {
+  --bg: color-mix(in srgb, var(--glow-reader-a) 30%, #fafafa);
+  --surface: #fff;
+  --surface-2: #f7f7f7;
+  --surface-3: #ececec;
+  --border: #dedede;
+  --border-strong: #bdbdbd;
+  --text: #272727;
+  --muted: #535353;
+  --faint: #646464;
+  --glass-sidebar-text: var(--muted);
+  --glass-solid: var(--surface-2);
+  --glass-dense: color-mix(in srgb, var(--surface-2) 93%, transparent);
+  --glass-frost: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  --shadow-1: 0 2px 4px #2424240a, 0 5px 14px #24242408;
+  --shadow-2: 0 8px 24px #24242422, 0 2px 5px #24242412;
+}
+html[data-skin="glass"]:is([data-glass-palette="mono"], [data-glass-palette="amber"], [data-glass-palette="rose"], [data-glass-palette="olive"])[data-theme="night"] {
+  --bg: color-mix(in srgb, var(--glow-reader-b) 27%, #101010);
+  --surface: #212121;
+  --surface-2: #292929;
+  --surface-3: #343434;
+  --border: #414141;
+  --border-strong: #707070;
+  --text: #f1f1f1;
+  --muted: #c2c2c2;
+  --faint: #aaaaaa;
+  --glass-on-accent: #202020;
+  --shadow-1: 0 2px 4px #0005;
+  --shadow-2: 0 8px 24px #0007, 0 2px 5px #0005;
+}
+
 html[data-skin="glass"] {
   background-color: var(--bg);
 }
@@ -813,6 +971,52 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
     --optic-solid: #233849;
   }
 
+
+  /* All new lenses share one optical material; pigment only tints its rim. */
+  html[data-skin="glass"]:is([data-glass-palette="mono"], [data-glass-palette="amber"], [data-glass-palette="rose"], [data-glass-palette="olive"]) {
+    --optic-pane: color-mix(in srgb, var(--glow-reader-a) 30%, transparent);
+    --optic-key: #ffffffed;
+    --optic-edge: color-mix(in srgb, var(--lens-stroke) 42%, transparent);
+    --optic-lower: color-mix(in srgb, var(--lens-foot) 65%, transparent);
+    --optic-shadow: #1717172b;
+    --optic-clear: #ffffff5c;
+    --optic-well: #5050501a;
+    --optic-solid: color-mix(in srgb, var(--glow-reader-a) 52%, var(--surface));
+    --glass-sidebar-tint: var(--optic-pane);
+    --glass-sidebar-edge: var(--optic-edge);
+    --glass-sidebar-reflection: var(--optic-key);
+    --glass-sidebar-shadow: var(--optic-shadow);
+    --glass-line: var(--optic-edge);
+    --glass-rim: var(--optic-key);
+    --glass-sheen: var(--optic-clear);
+    --glass-hover-fill: var(--optic-clear);
+    --glass-hover-light: var(--optic-key);
+    --glass-hover-edge: var(--optic-clear);
+    --glass-button-edge: var(--optic-clear);
+    --glass-button-outline: var(--optic-edge);
+    --glass-button-shadow: var(--optic-shadow);
+    --glass-shadow: 0 8px 24px var(--optic-shadow), inset 0 1px 0 var(--glass-rim);
+  }
+  html[data-skin="glass"]:is([data-glass-palette="mono"], [data-glass-palette="amber"], [data-glass-palette="rose"], [data-glass-palette="olive"])[data-theme="night"] {
+    --optic-pane: color-mix(in srgb, var(--glow-reader-b) 55%, transparent);
+    --optic-key: #f2f2f2ad;
+    --optic-edge: #090909a8;
+    --optic-lower: color-mix(in srgb, var(--lens-foot) 48%, transparent);
+    --optic-shadow: #00000082;
+    --optic-clear: #ffffff22;
+    --optic-well: #1010105c;
+    --optic-ink: var(--accent-text);
+    --optic-solid: color-mix(in srgb, var(--glow-reader-a) 66%, var(--surface));
+    --glass-control: #e8e8e813;
+    --glass-button-fill: #ededed13;
+    --glass-button-quiet: #ededed0d;
+    --glass-button-track: #ededed10;
+    --glass-button-light: #606060;
+    --glass-button-highlight: #eeeeee2e;
+    --glass-button-rim: #eeeeee75;
+    --glass-button-lower-rim: #dddddd37;
+  }
+
   /* A coherent thick bevel: two separated highlights, a lower caustic and
      a contact shadow. The centre stays clear rather than glowing white. */
   html[data-skin="glass"] :is(.topbar, .sidebar, .hero-search, .fld-panel) {
@@ -945,6 +1149,10 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
   }
   html[data-skin="glass"] .fld-home-card:nth-child(3n+2) { --folder-tab: #9c9bd1; --folder-sheet: #e0def5; --folder-front: #767aac; }
   html[data-skin="glass"] .fld-home-card:nth-child(3n) { --folder-tab: #80b3cf; --folder-sheet: #d1e5f3; --folder-front: #5d8dab; }
+  html[data-skin="glass"][data-glass-palette="mono"] .fld-home-card {
+    --folder-tab: #a1a1a1; --folder-sheet: #e1e1e1; --folder-front: #7b7b7b;
+    --folder-lip: #fafafa;
+  }
   html[data-skin="glass"] .fld-home-card--uncat { border-style: dashed; }
   html[data-skin="glass"] .fld-home-card:not(.fld-home-card--uncat, .fld-home-card--new) .fld-home-ico {
     position: relative; background: transparent;
@@ -961,7 +1169,7 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
     background: linear-gradient(160deg, #ffffffb8, #ffffff08 55%), linear-gradient(20deg, var(--folder-front), var(--folder-sheet));
     border: 1px solid color-mix(in srgb, var(--folder-front) 75%, transparent);
     transform: skewX(-8deg); transform-origin: 50% 100%;
-    box-shadow: 0 -3px 0 -1px #f2fffc, inset 0 1px 0 #fffd, inset 0 -1px 1px #fffa, 0 2px 3px var(--optic-shadow);
+    box-shadow: 0 -3px 0 -1px var(--folder-lip, #f2fffc), inset 0 1px 0 #fffd, inset 0 -1px 1px #fffa, 0 2px 3px var(--optic-shadow);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
