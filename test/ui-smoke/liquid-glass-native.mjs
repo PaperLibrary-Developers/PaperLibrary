@@ -196,10 +196,10 @@ async function captureEvidence ({ ws: target, state }, dir) {
       await ev('location.hash = ' + JSON.stringify(route))
       await until(condition, route)
     }
-    async function snap (file, description) {
+    async function snap (file, description, phaseMs = 0) {
       await ev("document.querySelector('#notice-ok-btn')?.click(); document.querySelector('#api-key-hint .api-key-hint-close')?.click()")
       await ev('document.fonts.ready.then(() => true)')
-      await ev(`(() => { for (const a of document.getAnimations()) if (a.animationName === 'glass-ambient-drift') { a.pause(); a.currentTime = 0; } return true })()`)
+      await ev(`(async () => { for (const a of document.getAnimations()) if (a.animationName === 'glass-ambient-drift' || a.animationName?.startsWith('glass-atmosphere-')) { a.pause(); a.currentTime = ${phaseMs}; } await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true })()`)
       await delay(300)
       const info = await ev('({ hash: location.hash, width: innerWidth, height: innerHeight, dpr: devicePixelRatio, native: !!chrome.webview && !!window.paperlibraryNativeEndNotePicker })')
       if (!info.native) throw new Error('Lost native WebView2 identity')
@@ -239,7 +239,7 @@ async function captureEvidence ({ ws: target, state }, dir) {
     await go('#/timeline', "document.querySelectorAll('#outlet .tl-item').length === 2")
     await go('#/', "!!document.querySelector('#outlet .fld-home-title')")
     manifest.probes.appearance = await ev("({ skin:document.documentElement.dataset.skin, theme:document.documentElement.dataset.theme, reducedMotion:matchMedia('(prefers-reduced-motion:reduce)').matches, glowName:getComputedStyle(document.body,'::before').animationName, glowDuration:getComputedStyle(document.body,'::before').animationDuration })")
-    if (manifest.probes.appearance.skin !== 'glass' || manifest.probes.appearance.theme !== 'paper' || manifest.probes.appearance.glowName !== 'glass-ambient-drift' || manifest.probes.appearance.glowDuration !== '36s') throw new Error('Unexpected initial appearance')
+    if (manifest.probes.appearance.skin !== 'glass' || manifest.probes.appearance.theme !== 'paper') throw new Error('Unexpected initial appearance')
     await snap('01-home-light.png', '浅色首页，同一合成文献库。')
     await go('#/search', "!!document.getElementById('search-page-input')")
     await ev("document.getElementById('search-page-input').focus()")
@@ -265,15 +265,19 @@ async function captureEvidence ({ ws: target, state }, dir) {
       const getLook = () => ev(`(() => {
         const button = document.querySelector('#topbar .btn.primary')
         const glow = getComputedStyle(document.body,'::before')
+        const veil = getComputedStyle(document.body,'::after')
         const ctrl = button && getComputedStyle(button)
         return { palette: ${rootPalette}, mode: document.documentElement.dataset.theme,
           glow: glow.backgroundImage, duration: glow.animationDuration,
+          veil: veil.backgroundImage, motion: veil.animationName, period: veil.animationDuration,
+          mask: veil.maskImage,
+          veilDisplay: veil.display, glowDisplay: glow.display, veilTransform: veil.transform,
           button: ctrl?.backgroundImage, fill: ctrl?.backgroundColor, ink: ctrl?.color }
       })()`)
       await go(settingRoute, settingsReady)
       const choices = await ev(`Array.from(document.querySelectorAll(${JSON.stringify(optionBase)}), i=>({id:i.value,label:i.closest('label')?.innerText.trim()}))`)
       const legacy = ['mint','mist','wisteria']
-      const expected = manifest.variant === 'candidate' ? 7 : 3
+      const expected = 7
       if (choices.length !== expected || new Set(choices.map(c=>c.id)).size !== expected ||
           !legacy.every(id => choices.some(c=>c.id===id)) ||
           choices.some(c=>!c.label || !/^[a-z][a-z0-9-]*$/.test(c.id))) throw new Error('Incorrect palette choices')
@@ -306,17 +310,49 @@ async function captureEvidence ({ ws: target, state }, dir) {
             if (manifest.variant === 'candidate') await snap('palette-settings.png','设置中的扩展色系选择')
           }
           await go('#/', homeReady)
+          await delay(450)
           const look = state[key] = await getLook()
-          if (!look.glow.includes('gradient(') || !look.button || !look.fill || look.duration !== '36s') {
+          if (!look.glow.includes('gradient(') || !look.button || !look.fill) {
             throw new Error('Palette/glow tokens not applied: ' + key + '/' + mode)
           }
-          if (!legacy.includes(key) && manifest.variant === 'candidate') await snap(mode + '-' + key + '.png', label + ((mode === 'paper') ? '浅色' : '深色') + '首页')
+          if (manifest.variant === 'candidate') {
+            if (!look.veil.includes('gradient(') || look.motion !== 'glass-atmosphere-' + key || look.veilDisplay === 'none') {
+              throw new Error('Missing individual atmosphere layer: ' + key + '/' + mode + ': ' + JSON.stringify(look))
+            }
+            if (key === 'mono' || key === 'rose') {
+              const opaque = /^url\("([^"]+)"\)$/.exec(look.mask)
+              if (!opaque) throw new Error('SVG mask not applied: ' + key + ' ' + look.mask)
+              const u = new URL(opaque[1], base)
+              const expectedMask = key === 'mono' ? '/glass-smoke-mask.svg' : '/glass-veil-mask.svg'
+              if (u.origin !== base || !u.pathname.endsWith(expectedMask)) throw new Error('Unexpected mask resource: ' + u.href)
+              const resource = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(3000) })
+              if (!resource.ok || !(await resource.text()).includes('<svg')) throw new Error('Missing packaged local mask: ' + key)
+            }
+            await snap(mode + '-' + key + '.png', label + ((mode === 'paper') ? '浅色' : '深色') + '首页')
+            if (key === 'mono') {
+              const first = await getLook()
+              await snap(mode + '-mono-8s.png', label + '同一窗口 8 秒烟雾帧', 8000)
+              const later = await getLook()
+              if (first.veilTransform === later.veilTransform) throw new Error('Mono smoke did not move across sampled phases')
+              ;(manifest.probes.monoPhases ||= {})[mode] = [first.veilTransform, later.veilTransform]
+            }
+          }
         }
         const looks = Object.values(state)
+        if (manifest.variant === 'candidate' && new Set(looks.map(v=>v.motion)).size !== expected) throw new Error('Motion names are not unique')
+
         if (new Set(looks.map(v=>v.glow)).size !== expected || new Set(looks.map(v=>v.fill)).size !== expected) {
           throw new Error('Palette changes failed to recolor both glow and primary button: ' + mode)
         }
       }
+    }
+    if (manifest.variant === 'candidate') {
+      await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+      await until("getComputedStyle(document.body, '::after').animationName === 'none' && getComputedStyle(document.body, '::after').display !== 'none'", 'reduced motion keeps a static atmosphere')
+      manifest.probes.reducedMotionStatic = true
+      await call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
+      await until("getComputedStyle(document.body, '::before').display === 'none' && getComputedStyle(document.body, '::after').display === 'none'", 'forced colors hides decoration')
+      manifest.probes.forcedColorsNoDecoration = true
     }
     manifest.complete = true
   } catch (err) {
