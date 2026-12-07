@@ -247,13 +247,16 @@ async function captureEvidence ({ ws: target, state }, dir) {
     await call('Input.insertText', { text: '紫精' })
     await until("document.getElementById('search-page-input')?.value === '紫精' && document.getElementById('outlet')?.innerText.includes('示例 A：紫精客体的选择性识别') && !document.getElementById('outlet')?.innerText.includes('示例 B：主体结构与识别对照')", 'local search matches only the fixture A')
     manifest.probes.localSearch = true
+    manifest.probes.searchButtonBounds = await ev(`document.querySelector('.hero-search .btn.primary')?.getBoundingClientRect().toJSON()`)
+    if (!manifest.probes.searchButtonBounds) throw new Error('Missing search primary button')
+
     await snap('02-search-light.png', '浅色本地检索：键入紫精，合成文献只保留匹配项。')
     await go('#/', "!!document.querySelector('#outlet .fld-home-title')")
     await ev("document.getElementById('theme-toggle').click()")
     await until("document.documentElement.dataset.theme === 'night'", 'dark theme')
     await delay(1650)
     await snap('03-home-dark.png', '深色首页，使用应用原有切换按钮。')
-    if (manifest.variant === 'candidate') {
+    if (['candidate', 'baseline'].includes(manifest.variant)) {
       const rootPalette = "document.documentElement.dataset.glassPalette"
       const selector = '#appearance-palette input[name="glass-palette"]'
       const settingsReady = "!!document.querySelector(" + JSON.stringify(selector) + ")"
@@ -263,7 +266,8 @@ async function captureEvidence ({ ws: target, state }, dir) {
         const material = getComputedStyle(document.body,'::before')
         return { palette: ${rootPalette}, theme: document.documentElement.dataset.theme,
           glow: material.backgroundImage, duration: material.animationDuration,
-          button: button && getComputedStyle(button).backgroundImage }
+          button: button && getComputedStyle(button).backgroundImage,
+          buttonBounds: button && button.getBoundingClientRect().toJSON() }
       })()`)
       await ev("document.getElementById('theme-toggle').click()")
       await until("document.documentElement.dataset.theme === 'paper'", 'light theme before palette comparisons')
