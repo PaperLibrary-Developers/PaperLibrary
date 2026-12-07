@@ -1398,7 +1398,7 @@ import * as foldersUi from '../folders.mjs'
 
     const tabLocal = h('button.search-tab', { type: 'button' }, '🏠 本地库')
     const tabWeb = h('button.search-tab', { type: 'button' }, '🌐 网络检索')
-    const tabBar = h('div', { id: 'search-tabs', style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, tabLocal, tabWeb)
+    const tabBar = h('div', { id: 'search-tabs', role: 'group', 'aria-label': '搜索范围' }, tabLocal, tabWeb)
     /* 结果工具条：左边「← 返回全部文献」，右边条数 + 排序 + 视图切换。
        跟下面的结果列表用同一条细线分界，扫读时层级是「工具条 → 列表」，不再和卡片混在一起。 */
     const localToolbar = h('div.search-toolbar',
@@ -1457,6 +1457,9 @@ import * as foldersUi from '../folders.mjs'
       const web = state.tab === 'web'
       localZone.hidden = web
       webGroup.hidden = !web
+      tabBar.dataset.source = web ? 'web' : 'local'
+      tabLocal.setAttribute('aria-pressed', String(!web))
+      tabWeb.setAttribute('aria-pressed', String(web))
       tabLocal.classList.toggle('active', !web)
       tabWeb.classList.toggle('active', web)
       advancedToggle.hidden = web
@@ -1492,7 +1495,7 @@ import * as foldersUi from '../folders.mjs'
       h('section.panel.hero-search',
         h('div.panel-body', h('div', { style: { display: 'grid', gap: '9px' } },
           h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-            h('div', { style: { flex: '1 1 320px', minWidth: '200px' } }, input),
+            h('div.search-lens-field', { style: { flex: '1 1 320px', minWidth: '200px' } }, input),
             h('button.btn.primary', {
               type: 'button',
               onclick: () => flushLive(input.value)
