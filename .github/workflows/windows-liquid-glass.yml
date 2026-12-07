@@ -33,7 +33,7 @@ jobs:
         env:
           PYTHONUTF8: "1"
           PL_UI_VARIANT: ${{ matrix.variant }}
-          PL_BASE_SHA: dc3a9ad569900079d70ba7a2f2b167d06e036556
+          PL_BASE_SHA: 996e430ab895f88e0415aee4a97fc033e1d9d955
         run: |
           $ErrorActionPreference = 'Stop'
           $scratchHarness = Join-Path $env:RUNNER_TEMP 'liquid-glass-native.mjs'
@@ -69,12 +69,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $message = git log -1 --format=%s
           if ($LASTEXITCODE -ne 0) { throw 'Missing source checkout' }
-          if (-not $message.Contains('[glass-light-buttons-package]')) { exit 0 }
+          if (-not $message.Contains('[glass-collection-package]')) { exit 0 }
           $archives = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'package') -Filter 'PaperLibrary-smoke.zip' -Recurse)
           if ($archives.Count -ne 1) { throw 'Expected exactly one verified package' }
           $stage = Join-Path $env:RUNNER_TEMP 'glass-test-delivery'
           $null = New-Item -Path $stage -ItemType Directory
-          $zip = Join-Path $stage 'PaperLibrary-Liquid-Glass-Light-Buttons-Windows-x64.zip'
+          $zip = Join-Path $stage 'PaperLibrary-Liquid-Glass-Collection-Windows-x64.zip'
           Copy-Item -LiteralPath $archives[0].FullName $zip
           $start = @'
           @echo off
@@ -101,24 +101,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot add isolation launcher' }
           $cert = @'
           -----BEGIN CERTIFICATE-----
-          MIIDSTCCAjGgAwIBAgIUBLlgr0ToeOIZ3JqapZto159zvHUwDQYJKoZIhvcNAQEL
-          BQAwNDEyMDAGA1UEAwwpUGFwZXJMaWJyYXJ5LUxpZ2h0LUJ1dHRvbnMtVGVzdC1U
-          cmFuc3BvcnQwHhcNMjYxMjA3MTMzNzQwWhcNMjYxMjEwMTMzNzQwWjA0MTIwMAYD
-          VQQDDClQYXBlckxpYnJhcnktTGlnaHQtQnV0dG9ucy1UZXN0LVRyYW5zcG9ydDCC
-          ASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAJCf4Z14bk/nQCGsyDdn7EGH
-          sx98qL74KSIAtb6UDbtobBF+Pdf8KWDzECMygTEqPPCSrae1r2nax1wnrySdzjKV
-          pMQheHCfCNg81aLkdvfFaxcMBqeG5gtNygwwGK3t0QHbzQ6ghOoiIq+Cq47d/8dT
-          70FAr9aZNdijwCSbDDGGTY8Vfyi0qTXhosF7nRktSRA0Nk7CUx1205KSL5BOxTcG
-          egITm7/1TZ4s5EIJb4/UQCfQWjbBCyRkp7dbjbl7ErQ4RkopPfnAoxetZHCpCNpK
-          FTLDX1dAMuqG0LhJK0xKkywJqzc07WQccQUkRqucJvD7S2VQqxdPC7+qNeypgDUC
-          AwEAAaNTMFEwHQYDVR0OBBYEFKgPjmlFJerVL1lx8LA58xXI6SamMB8GA1UdIwQY
-          MBaAFKgPjmlFJerVL1lx8LA58xXI6SamMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI
-          hvcNAQELBQADggEBAFspS8Tm/2PDcY4sUmmW9rqfj52Hyc8Ae8f5I5gSNft0i2eE
-          7bkv47UO67SaO8vgjw2nov9ddp0vOY6b6CXXR4sw8pDL3aGXprezi2TCAFFkN+t/
-          AAfZ9uprZdTlGea/qOa1KEteSfqpZouelSknzvm5Zt4owcRSrGOwES7nXtObu1KL
-          B0ZK9AiMNOZgVD1pQ8fKFW5DP8/03CjkZXII6vOUcN6y+QvL3HSekoe/gkG6yWbJ
-          ykcxm5NHxvC/BSmXhWckCUxju9/GMiidZMGBJQcRLt5Mf1eiVfh0a1rizHpfYPbD
-          nVNPSF42SzH28IL4a/10OEPPltwJgMJC2k8rYDA=
+          MIIDQzCCAiugAwIBAgIUKjV/Eej7kSKpI+JI7KKm0jryYYwwDQYJKoZIhvcNAQEL
+          BQAwMTEvMC0GA1UEAwwmUGFwZXJMaWJyYXJ5LUNvbGxlY3Rpb24tVGVzdC1UcmFu
+          c3BvcnQwHhcNMjYxMjA3MTM0NjMzWhcNMjYxMjEwMTM0NjMzWjAxMS8wLQYDVQQD
+          DCZQYXBlckxpYnJhcnktQ29sbGVjdGlvbi1UZXN0LVRyYW5zcG9ydDCCASIwDQYJ
+          KoZIhvcNAQEBBQADggEPADCCAQoCggEBAIfxO+5NRdsImTiZ8yRaPDJxdT9qCND3
+          PgqQaz9vEJt5zSiupYLqnZJDsqNxY1CLDsLH8I4PxIwagA6GxzkVxk136L1q35Nq
+          7WbJFuVaSZAnDh1DSxmBx5VNIhXmR3RaDHoFYYp0nDhUeZC/VA9tBvGhEEpkTDy3
+          +Jw/u3FJ8m8HuJLe9001eE4QErDMGX/7WpcW2hM91OXAgylkYHH74419TOzhYofr
+          U0lqVncSWwUGBV2qTYij+IdoFPE6D4OwUJ4QjCPwR7QUidlOk07DU3nLFDNE2nDJ
+          1jl1xFClXNY0NX7LTipw0AlqJOgsQC0PGujkvU56zH7Uj4BT9j4Mz/sCAwEAAaNT
+          MFEwHQYDVR0OBBYEFP/yeXB/r7wzgxwQe7vta0ER52lqMB8GA1UdIwQYMBaAFP/y
+          eXB/r7wzgxwQe7vta0ER52lqMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQEL
+          BQADggEBACqTjbzLcRntm9bvv3Y1G8pBdZTCuWv/NRpFLjC++eFOU2tBmGc3S9kN
+          4HFGDw0tz9o2/IKC5d8NO1oBMn2koG+y6S2B3NoQKOgV44DEl5SnPJ1MH/fFcTL5
+          CP7YCqaHD3lLVII/kgz4bdON5g8pczxnVmMZJ1HJNjDiieJjmaG1u8j3l22erlkW
+          dGsUUrLFjOwa0FfpZIYkdvh5JOYQANURPl09kX/pMcmBKjo18/XMfhDnHxsMjCxw
+          lzAQbtkayg2jsb37ohz1QEcM7J+TDedchZN9PWHybz0UCo3enmc8UPcZpMJoPR1u
+          nbEhltZeiCwF1CsE29AXOMA1i1BG2qs=
           -----END CERTIFICATE-----
           '@
           $pub = Join-Path $stage 'recipient.pem'
@@ -133,7 +133,7 @@ jobs:
         if: steps.make-test-package.outputs.ready == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: liquid-glass-buttons-test-delivery
+          name: liquid-glass-collection-test-delivery
           path: |
             ${{ runner.temp }}/glass-test-delivery/delivery.cms
             ${{ runner.temp }}/glass-test-delivery/zip.sha256

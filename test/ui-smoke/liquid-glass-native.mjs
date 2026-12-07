@@ -256,56 +256,67 @@ async function captureEvidence ({ ws: target, state }, dir) {
     await until("document.documentElement.dataset.theme === 'night'", 'dark theme')
     await delay(1650)
     await snap('03-home-dark.png', '深色首页，使用应用原有切换按钮。')
-    if (['candidate', 'baseline'].includes(manifest.variant)) {
+    {
       const rootPalette = "document.documentElement.dataset.glassPalette"
-      const selector = '#appearance-palette input[name="glass-palette"]'
-      const settingsReady = "!!document.querySelector(" + JSON.stringify(selector) + ")"
+      const optionBase = '#appearance-palette input[name="glass-palette"]'
+      const settingsReady = "!!document.querySelector(" + JSON.stringify(optionBase) + ")"
       const homeReady = "!!document.querySelector('#outlet .fld-home-title')"
+      const settingRoute = '#/settings?panel=prefs'
       const getLook = () => ev(`(() => {
         const button = document.querySelector('#topbar .btn.primary')
-        const material = getComputedStyle(document.body,'::before')
-        return { palette: ${rootPalette}, theme: document.documentElement.dataset.theme,
-          glow: material.backgroundImage, duration: material.animationDuration,
-          button: button && getComputedStyle(button).backgroundImage,
-          buttonBounds: button && button.getBoundingClientRect().toJSON() }
+        const glow = getComputedStyle(document.body,'::before')
+        const ctrl = button && getComputedStyle(button)
+        return { palette: ${rootPalette}, mode: document.documentElement.dataset.theme,
+          glow: glow.backgroundImage, duration: glow.animationDuration,
+          button: ctrl?.backgroundImage, fill: ctrl?.backgroundColor, ink: ctrl?.color }
       })()`)
-      await ev("document.getElementById('theme-toggle').click()")
-      await until("document.documentElement.dataset.theme === 'paper'", 'light theme before palette comparisons')
-      manifest.probes.palettes = {}
-      for (const [key, caption] of [['mint', '薄荷青'], ['mist', '海雾蓝'], ['wisteria', '藤花紫']]) {
-        await go('#/settings?panel=prefs', settingsReady)
-        const id = selector + '[value="' + key + '"]'
-        await ev("document.querySelector(" + JSON.stringify(id) + ").click()")
-        await until(rootPalette + " === " + JSON.stringify(key), 'visible palette ' + key)
-        if (key === 'wisteria') {
-          let stored = null
-          for (let i = 0; i < 25; ++i) {
-            stored = (await json(base + '/api/prefs')).prefs?.glassPalette
-            if (stored === key) break
-            await delay(120)
+      await go(settingRoute, settingsReady)
+      const choices = await ev(`Array.from(document.querySelectorAll(${JSON.stringify(optionBase)}), i=>({id:i.value,label:i.closest('label')?.innerText.trim()}))`)
+      const legacy = ['mint','mist','wisteria']
+      const expected = manifest.variant === 'candidate' ? 7 : 3
+      if (choices.length !== expected || new Set(choices.map(c=>c.id)).size !== expected ||
+          !legacy.every(id => choices.some(c=>c.id===id)) ||
+          choices.some(c=>!c.label || !/^[a-z][a-z0-9-]*$/.test(c.id))) throw new Error('Incorrect palette choices')
+      if (manifest.variant === 'candidate' && !choices.some(c=>c.label.includes('黑白'))) throw new Error('Missing neutral palette')
+      const firstNew = choices.find(c=>!legacy.includes(c.id))?.id ?? choices.at(-1).id
+      manifest.probes.paletteChoices = choices
+      manifest.probes.paletteModes = {}
+      for (const mode of ['paper','night']) {
+        const state = manifest.probes.paletteModes[mode] = {}
+        await go(settingRoute, settingsReady)
+        await ev("(() => { const e=document.querySelector('#appearance-theme'); e.value=" + JSON.stringify(mode) + "; e.dispatchEvent(new Event('change',{bubbles:true})); })()")
+        await until("document.documentElement.dataset.theme === " + JSON.stringify(mode), 'selected theme ' + mode)
+        for (const {id:key, label} of choices) {
+          await go(settingRoute, settingsReady)
+          const id = optionBase + '[value="' + key + '"]'
+          await ev("document.querySelector(" + JSON.stringify(id) + ").click()")
+          await until(rootPalette + " === " + JSON.stringify(key), 'visible palette ' + key)
+          if (mode === 'paper' && key === firstNew) {
+            let stored = null
+            for (let i = 0; i < 25; ++i) {
+              stored = (await json(base + '/api/prefs')).prefs?.glassPalette
+              if (stored === key) break
+              await delay(120)
+            }
+            if (stored !== key) throw new Error('Palette was not persisted by the packaged application')
+            await call('Page.reload', { ignoreCache: true })
+            await until(settingsReady + ' && ' + rootPalette + ' === ' + JSON.stringify(key), 'persisted palette after reload')
+            if (!await ev('document.querySelector(' + JSON.stringify(id) + ').checked')) throw new Error('Persisted radio not checked')
+            manifest.probes.paletteSavedAfterReload = true
+            if (manifest.variant === 'candidate') await snap('palette-settings.png','设置中的扩展色系选择')
           }
-          if (stored !== key) throw new Error('Palette was not persisted by the packaged application')
-          await call('Page.reload', { ignoreCache: true })
-          await until(settingsReady + ' && ' + rootPalette + ' === ' + JSON.stringify(key), 'persisted palette after reload')
-          if (!await ev('document.querySelector(' + JSON.stringify(id) + ').checked')) throw new Error('Persisted radio not checked')
-          manifest.probes.paletteSavedAfterReload = true
-          await snap('07-palette-settings.png', '设置里的玻璃色系切换')
+          await go('#/', homeReady)
+          const look = state[key] = await getLook()
+          if (!look.glow.includes('gradient(') || !look.button || !look.fill || look.duration !== '36s') {
+            throw new Error('Palette/glow tokens not applied: ' + key + '/' + mode)
+          }
+          if (!legacy.includes(key) && manifest.variant === 'candidate') await snap(mode + '-' + key + '.png', label + ((mode === 'paper') ? '浅色' : '深色') + '首页')
         }
-        await go('#/', homeReady)
-        const look = manifest.probes.palettes[key] = await getLook()
-        if (!look.glow.includes('gradient(') || !look.button || look.duration !== '36s') throw new Error('Palette/glow tokens not applied: ' + key)
-        const order = { mint: '04', mist: '05', wisteria: '06' }[key]
-        await snap(order + '-' + key + '-light.png', caption + '浅色首页')
+        const looks = Object.values(state)
+        if (new Set(looks.map(v=>v.glow)).size !== expected || new Set(looks.map(v=>v.fill)).size !== expected) {
+          throw new Error('Palette changes failed to recolor both glow and primary button: ' + mode)
+        }
       }
-      const looks = Object.values(manifest.probes.palettes)
-      if (new Set(looks.map(v => v.glow)).size !== 3 || new Set(looks.map(v => v.button)).size !== 3) {
-        throw new Error('Palette changes failed to recolor both glow and primary button')
-      }
-      await ev("document.getElementById('theme-toggle').click()")
-      await until("document.documentElement.dataset.theme === 'night' && " + rootPalette + " === 'wisteria'", 'dark theme kept chosen palette')
-      manifest.probes.wisteriaDark = await getLook()
-      if (manifest.probes.wisteriaDark.glow === manifest.probes.palettes.wisteria.glow) throw new Error('Dark glow should differ from the light glow')
-      await snap('08-wisteria-dark.png', '藤花紫深色首页')
     }
     manifest.complete = true
   } catch (err) {
