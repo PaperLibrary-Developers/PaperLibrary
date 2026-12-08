@@ -261,6 +261,7 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
       }
     })
     const chipWrap = h('div', { style: { display: 'contents' } })
+    box.append(chipWrap, input) // 重绘标签时不重挂输入框，以保留键盘焦点。
 
     function add (raw) {
       const value = util.normalizeTagInput(raw)
@@ -279,7 +280,6 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
       chipWrap.replaceChildren(...tags.map(tag =>
         h('span.chip', tag, h('button', { type: 'button', title: '移除', onclick: () => remove(tag) }, '×'))
       ))
-      box.replaceChildren(chipWrap, input)
     }
     renderChips()
 
