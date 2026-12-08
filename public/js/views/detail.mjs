@@ -106,7 +106,8 @@ async function detailHandler (ctx) {
     confirm,
     isReadingOriginal: () => readingOriginal,
     syncHeight: () => syncHeight(),
-    onRegionSelected: (dataUrl, info) => chatMod?.openRegionAsk(dataUrl, info)
+    onRegionSelected: (dataUrl, info) => chatMod?.openRegionAsk(dataUrl, info),
+    onAttachmentsChange: () => summaryMod?.refreshStrip()
   })
 
   chatMod = buildChatPanel({
@@ -117,7 +118,7 @@ async function detailHandler (ctx) {
     confirm,
     later,
     showOverlay,
-    onFulltextReady: () => summaryMod?.markFulltextReady(),
+    onFulltextReady: chars => summaryMod?.markFulltextReady(chars),
     onSwitchToChat: () => setReadMode('chat')
   })
 

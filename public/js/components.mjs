@@ -141,12 +141,24 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
   }
 
   function paperCheckbox (paper, opts) {
-    return h('label.paper-select', { title: '选择文献' },
+    let lastShift = false
+    return h('label.paper-select', {
+      title: '选择文献（按住 Shift 点击可连选）',
+      onclick: ev => ev.stopPropagation()
+    },
       h('input.check', {
         type: 'checkbox', checked: opts.selected,
         'data-paper-check': paper.id,
         'aria-label': `选择《${paper.title}》`,
-        onchange: ev => opts.onSelect(paper.id, ev.target.checked)
+        onclick: ev => {
+          lastShift = !!ev.shiftKey
+          ev.stopPropagation()
+        },
+        onchange: ev => {
+          const shiftKey = lastShift || !!ev.shiftKey
+          lastShift = false
+          opts.onSelect(paper.id, ev.target.checked, { shiftKey })
+        }
       }))
   }
 
