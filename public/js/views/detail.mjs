@@ -96,9 +96,14 @@ async function detailHandler (ctx) {
   let chatMod = null
   let setReadMode = () => {}
 
+  // 两个面板用到同一份模型设置；只在本次详情页内合并请求。
+  let aiSettingsRequest
+  const loadAiSettings = () => (aiSettingsRequest ??= api.aiSettings())
+
   const pdfMod = buildPdfAndAttachments({
     paper,
     pdfOk,
+    loadAiSettings,
     figureLocation: data.figureLocation,
     signal,
     isStale,
@@ -125,6 +130,7 @@ async function detailHandler (ctx) {
   summaryMod = buildSummaryAndAi({
     paper,
     ftInfo: data.fulltext || {},
+    loadAiSettings,
     signal,
     isStale,
     toast,
@@ -148,7 +154,7 @@ async function detailHandler (ctx) {
     later,
     cancelLater,
     showOverlay,
-    onExportPdf: () => summaryMod.exportPdf()
+    onExportPdf: () => summaryMod.exportSummaryAndChatPdf()
   })
 
   signal.addEventListener('abort', () => {

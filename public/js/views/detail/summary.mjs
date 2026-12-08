@@ -8,34 +8,17 @@ const { h, authorsText } = util
 
 export function buildSummaryAndAi ({
   paper, ftInfo, signal, isStale, toast, confirm, later, cancelLater,
-  selectPdfTab, getActivePdfViewer, isReadingOriginal, setReadingOriginal, refreshChat
+  selectPdfTab, getActivePdfViewer, isReadingOriginal, setReadingOriginal, refreshChat, loadAiSettings
 }) {
-  /* ---------- 导出 PDF：AI 总结 + 与这篇文献的对话 ---------- */
-  async function exportPdf () {
-    try { await refreshChat() } catch {}
-    if (isStale()) return
+  /* ---------- 导出 PDF：只有明确选择「总结与对话」才读取聊天记录 ---------- */
+  function chatExportSections () {
     const chat = Array.isArray(paper.chat) ? paper.chat : []
     const pairs = []
     chat.forEach(msg => {
       if (msg.role === 'user') pairs.push({ q: msg.content || '', at: msg.at, images: msg.images || 0, answers: [] })
       else if (pairs.length) pairs[pairs.length - 1].answers.push(msg)
     })
-    const metaBits = [
-      authorsText(paper.authors, 20),
-      paper.year ? String(paper.year) : '',
-      paper.venue || '',
-      paper.doi ? 'DOI: ' + paper.doi : ''
-    ].filter(Boolean)
-
-    const doc = h('article', { id: 'export-doc' },
-      h('h1.export-title', paper.title || '（未命名文献）'),
-      h('div.export-meta', metaBits.join(' · ')),
-      h('h2', 'AI 总结'),
-      paper.aiSummary
-        ? h('div.md', { html: md.render(paper.aiSummary, { byTitle: lookupTitle }) })
-        : h('p.export-empty', '（这篇还没有生成 AI 总结）'),
-      paper.summaryZh ? h('h3', '一句话总结') : null,
-      paper.summaryZh ? h('div.md', { html: md.render(paper.summaryZh, { byTitle: lookupTitle }) }) : null,
+    return [
       h('h2', '与这篇文献的对话' + (pairs.length ? '（' + pairs.length + ' 轮）' : '')),
       pairs.length
         ? h('div.export-chat', ...pairs.map((pair, idx) => h('section.export-pair',
@@ -55,7 +38,32 @@ export function buildSummaryAndAi ({
             ))
             : h('div.export-empty', '（这条提问还没有回答）')
         )))
-        : h('p.export-empty', '（还没有对话记录）'),
+        : h('p.export-empty', '（还没有对话记录）')
+    ]
+  }
+
+  async function printPdf (includeChat) {
+    if (includeChat) {
+      try { await refreshChat() } catch {}
+    }
+    if (isStale()) return
+    const metaBits = [
+      authorsText(paper.authors, 20),
+      paper.year ? String(paper.year) : '',
+      paper.venue || '',
+      paper.doi ? 'DOI: ' + paper.doi : ''
+    ].filter(Boolean)
+
+    const doc = h('article', { id: 'export-doc' },
+      h('h1.export-title', paper.title || '（未命名文献）'),
+      h('div.export-meta', metaBits.join(' · ')),
+      h('h2', 'AI 总结'),
+      paper.aiSummary
+        ? h('div.md', { html: md.render(paper.aiSummary, { byTitle: lookupTitle }) })
+        : h('p.export-empty', '（这篇还没有生成 AI 总结）'),
+      includeChat && paper.summaryZh ? h('h3', '一句话总结') : null,
+      includeChat && paper.summaryZh ? h('div.md', { html: md.render(paper.summaryZh, { byTitle: lookupTitle }) }) : null,
+      includeChat ? chatExportSections() : null,
       h('div.export-foot', '由 PaperLibrary 导出 · ' + util.formatDate(new Date().toISOString()))
     )
 
@@ -202,7 +210,10 @@ export function buildSummaryAndAi ({
   const emptyModel = h('span.sum-empty-model', { hidden: true })
   let ftReady = !!(ftInfo && ftInfo.has)
   let ftChars = Number(ftInfo?.chars) || 0
+  let generating = false
   let activeModelName = ''
+  let modelLookupStarted = false
+  const sourceStatus = h('span.sum-chip', { hidden: true })
 
   /* 字号密度：标准 13.8px / 紧凑 12.8px（存 localStorage，跟着这台机器走） */
   const DENSITY_KEY = 'helix.aiSummaryDensity'
@@ -211,11 +222,11 @@ export function buildSummaryAndAi ({
 
   const copyBtn = h('button.sum-link', { type: 'button', title: '把总结原文（Markdown）复制到剪贴板' }, '复制 Markdown')
   const densityBtn = h('button.sum-link', { type: 'button' })
-  const exportBtn = h('button.sum-link', { type: 'button', title: '导出为 PDF（走浏览器打印）' }, '导出 PDF')
+  const exportBtn = h('button.sum-link', { type: 'button', title: '只打印已保存的 AI 总结，不含文献对话' }, '导出总结 PDF')
   const sumActions = h('div.sum-acts', { hidden: true }, copyBtn, densityBtn, exportBtn)
 
   const sumStrip = h('div.sum-strip',
-    h('div.sum-chips', ftStatus, siStatus, aiStatus, metaStatus),
+    h('div.sum-chips', ftStatus, siStatus, sourceStatus, aiStatus, metaStatus),
     sumActions
   )
 
@@ -226,6 +237,33 @@ export function buildSummaryAndAi ({
     emptyModel.hidden = !activeModelName
   }
 
+  // 仅空卡片需要当前模型；有总结时展示的是生成它的模型，不是当前设置。
+  function loadEmptyModel () {
+    if (modelLookupStarted) return
+    modelLookupStarted = true
+    loadAiSettings().then(({ settings }) => {
+      if (isStale() || signal.aborted || paper.aiSummary) return
+      activeModelName = String(settings?.model || '')
+      paintEmptyModel()
+    }).catch(() => { /* 设置不可用不妨碍生成 */ })
+  }
+
+  // 区分「现在关联了几个文件」和「本次实际送入模型的资料」，后者不跨文献持久化。
+  function paintRunSources (fr) {
+    sourceStatus.hidden = !fr
+    sourceStatus.textContent = ''
+    sourceStatus.title = ''
+    if (!fr) return
+    const missing = Array.isArray(fr.missing) ? fr.missing : []
+    const parts = [fr.bodyChars ? '正文 ' + thinNum(fr.bodyChars) + ' 字' : '未读入正文']
+    if (fr.attachCount || fr.siChars || missing.length) {
+      parts.push(fr.siChars ? 'SI ' + thinNum(fr.siChars) + ' 字' : '未读入 SI 文字')
+    }
+    if (missing.length) parts.push('⚠ ' + missing.length + ' 个 SI 未提取到文字')
+    sourceStatus.textContent = '本次输入：' + parts.join('；')
+    sourceStatus.title = missing.length ? '未读入：' + missing.join('、') : sourceStatus.textContent
+  }
+
   /* 顶部胶囊条：右侧动作与「模型 · 时间」只在有总结时出现；
      SI 附件数读 paper.attachments，附件模块每次刷新列表都会回调 refreshStrip()。 */
   function paintStrip () {
@@ -233,7 +271,8 @@ export function buildSummaryAndAi ({
     siStatus.textContent = 'SI 附件 × ' + atts.length
     siStatus.hidden = !atts.length
     const hasSummary = !!paper.aiSummary
-    sumActions.hidden = !hasSummary
+    sumActions.hidden = !hasSummary || generating
+    copyBtn.disabled = exportBtn.disabled = !hasSummary || generating
     metaStatus.hidden = !hasSummary
     if (hasSummary) {
       metaStatus.textContent = [paper.aiSummaryModel || '', util.relTime(paper.aiSummaryAt)]
@@ -264,6 +303,7 @@ export function buildSummaryAndAi ({
   function renderAiSummary (text) {
     if (!text) {
       aiBody.replaceChildren(buildEmpty())
+      loadEmptyModel()
       paintEmptyModel()
       return
     }
@@ -459,11 +499,17 @@ export function buildSummaryAndAi ({
   renderFtState()
 
   aiButton.addEventListener('click', async () => {
+    if (generating || isStale()) return
+    generating = true
+    paintStrip()
+    paintRunSources(null)
     aiButton.setAttribute('disabled', '')
     aiButton.textContent = '生成中…'
     setLive('正在请求模型…')
     let acc = ''
     let generatingModel = ''
+    let coverage = null
+    let done = null
     aiBody.replaceChildren(h('div', { style: { color: 'var(--muted)' } }, '…'))
     try {
       await api.aiSummarizeStream(paper.id, {
@@ -477,40 +523,45 @@ export function buildSummaryAndAi ({
             toast('自动提取正文失败：' + info.autoExtract.error, 'warn')
           }
           generatingModel = info.model || ''
-          const fr = info.fullRead
-          if (fr && fr.bodyChars) ftChars = fr.bodyChars
-          paintFtChip()
-          paintStrip()
-          if (fr && fr.totalChars) {
-            const miss = fr.missing && fr.missing.length ? `；⚠ ${fr.missing.length} 个 SI 未提取到文字` : ''
-            setLive(`全文资料：正文 ${fr.bodyChars} 字 + SI ${fr.siChars} 字（${fr.attachCount} 个文件）${miss}；模型 ${info.model} 正在生成…`)
-          } else if (info.usedFulltext) {
-            setLive(`已读入 ${info.chars} 字正文，模型 ${info.model} 正在生成…`)
-          } else {
-            setLive(`未找到 PDF 正文（${(info.autoExtract && info.autoExtract.error) || '没有关联 PDF'}），仅依据题录与摘要；模型 ${info.model} 正在生成…`)
-          }
+          coverage = info.fullRead || null
+          paintRunSources(coverage)
+          setLive('正在生成预览，尚未保存…')
         },
         onDelta: chunk => {
           if (isStale()) return
           acc += chunk
           aiBody.innerHTML = md.render(acc, { byTitle: lookupTitle })
-        }
+        },
+        onDone: payload => { done = payload }
       })
       if (isStale()) return
-      paper.aiSummaryModel = generatingModel
-      paper.aiSummary = acc
-      paper.aiSummaryAt = new Date().toISOString()
-      setLive('✓ 已生成并保存，可复制 / 导出', 'ok')
-      toast('AI 总结已保存')
-      paintStrip()
+      if (!done) throw new Error('连接中断，未收到保存确认')
+      paintRunSources(done.fullRead || coverage)
+      // delta 是未经服务端清理的预览，可能回显 SI。只有 done 能确认实际落库的文本。
+      if (done.saved === true && typeof done.text === 'string' && done.text.trim()) {
+        paper.aiSummaryModel = generatingModel
+        paper.aiSummary = done.text
+        paper.aiSummaryAt = new Date().toISOString()
+        setLive('✓ 已生成并保存，可复制 / 导出', 'ok')
+        toast('AI 总结已保存')
+      } else {
+        const reason = paper.aiSummary ? '本次未保存，保留原总结' : '本次未保存总结'
+        setLive(reason, 'error')
+        toast(reason, 'warn')
+      }
     } catch (err) {
       if (isStale()) return
-      setLive('')
-      renderAiSummary(paper.aiSummary)
-      toast('生成失败：' + err.message, 'error')
+      const message = '生成失败：' + err.message
+      setLive(message, 'error')
+      toast(message, 'error')
     } finally {
-      aiButton.removeAttribute('disabled')
-      aiButton.textContent = paper.aiSummary ? '重新生成' : '生成总结'
+      generating = false
+      if (!isStale()) {
+        renderAiSummary(paper.aiSummary)
+        paintStrip()
+        aiButton.removeAttribute('disabled')
+        aiButton.textContent = paper.aiSummary ? '重新生成' : '生成总结'
+      }
     }
   })
 
@@ -530,11 +581,14 @@ export function buildSummaryAndAi ({
   }
 
   copyBtn.addEventListener('click', async () => {
+    if (generating || !paper.aiSummary || isStale()) return
     const ok = await util.copyText(String(paper.aiSummary || ''))
     toast(ok ? '总结已复制为 Markdown' : '复制失败，请手动选中正文复制', ok ? '' : 'warn')
   })
   densityBtn.addEventListener('click', () => applyDensity(density === 'compact' ? 'standard' : 'compact'))
-  exportBtn.addEventListener('click', () => exportPdf())
+  exportBtn.addEventListener('click', () => {
+    if (!generating && paper.aiSummary && !isStale()) void printPdf(false)
+  })
 
   const readViewSummary = h('div.read-view', { id: 'read-view-summary' },
     sumStrip,
@@ -545,22 +599,13 @@ export function buildSummaryAndAi ({
   renderAiSummary(paper.aiSummary)
   paintStrip()
 
-  // 模型名：有总结时胶囊条要写「哪个模型 · 什么时候」，空状态卡片也要写当前模型。
-  api.aiSettings().then(settings => {
-    if (isStale()) return
-    const active = (settings && settings.activeModel) || {}
-    activeModelName = String(active.model || settings?.model || '')
-    paintStrip()
-    paintEmptyModel()
-  }).catch(() => { /* 拿不到就沿用 paper.aiSummaryModel */ })
-
   return {
     summaryPanel,
     refsPanel,
     aiPanelActions,
     readViewSummary,
     markFulltextReady,
-    exportPdf,
+    exportSummaryAndChatPdf: () => printPdf(true),
     refreshStrip: paintStrip
   }
 }

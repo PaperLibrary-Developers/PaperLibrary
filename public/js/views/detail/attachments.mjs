@@ -39,7 +39,7 @@ async function mountPdfViewer (host, options) {
 
 export function buildPdfAndAttachments ({
   paper, pdfOk, figureLocation, signal, isStale, toast, confirm, isReadingOriginal, syncHeight, onRegionSelected,
-  onAttachmentsChange
+  onAttachmentsChange, loadAiSettings
 }) {
   let activePdfViewer = null
   let pdfTabController = null
@@ -438,7 +438,7 @@ export function buildPdfAndAttachments ({
   }
 
   paintReasoning()
-  api.aiSettings()
+  loadAiSettings()
     .then(res => {
       if (signal.aborted) return
       const settings = (res && res.settings) || {}
