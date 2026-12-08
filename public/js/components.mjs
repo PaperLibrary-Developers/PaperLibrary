@@ -141,12 +141,24 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
   }
 
   function paperCheckbox (paper, opts) {
-    return h('label.paper-select', { title: '选择文献' },
+    let lastShift = false
+    return h('label.paper-select', {
+      title: '选择文献（按住 Shift 点击可连选）',
+      onclick: ev => ev.stopPropagation()
+    },
       h('input.check', {
         type: 'checkbox', checked: opts.selected,
         'data-paper-check': paper.id,
         'aria-label': `选择《${paper.title}》`,
-        onchange: ev => opts.onSelect(paper.id, ev.target.checked)
+        onclick: ev => {
+          lastShift = !!ev.shiftKey
+          ev.stopPropagation()
+        },
+        onchange: ev => {
+          const shiftKey = lastShift || !!ev.shiftKey
+          lastShift = false
+          opts.onSelect(paper.id, ev.target.checked, { shiftKey })
+        }
       }))
   }
 
@@ -249,6 +261,7 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
       }
     })
     const chipWrap = h('div', { style: { display: 'contents' } })
+    box.append(chipWrap, input) // 重绘标签时不重挂输入框，以保留键盘焦点。
 
     function add (raw) {
       const value = util.normalizeTagInput(raw)
@@ -267,7 +280,6 @@ const { h, typeLabel, authorsText, starsHtml, toast, copyText, escapeHtml } = ut
       chipWrap.replaceChildren(...tags.map(tag =>
         h('span.chip', tag, h('button', { type: 'button', title: '移除', onclick: () => remove(tag) }, '×'))
       ))
-      box.replaceChildren(chipWrap, input)
     }
     renderChips()
 

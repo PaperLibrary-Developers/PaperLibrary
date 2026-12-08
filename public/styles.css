@@ -1256,6 +1256,102 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 @media (max-width: 900px) {
   #facet-panel, #web-facet-panel { width: 100% !important; flex: 1 1 100% !important; }
 }
+/* ---------- AI 总结：顶部状态胶囊条 + 只放总结的正文区 ---------- */
+#read-view-summary { gap: 10px; min-width: 0; container: summary / inline-size; }
+.sum-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px;
+  flex: 0 0 auto; min-width: 0; padding: 0 2px 8px; border-bottom: 1px solid var(--border);
+}
+.sum-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.sum-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  font-family: var(--font-sans); font-size: 11.5px; line-height: 1.5; color: var(--muted);
+  white-space: nowrap;
+}
+.sum-chip[hidden], .sum-meta[hidden], .sum-acts[hidden] { display: none; }
+.sum-chip.is-ok { color: var(--accent-text); background: var(--accent-soft); border-color: transparent; }
+.sum-chip-live { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.sum-meta {
+  min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-sans); font-size: 11.5px; color: var(--faint);
+  font-variant-numeric: tabular-nums; padding-left: 1px;
+}
+.sum-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sum-link {
+  border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 2px;
+  font-family: var(--font-sans); font-size: 11.5px; white-space: nowrap;
+}
+.sum-link:hover { color: var(--accent-text); }
+.sum-link:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; border-radius: 4px; }
+
+/* 总结正文：sans 排版、章节左侧竖线分节（只作用于这一块，不动全局 .md） */
+#read-view-summary .md { font-family: var(--font-sans); font-size: 13.8px; line-height: 1.66; color: var(--text); }
+#read-view-summary.is-compact .md { font-size: 12.8px; line-height: 1.54; }
+#read-view-summary .md h2 {
+  font-family: var(--font-sans); font-size: 14.5px; font-weight: 650; line-height: 1.4;
+  margin: 18px 0 10px; padding-left: 9px; border-left: 3px solid var(--accent); color: var(--text);
+}
+#read-view-summary .md h2:first-child { margin-top: 2px; }
+#read-view-summary .md h2 + h2 { margin-top: 18px; }
+#read-view-summary .md h2:not(:first-child) { border-top: 1px solid var(--border); padding-top: 14px; }
+#read-view-summary .md h3 {
+  font-family: var(--font-sans); font-size: 13.5px; font-weight: 600; line-height: 1.45;
+  margin: 14px 0 6px; color: var(--text);
+}
+#read-view-summary .md p { margin: 8px 0; }
+#read-view-summary .md ul, #read-view-summary .md ol { margin: 8px 0; padding-left: 20px; }
+#read-view-summary .md li { margin: 3px 0; }
+#read-view-summary .md li::marker { color: var(--accent); }
+#read-view-summary .md strong { font-weight: 650; color: var(--text); }
+#read-view-summary .md code {
+  font-size: .92em; padding: 1px 5px; border-radius: 4px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+#read-view-summary .md blockquote {
+  margin: 10px 0; padding: 6px 10px; border-left: 3px solid var(--border-strong);
+  color: var(--muted); background: var(--surface-2); border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+#read-view-summary .md table {
+  display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse;
+  font-size: .94em; font-variant-numeric: tabular-nums;
+}
+#read-view-summary .md th, #read-view-summary .md td { border: 1px solid var(--border); padding: 4px 8px; }
+#read-view-summary .md th { background: var(--surface-2); font-weight: 650; }
+#read-view-summary .md a { color: var(--accent-text); }
+
+/* 空状态：四维度卡片 + 卡内主按钮 */
+.sum-empty {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; justify-items: center; text-align: center;
+  margin: 18px 4px; padding: 22px 18px;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.sum-empty-title { font-family: var(--font-sans); font-size: 14px; font-weight: 650; color: var(--text); }
+.sum-empty-copy {
+  margin: 0; max-width: 46em; font-family: var(--font-sans);
+  font-size: 12.5px; line-height: 1.6; color: var(--muted);
+}
+.sum-dims { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.sum-dim {
+  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); font-family: var(--font-sans); font-size: 11.5px; color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.sum-empty-foot { display: grid; gap: 8px; justify-items: center; }
+.sum-empty-model { font-family: var(--font-sans); font-size: 11.5px; color: var(--faint); }
+.sum-empty-model[hidden] { display: none; }
+.sum-empty-model, #read-view-summary .md { overflow-wrap: anywhere; }
+#read-view-summary .md pre { max-width: 100%; overflow-x: auto; }
+
+@container summary (max-width: 420px) {
+  .sum-strip { align-items: flex-start; flex-direction: column; }
+  .sum-link { min-height: 32px; padding: 4px 6px; }
+  .sum-empty { margin: 4px 0; padding: 14px 12px; gap: 8px; }
+  .sum-dims { display: grid; width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(8em, 100%), 1fr)); }
+  .sum-dim { white-space: normal; }
+}
+
 /* AI 总结：占满可用高度、内部滚动（不再靠固定 max-height） */
 .ai-scroll {
   flex: 1 1 auto;
@@ -2360,8 +2456,11 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 }
 .modal h3 { font-family: var(--font-serif); font-size: 18px; }
 .modal .actions { display: flex; gap: 9px; justify-content: flex-end; }
-.modal.endnote-create-dialog { width: min(460px, calc(100vw - 40px)); color: var(--text); }
-.endnote-create-dialog::backdrop { background: rgba(20, 18, 12, .42); backdrop-filter: blur(2px); }
+.modal.bulk-tag-dialog, .modal.endnote-create-dialog { width: min(460px, calc(100vw - 40px)); color: var(--text); }
+.bulk-tag-dialog::backdrop, .endnote-create-dialog::backdrop { background: rgba(20, 18, 12, .42); backdrop-filter: blur(2px); }
+.bulk-tag-dialog { max-height: calc(100dvh - 32px); overflow: auto; }
+.bulk-tag-dialog > *, .bulk-tag-dialog .chip { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.bulk-tag-status:empty { display: none; }
 .endnote-export-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 
 /* ---------- 开屏公告小弹窗（方案 A：本地 notice.json） ---------- */

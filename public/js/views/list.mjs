@@ -267,22 +267,27 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
     const collectionBar = h('div')
     const childrenBox = h('section.fld-children', { hidden: true, 'aria-label': '子文件夹' })
     const bar = h('div', { id: 'list-bar', style: { marginBottom: '14px', display: 'grid', gap: '10px' } })
-    const selectionBar = h('div.bulkbar', { role: 'group', 'aria-label': '文献选择' })
+    const selectionBar = h('div.bulkbar', { role: 'group', 'aria-label': '文献选择', tabindex: '-1' })
     const results = h('div', { id: 'list-results' })
     const pager = h('div', { id: 'list-pager' })
     const content = h('div.content', collectionBar, folderBar, childrenBox, bar, selectionBar, results, pager)
     outlet.replaceChildren(content)
 
     let items = []
+    let lastSelectedId = null
     let loading = false
     let folderNode = null
     const selected = selectedPapers
+    function clearSelected () {
+      selected.clear()
+      lastSelectedId = null
+    }
     const selectAll = h('button.seg-part', { type: 'button', disabled: true, onclick: () => {
       for (const item of items) selected.add(item.id)
       updateSelection()
     } }, '全选')
     const clearSelection = h('button.seg-part', { type: 'button', title: '取消所有已勾选文献', disabled: true, onclick: () => {
-      selected.clear()
+      clearSelected()
       updateSelection()
     } }, '全不选')
     const selectionStatus = h('span.bulk-count', { role: 'status' })
@@ -511,9 +516,26 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
           if (filterByTag) filterByTag(tag, { resetType: true, resetStarred: true })
         },
         onFolder: paper => changeFolder(paper),
-        onSelect: (id, checked) => {
+        onSelect: (id, checked, meta) => {
+          const shift = !!(meta && meta.shiftKey)
+          if (shift && lastSelectedId && lastSelectedId !== id) {
+            const ids = items.map(item => item.id)
+            const a = ids.indexOf(lastSelectedId)
+            const b = ids.indexOf(id)
+            if (a >= 0 && b >= 0) {
+              const [start, end] = a < b ? [a, b] : [b, a]
+              for (let idx = start; idx <= end; idx++) {
+                if (checked) selected.add(ids[idx])
+                else selected.delete(ids[idx])
+              }
+              lastSelectedId = id
+              updateSelection()
+              return
+            }
+          }
           if (checked) selected.add(id)
           else selected.delete(id)
+          lastSelectedId = id
           updateSelection()
         }
       }
@@ -557,7 +579,7 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
           const known = items.filter(i => selected.has(i.id))
           if (known.length === ids.length && known.every(i => (i.folder || '') === path)) {
             toast('这些文献已经在「' + where + '」里，没有移动', 'warn')
-            selected.clear()
+            clearSelected()
             refresh()
             return
           }
@@ -566,12 +588,12 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
             const moved = res && typeof res.moved === 'number' ? res.moved : ids.length
             if (!moved) {
               toast('这些文献已经在「' + where + '」里，没有移动', 'warn')
-              selected.clear()
+              clearSelected()
               refresh()
               return
             }
             toast('已把 ' + moved + ' 篇移到「' + where + '」')
-            selected.clear()
+            clearSelected()
             foldersUi.notifyChanged()
             refreshMeta().then(() => load()).catch(() => load())
           } catch (err) {
@@ -581,7 +603,108 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
       })
     }
 
+    function openBulkTagDialog (opener) {
+      const targetIds = [...selected]
+      if (!targetIds.length) return
+      const tagControl = components.tagInput([], {
+        placeholder: '输入标签后按回车；粘贴「a, b, c」会一次加三个',
+        suggestions: (getState().tags || []).slice(0, 16)
+      })
+      const input = tagControl.querySelector('input')
+      input.setAttribute('aria-label', '要添加的标签')
+      input.autofocus = true
+      const status = h('p.hint.bulk-tag-status', { role: 'status' })
+      let submitting = false
+
+      const focusList = () => {
+        if (signal?.aborted || isStale()) return
+        // 加标签后（或后台刷新列表时）原按钮可能已被重绘。
+        const target = opener.isConnected ? opener
+          : selectionActions.querySelector('[data-bulk-tags]') || (!selectAll.disabled ? selectAll : selectionBar)
+        target.focus({ preventScroll: true })
+      }
+      const close = () => {
+        if (!dialog.open) return
+        dialog.close()
+        dialog.remove()
+        signal?.removeEventListener('abort', close)
+        focusList()
+      }
+      const cancelBtn = h('button.btn', { type: 'button', onclick: close }, '取消')
+      const okBtn = h('button.btn.primary', {
+        type: 'button',
+        onclick: async () => {
+          if (submitting) return
+          const tags = tagControl.getTags()
+          if (!tags.length) {
+            status.textContent = '请先输入或选择至少一个标签'
+            input.focus()
+            return
+          }
+          submitting = true
+          okBtn.disabled = tagControl.inert = true
+          cancelBtn.textContent = '关闭'
+          cancelBtn.focus()
+          status.textContent = '正在添加标签，关闭窗口不会撤销已提交的操作。'
+          try {
+            await api.bulk(targetIds, { tags })
+            if (isStale()) return
+            const focusInActions = selectionActions.contains(document.activeElement)
+            for (const id of targetIds) selected.delete(id)
+            updateSelection()
+            if (dialog.open) close()
+            else if (focusInActions) focusList()
+            toast(`已为 ${targetIds.length} 篇文献添加标签`)
+            refreshMeta()
+            load({ background: true })
+          } catch (err) {
+            submitting = false
+            okBtn.disabled = tagControl.inert = false
+            cancelBtn.textContent = '取消'
+            status.textContent = err.message || '添加失败，请重试'
+            if (!dialog.open && !isStale()) toast(status.textContent, 'error')
+          }
+        }
+      }, '添加标签')
+      const dialog = h('dialog.modal.bulk-tag-dialog', {
+        'aria-label': '批量添加标签',
+        oncancel: ev => { ev.preventDefault(); close() },
+        onclick: ev => {
+          // 原生 ::backdrop 的点击目标是 dialog 本身；留白区域不应关闭编辑器。
+          if (ev.target === dialog && !submitting) {
+            const r = dialog.getBoundingClientRect()
+            if (ev.clientX < r.left || ev.clientX >= r.right || ev.clientY < r.top || ev.clientY >= r.bottom) close()
+          } else if (dialog.open && !dialog.contains(document.activeElement)) {
+            // 当前焦点所在的标签移除按钮被删掉了。
+            input.focus()
+          }
+        },
+        onkeydown: ev => {
+          // 原生模态使背景元素 inert，但键盘事件仍会冒泡至文档级快捷键。
+          ev.stopPropagation()
+          if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') ev.preventDefault()
+          if (ev.key !== 'Tab') return
+          const controls = [...dialog.querySelectorAll('input:enabled, button:enabled')].filter(el => !el.closest('[inert]'))
+          const first = controls[0], last = controls[controls.length - 1]
+          if (ev.shiftKey ? document.activeElement === first : document.activeElement === last) {
+            ev.preventDefault()
+            const next = ev.shiftKey ? last : first
+            next.focus()
+          }
+        }
+      },
+        h('h3', `给选中的 ${targetIds.length} 篇文献添加标签`),
+        h('div.hint', '新标签会并入每篇文献已有的标签，不会覆盖原有标签。'),
+        tagControl, status,
+        h('div.actions', cancelBtn, okBtn)
+      )
+      document.body.appendChild(dialog)
+      dialog.showModal()
+      signal?.addEventListener('abort', close, { once: true })
+    }
+
     function updateSelection () {
+      if (!selected.size) lastSelectedId = null
       for (const checkbox of results.querySelectorAll('input[data-paper-check]')) {
         checkbox.checked = selected.has(checkbox.dataset.paperCheck)
         checkbox.closest('.card, .row-item').classList.toggle('selected', checkbox.checked)
@@ -604,23 +727,22 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
       const action = (label, opts) => h('button.btn.sm' + (opts.danger ? '.danger' : ''), {
         type: 'button',
         title: opts.title || label,
+        ...opts.attrs,
         onclick: opts.run
       }, label)
 
       selectionActions.replaceChildren(
         endnoteExportButton([...selected]),
+        ...(selected.size >= 2 && selected.size <= 8
+          ? [action('⇄ 横向对比', {
+            title: '把选中的 2–8 篇文献带进横向对比',
+            run: () => go('compare', { ids: [...selected] })
+          })]
+          : []),
         action('加标签', {
           title: '给选中的文献批量添加标签',
-          run: async () => {
-            const tag = window.prompt('给选中的文献添加标签（多个用逗号分隔）：')
-            if (!tag) return
-            try {
-              await api.bulk([...selected], { tags: tag })
-              toast('已添加标签')
-              selected.clear()
-              refreshMeta().then(() => load())
-            } catch (err) { toast(err.message, 'error') }
-          }
+          attrs: { 'data-bulk-tags': true },
+          run: ev => openBulkTagDialog(ev.currentTarget)
         }),
         action('★ 收藏', {
           title: '把选中的文献加入收藏（再点一次可取消）',
@@ -630,7 +752,7 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
               const allStarred = onPage.length === selected.size && onPage.every(i => i.starred)
               await api.bulk([...selected], { starred: !allStarred })
               toast(allStarred ? '已取消收藏' : '已加入收藏')
-              selected.clear()
+              clearSelected()
               load()
               refreshMeta()
             } catch (err) { toast(err.message, 'error') }
@@ -641,12 +763,22 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
           run: () => moveSelectedToFolder()
         }),
         action('复制引用', {
-          title: '复制选中第一条的 GB/T 7714 引用',
+          title: `复制选中的全部 ${selected.size} 条文献的 GB/T 7714 引用`,
           run: async () => {
+            const ids = [...selected]
+            if (!ids.length) return
             try {
-              const text = await api.cite([...selected][0], 'gb')
-              const ok = await util.copyText(text.text)
-              toast(ok ? '已复制第一条的 GB/T 7714 引用' : '复制失败', ok ? '' : 'error')
+              const citations = []
+              for (let start = 0; start < ids.length; start += 8) {
+                const results = await Promise.all(ids.slice(start, start + 8).map(id => api.cite(id, 'gb', signal)))
+                for (const result of results) {
+                  if (!result.text?.trim()) throw new Error('有文献缺少引用文本')
+                  citations.push(result.text.trim())
+                }
+              }
+              if (isStale()) return
+              const ok = await util.copyText(citations.join('\n'))
+              toast(ok ? `已复制 ${ids.length} 条文献的 GB/T 7714 引用` : '复制失败', ok ? '' : 'error')
             } catch (err) { toast(err.message, 'error') }
           }
         }),
@@ -664,7 +796,7 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
             try {
               for (const id of [...selected]) await api.deletePaper(id)
               toast('已删除 ' + selected.size + ' 条')
-              selected.clear()
+              clearSelected()
               foldersUi.notifyChanged()
               load()
               refreshMeta()
