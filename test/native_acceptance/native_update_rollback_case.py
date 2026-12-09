@@ -100,7 +100,6 @@ def dismiss_rollback_notice(app: Path, pid: int):
     class_name = sig(u32, "GetClassNameW", ctypes.c_int, HWND, wintypes.LPWSTR, ctypes.c_int)
     send_timeout = sig(u32, "SendMessageTimeoutW", LPARAM, HWND, UINT, WPARAM, LPARAM, UINT,
                        UINT, ctypes.POINTER(WPARAM))
-    get_item = sig(u32, "GetDlgItem", HWND, HWND, ctypes.c_int)
     post = sig(u32, "PostMessageW", wintypes.BOOL, HWND, UINT, WPARAM, LPARAM)
 
     handle = open_process(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
@@ -156,10 +155,16 @@ def dismiss_rollback_notice(app: Path, pid: int):
                     print("Restored launcher window:", repr(diagnostic), flush=True)
                 if not matches_class(hwnd, "#32770"):
                     continue
-                button = get_item(hwnd, 1)  # IDOK, independent of Windows locale
-                if ("已恢复旧版本" in content.replace("\r", "").replace("\n", "") and "health-version" in content and button
-                        and belongs(button) and matches_class(button, "Button")):
-                    require(post(hwnd, 0x0111, 1, button), "cannot acknowledge rollback notice")
+                # The real Windows CI dialog uses an OK-labelled child but
+                # GetDlgItem(IDOK) did not resolve it. Match its sole button
+                # by text and ownership, then send the native button click.
+                buttons = [child for child in child_windows
+                           if matches_class(child, "Button")
+                           and label(child).strip().replace("&", "").casefold() in ("ok", "确定")]
+                if ("已恢复旧版本" in content.replace("\r", "").replace("\n", "")
+                        and "health-version" in content and len(buttons) == 1):
+                    require(post(buttons[0], 0x00F5, 0, 0), "cannot acknowledge rollback notice")
+                    print("Acknowledged verified rollback dialog", flush=True)
                     return
             time.sleep(.15)
         raise RuntimeError(f"did not find expected rollback warning on restored launcher PID {pid}")
