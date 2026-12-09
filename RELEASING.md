@@ -20,6 +20,7 @@
 
 | 资产 | 命名 | 说明 |
 |---|---|---|
+| 首选 Windows 安装器 | `PaperLibrary-Setup.exe` | Inno Setup 6，从同一个已校验的 ZIP 生成，每用户安装 |
 | 完整包 | `PaperLibrary.<tag>.HELIX.zip`（如 `PaperLibrary.v2.0.HELIX.zip`） | 由 `tools/release.py` 构建 + `tools/package_zip.py` 打包；**不得包含 `data/`** |
 | 更新清单 | `update-manifest.json` | schema=1，Ed25519 签名，见清单契约 |
 
@@ -47,6 +48,13 @@
 
 ### 3.1 一条命令产出全部资产（不推送）
 
+构建机需要 Inno Setup 6，可用 `winget install --id JRSoftware.InnoSetup --exact --scope user` 安装。脚本从 PATH 和常见安装目录寻找 ISCC，也可用 `ISCC` 环境变量指定编译器路径。
+
+`--build` 和复用 `--zip` 均从该 ZIP 编译安装器，EXE 加入 SHA256SUMS 和发布记录。上传后会额外匿名下载 latest 安装器并比对本地大小和 SHA-256。更新清单仍只指向签名校验的便携 ZIP，兼容旧客户端。EXE 的 Windows Authenticode 签名需单独配置，当前流程不会签署 EXE。
+
+只构建安装器可运行 `python tools/build_installer.py --zip <本版本完整包> --min-windows 10.0.17763 --out dist`。只在本地验证便携产物时可给 update_publish.py 加 `--portable-only`。首次发布安装版前参照 installer/README.md 实测旧库导入、更新和卸载。
+
+
      python tools/update_publish.py --build --min-windows <x.y.z>
 
 依次执行：全量测试 → `tools/release.py` 构建 → `tools/package_zip.py` 打包 →
@@ -72,7 +80,7 @@ SHA-256、zip 无 `data/`、含 `PaperLibrary.exe` 与匹配的 `version.json`�
          --min-windows <x.y.z> --publish --yes [--notes-file dist/release-notes-v1.6.md]
 
 脚本会：校验工作区干净 → 拒绝本地/远端已存在的 tag → 创建并推送 `v<major>.<minor>` tag →
-`gh release create` 上传 zip + `update-manifest.json` + `SHA256SUMS` + `release-<tag>.json` →
+`gh release create` 上传 EXE + zip + `update-manifest.json` + `SHA256SUMS` + `release-<tag>.json` →
 用稳定地址 + 真实下载做发布后校验。发布后校验失败会返回非 0（Release 已建，不回滚，需人工处理记录）。
 
 ### 3.4 手动等价步骤（脚本不可用时）
@@ -80,13 +88,13 @@ SHA-256、zip 无 `data/`、含 `PaperLibrary.exe` 与匹配的 `version.json`�
 1. 确认 `version.json` 已更新并提交。
 2. `python -m unittest discover -s test`；`python tools/release.py`；`python tools/package_zip.py --src <包>`。
 3. `python tools/update_manifest.py sign --in <manifest.json> --out dist/update-manifest.json`。
-4. `git tag v<tag>`；`git push origin v<tag>`；
-   `gh release create v<tag> <zip> dist/update-manifest.json --title "PaperLibrary v<tag> HELIX" --notes-file <说明>`。
-5. `python tools/verify_release.py --manifest dist/update-manifest.json --latest --download`。
+4. 先用上节命令生成 EXE 并核对 SHA256SUMS，然后 `git tag v<tag>`；`git push origin v<tag>`；
+   `gh release create v<tag> <zip> dist/update-manifest.json dist/PaperLibrary-Setup.exe dist/SHA256SUMS dist/release-<tag>.json --title "PaperLibrary v<tag> HELIX" --notes-file <说明>`。
+5. `python tools/verify_release.py --manifest dist/update-manifest.json --latest --download --installer-path dist/PaperLibrary-Setup.exe`。
 
 ### 3.5 发布后校验（必须全绿才视为发布成功）
 
-     python tools/verify_release.py --manifest dist/update-manifest.json --latest --download
+     python tools/verify_release.py --manifest dist/update-manifest.json --latest --download --installer-path dist/PaperLibrary-Setup.exe
 
 ## 4. 发布后校验项（tools/verify_release.py）
 

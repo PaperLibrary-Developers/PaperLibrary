@@ -12,7 +12,7 @@ permissions:
 jobs:
   verify:
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -35,3 +35,25 @@ jobs:
       - name: Build and verify the Windows package
         shell: pwsh
         run: ./tools/check_windows.ps1 -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-check")
+
+      - name: Build and exercise the per-user Windows installer
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem (Join-Path $env:RUNNER_TEMP "paperlibrary-check") -Filter PaperLibrary-smoke.zip -Recurse | Select-Object -First 1
+          if (-not $zip) { throw "Verified application ZIP missing" }
+          $out = Join-Path $env:RUNNER_TEMP "setup-smoke"
+          python -X utf8 tools/build_installer.py --zip $zip.FullName --out $out --min-windows 10.0.17763
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -X utf8 tools/accept_installer.py --new-zip $zip.FullName --new-setup (Join-Path $out "PaperLibrary-Setup.exe")
+
+      - name: Exercise real Windows updater restart and rollback
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $zip = Get-ChildItem (Join-Path $env:RUNNER_TEMP "paperlibrary-check") -Filter PaperLibrary-smoke.zip -Recurse | Select-Object -First 1
+          if (-not $zip) { throw "Verified application ZIP missing" }
+          python -X utf8 -B test/native_acceptance/native_update_acceptance.py --zip $zip.FullName --scenario success --out (Join-Path $env:RUNNER_TEMP "native-success")
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -X utf8 -B test/native_acceptance/native_update_acceptance.py --zip $zip.FullName --scenario rollback --out (Join-Path $env:RUNNER_TEMP "native-rollback")
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

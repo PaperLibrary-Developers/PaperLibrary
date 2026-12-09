@@ -196,6 +196,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="发布后校验（稳定地址 / 清单验签 / 资产哈希 / zip 内容）")
     parser.add_argument("--manifest", default="", help="本地已签名清单路径（默认取 latest 稳定地址）")
     parser.add_argument("--asset-path", default="", help="本地完整包 zip（离线校验，不下载）")
+    parser.add_argument("--installer-path", type=Path, help="下载 latest 安装器，与本地 EXE 核对大小和 SHA-256")
     parser.add_argument("--download", action="store_true",
                         help="按清单 URL 真实下载资产再校验（本地清单模式默认不下载）")
     parser.add_argument("--latest", action="store_true",
@@ -245,6 +246,17 @@ def main(argv=None):
             print("[verify] 稳定地址：" + release.stable_manifest_url())
             data = verify_manifest_bytes(raw, public, "latest 清单")
 
+        if args.installer_path:
+            local = args.installer_path
+            if not local.is_file():
+                raise VerifyError("缺少本地安装器：" + str(local))
+            with tempfile.TemporaryDirectory() as tmp:
+                fetched = Path(tmp) / "PaperLibrary-Setup.exe"
+                download_asset(release.stable_asset_url(fetched.name), fetched,
+                               {"size": local.stat().st_size}, args.timeout)
+                if _sha256_file(local) != _sha256_file(fetched):
+                    raise VerifyError("线上安装器与本地 SHA-256 不符")
+                record(True, "latest 安装器下载成功且 SHA-256 与本地一致")
         asset = data["assets"]["full"]
         print("[verify] 资产：" + asset["url"])
         if not release.allowed_download_url(asset["url"]):

@@ -249,6 +249,9 @@ class UpdateService:
 
             # 开始新的下载前清掉旧的安装标记，避免启动器读到过期的 apply.json
             self.store.clear_apply()
+            # prepare() discards the superseded staging tree. Do not advertise its
+            # metadata against the new version, including if that download fails.
+            self._ready = {}
             same_version_part = (self._version == version and paths.part.is_file())
             if same_version_part:
                 self.store.ensure(version)

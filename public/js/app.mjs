@@ -29,7 +29,8 @@ import { copilotHandler } from './views/copilot.mjs'
 // 文件夹分类：侧栏树、导入选目录、管理器共用的组件
 import * as foldersUi from './folders.mjs'
 import { collectionSidebar } from './endnote.mjs'
-import { autoCheckEnabled, autoDownloadEnabled, createAutoChecker } from './update-auto.mjs'
+import { autoCheckEnabled, autoDownloadEnabled, createAutoChecker, missingUpdatePrefs } from './update-auto.mjs'
+import { mountUpdateNotice } from './update-notice.mjs'
 import { maybeShowStartupNotice } from './notice.mjs'
 import { maybePromptApiKey } from './api-key-hint.mjs'
 import { openFeedback } from './feedback.mjs'
@@ -890,18 +891,18 @@ const { h, toast, debounce } = util
     const initialPalette = state.prefs.glassPalette
     const prefsReady = api.getPrefs().then(res => {
       const server = res.prefs || {}
-      const appearance = {}
+      const restored = missingUpdatePrefs(state.prefs, server)
       if (state.prefs.theme === initialTheme && (server.theme === 'paper' || server.theme === 'night')) {
-        appearance.theme = server.theme
+        restored.theme = server.theme
       }
       if (state.prefs.skin === initialSkin && (server.skin === 'classic' || server.skin === 'glass')) {
-        appearance.skin = server.skin
+        restored.skin = server.skin
       }
       if (state.prefs.glassPalette === initialPalette && isGlassPalette(server.glassPalette)) {
-        appearance.glassPalette = server.glassPalette
+        restored.glassPalette = server.glassPalette
       }
-      if (Object.keys(appearance).length) {
-        patch({ prefs: appearance })
+      if (Object.keys(restored).length) {
+        patch({ prefs: restored })
         persistPrefs()
       }
       if (typeof server.noticeDismissedId === 'string' && server.noticeDismissedId !== state.prefs.noticeDismissedId) {
@@ -936,14 +937,12 @@ const { h, toast, debounce } = util
 
     // 自动检查更新（阶段 1：只通知，不下载）：默认开（产品已确认），设置页可关；失败静默、24 小时节流。
     // 定时器只活在页面里：关掉页面/应用后不再检查，也不起任何后台进程。
+    const updateNotice = mountUpdateNotice()
     const autoChecker = createAutoChecker({
       check: () => api.checkUpdate(),
-      notify: latest => toast('发现新版本 ' + (latest && latest.tag ? latest.tag : '') +
-        '，可在「设置 → 关于」查看'),
+      notify: updateNotice.available,
       autoDownload: () => autoDownloadEnabled(getState().prefs),
-      download: () => api.startUpdateDownload(),
-      onAutoDownload: latest => toast('已开始自动下载 ' + (latest && latest.tag ? latest.tag : '') +
-        '，完成后请在设置页点击「立即安装」（不会静默安装）'),
+      download: updateNotice.download,
       enabled: () => autoCheckEnabled(getState().prefs),
       getLastCheckAt: () => Number(getState().prefs.updateLastCheckAt) || 0,
       saveLastCheckAt: ts => {
@@ -955,7 +954,7 @@ const { h, toast, debounce } = util
     })
     // 暴露给验收脚本/排错（不参与业务逻辑）
     window.__paperUpdateAuto = autoChecker
-    autoChecker.start()
+    prefsReady.then(() => autoChecker.start())
     document.addEventListener('update:auto-changed', ev => {
       autoChecker.setEnabled(!!(ev && ev.detail && ev.detail.enabled))
     })

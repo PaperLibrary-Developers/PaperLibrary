@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   INSTALL_REQUEST_TYPE, INSTALL_RESULT_TYPE, DEFAULT_INSTALL_TIMEOUT_MS,
-  createRequestId, isWebViewHost, requestInstall, fallbackInstallMessage
+  createRequestId, createUpdateRestart, isWebViewHost, requestInstall, fallbackInstallMessage
 } from '../../public/js/update-install.mjs'
 
 class FakeHost {
@@ -69,4 +69,27 @@ test('requestInstall rejects non-WebView/browser preview', async () => {
 
 test('default timeout is 20 seconds', () => {
   assert.equal(DEFAULT_INSTALL_TIMEOUT_MS, 20000)
+})
+
+test('one explicit restart applies first and concurrent clicks share the handshake', async () => {
+  const calls = []
+  const restart = createUpdateRestart(async () => {
+    calls.push('apply')
+    return { apply: { version: '3.2.1' } }
+  }, () => true, ({ version }) => calls.push(version))
+  await Promise.all([restart(), restart()])
+  assert.deepEqual(calls, ['apply', '3.2.1'])
+})
+
+test('browser preview never writes apply state, and a failed handshake can retry', async () => {
+  let count = 0
+  const apply = async () => { count++; return { apply: { version: '3.2.1' } } }
+  await assert.rejects(createUpdateRestart(apply, () => false)())
+  assert.equal(count, 0)
+  const restart = createUpdateRestart(apply, () => true, async () => {
+    if (count === 1) throw new Error('busy')
+  })
+  await assert.rejects(restart(), /busy/)
+  await restart()
+  assert.equal(count, 2)
 })

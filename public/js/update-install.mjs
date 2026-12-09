@@ -3,7 +3,7 @@
  * UI 只在用户明确确认后调用 requestInstall()；启动器负责预检、启动包外 helper、
  * 停止 Python 服务并关闭窗口。失败/超时一律 reject，窗口保持打开，由设置页显示错误。
  */
-import { createRequestId, requestWebView } from './webview-request.mjs'
+import { createRequestId, requestWebView, isWebViewHost } from './webview-request.mjs'
 
 export { createRequestId, isWebViewHost, webViewError as installError } from './webview-request.mjs'
 export const INSTALL_REQUEST_TYPE = 'paperlibrary:install.request'
@@ -31,4 +31,18 @@ export function requestInstall (options = {}) {
     postFailureMessage: '无法向启动器发送安装请求',
     noHostMessage: fallbackInstallMessage()
   })
+}
+
+/** Only call from an explicit restart action. Share the same handshake across UI surfaces. */
+export function createUpdateRestart (apply, host = isWebViewHost, install = requestInstall) {
+  let pending = null
+  return function restart () {
+    if (!host()) return Promise.reject(new Error(fallbackInstallMessage()))
+    if (!pending) {
+      pending = Promise.resolve().then(apply).then(({ apply: prepared }) =>
+        install({ version: prepared.version })
+      ).catch(err => { pending = null; throw err })
+    }
+    return pending
+  }
 }

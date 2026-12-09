@@ -6,12 +6,12 @@ PaperLibrary HELIX 是一个**跑在自己电脑上的文献管理工具**：把
 
 - 当前版本：以程序内「设置与备份 → 关于」和根目录 `version.json` 为准
 - 适用系统：Windows 10（10.0.17763 及以上）/ Windows 11，64 位
-- 下载地址：[GitHub Releases](https://github.com/PaperLibrary-Developers/PaperLibrary/releases)（下载最新发布里的 `PaperLibrary.*.HELIX.zip`，约 42 MB）
+- [下载 Windows 安装版](https://github.com/PaperLibrary-Developers/PaperLibrary/releases/latest/download/PaperLibrary-Setup.exe) · [全部版本与便携 ZIP](https://github.com/PaperLibrary-Developers/PaperLibrary/releases)。尚未提供安装器的旧版本请选择 ZIP。
 - 开源许可：AGPL-3.0
 
 ![主页：分类文件夹卡片](assets/readme/01-home.png)
 
-> **只想先跑通？** 五步即可：解压 → 双击 `PaperLibrary.exe` → `＋ 新增文献` 拖入一个 PDF → 核对卡片点 `导入这篇` → 点开这篇文献看原文、生成总结、复制引用。下面的章节会逐项解释每个按钮。
+> **只想先跑通？** 安装后从开始菜单打开 PaperLibrary → `＋ 新增文献` 拖入一个 PDF → 核对卡片点 `导入这篇` → 点开这篇文献看原文、生成总结、复制引用。下面的章节会逐项解释每个按钮。
 
 ---
 
@@ -77,7 +77,14 @@ PaperLibrary 把这几件事收进一个本地库：
 - 解压后的程序文件约 100 MB（含便携 Python 运行时），再另算你自己的 PDF 与数据。
 - 不需要安装 Python，不需要管理员权限。
 
-### 3.2 安装（发布包，推荐）
+### 3.2 Windows 安装版（推荐）
+
+1. 下载 **PaperLibrary-Setup.exe**，双击安装。仅安装到当前用户，无需管理员权限。安装完成后从开始菜单打开 PaperLibrary。
+2. 已有便携版的用户可先关闭旧窗口和命令行服务，在向导中选择旧版的 **data** 文件夹。文献、托管 PDF 和设置会复制到新库，原库保留。不会带入旧的更新任务和 WebView 缓存，少量仅存于浏览器的界面偏好会重置。安装后两份库独立使用；外部链接的 PDF、EndNote 库仍需保持原路径可访问。
+3. 有新版时可以先下载，准备好后点 **重启并更新**，也可以点 **稍后**。自动下载默认关闭，可在「设置与备份 → 关于与更新」开启。
+4. 安装版的文献库在 `%LOCALAPPDATA%\Programs\PaperLibrary\program\data`。从 Windows「已安装的应用」卸载会保留这个目录，再次安装会继续使用原库。
+
+**便携 ZIP 仍可使用。** 如需便携版，或当前 Release 尚未提供安装器，按以下步骤操作。
 
 1. 打开 [Releases 页面](https://github.com/PaperLibrary-Developers/PaperLibrary/releases)，在最新版本的 Assets 里下载 `PaperLibrary.*.HELIX.zip`（文件名带版本号）。
    发布页同时提供 `SHA256SUMS`，需要校验时可用 `certutil -hashfile <你下载的 zip> SHA256` 对比。
@@ -470,7 +477,7 @@ JSON 包含题录、标签、AI 总结与对话记录，但不含 PDF 原文。
 ### 12.4 关于与更新
 
 - `关于与更新`：当前版本、`检查更新`、`回看更新公告`；「启动后自动检查更新」默认开启（只通知，不下载），「自动下载更新」默认关闭。
-- **更新流程**：检查更新 → 下载（边下边校验字节与 SHA-256）→ `立即安装`。安装只替换程序文件，`data\` 原样保留；中途失败会按 journal 记录回滚到旧程序。
+- **更新流程**：检查更新 → 下载（边下边校验字节与 SHA-256）→ `重启并更新`。安装只替换程序文件，`data\` 原样保留；中途失败会按 journal 记录回滚到旧程序。
 - 不想让它自动装，也可以去 Releases 下载整包解压覆盖，效果相同、数据不动。
 - `服务与数据`：数据目录、文献统计、运行时长、PID 与自动停止说明。要停服务，关掉窗口即可；命令行方式用 `--stop --port <端口>`。
 
@@ -568,7 +575,7 @@ JSON 包含题录、标签、AI 总结与对话记录，但不含 PDF 原文。
 
 - 版本以程序内「设置与备份 → 关于」和根目录 `version.json` 为准；更新记录与安装包见 [GitHub Releases](https://github.com/PaperLibrary-Developers/PaperLibrary/releases)。
 - 本版要点（代号 **HELIX**）：主页改为分类文件夹卡片入口并支持子文件夹标签页、图表按图注自动提取与定位、PDF 补充材料标签页与逐份批注、检索与分面提速（正文索引增量刷新）、API Key 改用 Windows DPAPI 加密、本机 HTTP 增加 CSRF 与 DNS 重绑定防护。
-- 更新方式：`设置与备份 → 关于 → 关于与更新 → 检查更新`，下载后点 `立即安装`（安装会保留 `data/`）。
+- 更新方式：`设置与备份 → 关于 → 关于与更新 → 检查更新`，下载后点 `重启并更新`（安装会保留 `data/`）。
 - 许可证：[GNU Affero General Public License v3.0](LICENSE)。
 
 ---

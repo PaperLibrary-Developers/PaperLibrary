@@ -15,13 +15,13 @@
 - 版本号必须是 x.y.z（复用 paperlib.version.semver），并校验最终路径位于 updates/ 内，
   防止版本字符串被当成路径注入；
 - 同一版本重新下载先 reset（清 part/zip/staging/ready/state），不会把旧包当新包；
-- 切换到新版本时 prepare() 会清理其它版本目录（阶段 2A 没有 apply/回滚语义；
-  阶段 2 若需要保留旧版本产物，应在该阶段显式调整本策略）；
+- 切换版本只清理其它版本的下载缓存；backups/ 由原生更新助手管理，不能提前清理；
 - 状态文件只记录状态，不写用户数据；所有写操作走 util.write_json_atomic（临时文件 + 原子替换）。
 """
 from __future__ import annotations
 
 import shutil
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -157,10 +157,20 @@ class UpdateStore:
         if not self.updates_dir.is_dir():
             return removed
         for child in sorted(self.updates_dir.iterdir()):
-            if not child.is_dir() or child.name == keep:
+            if child.name == keep or child.name != child.name.strip():
                 continue
-            shutil.rmtree(child, ignore_errors=True)
-            removed.append(child.name)
+            try:
+                version_mod.semver(child.name)
+                info = child.lstat()
+            except (version_mod.VersionError, OSError):
+                continue
+            if not stat.S_ISDIR(info.st_mode) or (
+                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                continue
+            # The native helper owns backups/. Only touch artifacts belonging to this store.
+            self.discard(child.name)
+            if not child.exists():
+                removed.append(child.name)
         return removed
 
     def prepare(self, version: str, prune: bool = True) -> UpdatePaths:
