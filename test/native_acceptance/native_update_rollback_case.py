@@ -114,7 +114,7 @@ def dismiss_rollback_notice(app: Path, pid: int):
 
         def matches_class(hwnd, cls):
             buf = ctypes.create_unicode_buffer(120)
-            return class_name(hwnd, buf, len(buf)) > 0 and buf.value == cls
+            return class_name(hwnd, buf, len(buf)) > 0 and buf.value.casefold() == cls.casefold()
 
         def belongs(hwnd):
             owner = DWORD()
@@ -140,15 +140,24 @@ def dismiss_rollback_notice(app: Path, pid: int):
                 return ""
             return buf.value
 
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 60
+        observed = set()
         while time.monotonic() < deadline:
             for hwnd in windows():
-                if not belongs(hwnd) or not matches_class(hwnd, "#32770"):
+                if not belongs(hwnd):
                     continue
-                content = " ".join(label(child) for child in windows(hwnd)
-                                   if belongs(child) and matches_class(child, "Static"))
+                child_windows = [child for child in windows(hwnd) if belongs(child)]
+                content = " ".join(label(child) for child in child_windows
+                                   if matches_class(child, "Static"))
+                diagnostic = (matches_class(hwnd, "#32770"), label(hwnd), content,
+                              tuple(label(child) for child in child_windows))
+                if diagnostic not in observed:
+                    observed.add(diagnostic)
+                    print("Restored launcher window:", repr(diagnostic), flush=True)
+                if not matches_class(hwnd, "#32770"):
+                    continue
                 button = get_item(hwnd, 1)  # IDOK, independent of Windows locale
-                if ("已恢复旧版本" in content and "health-version" in content and button
+                if ("已恢复旧版本" in content.replace("\r", "").replace("\n", "") and "health-version" in content and button
                         and belongs(button) and matches_class(button, "Button")):
                     require(post(hwnd, 0x0111, 1, button), "cannot acknowledge rollback notice")
                     return
