@@ -10,11 +10,35 @@ if ($TempRoot) { $TempRoot = $ExecutionContext.SessionState.Path.GetUnresolvedPr
 $envNames = @("TEMP", "TMP", "TMPDIR", "PYTHONUTF8", "SCILIB_PATH")
 $originalEnv = @{}
 foreach ($name in $envNames) { $originalEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
+$verificationStages = [System.Collections.Generic.List[object]]::new()
 
 function Invoke-Checked {
-    param([string]$Program, [string[]]$Arguments)
-    & $Program @Arguments
+    param([string]$Program, [string[]]$Arguments, [string]$Log)
+    if ($Log -and $env:GITHUB_STEP_SUMMARY) {
+        & $Program @Arguments 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath $Log
+    } else {
+        & $Program @Arguments
+    }
     if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE" }
+}
+
+function Invoke-VerificationStage {
+    param([string]$Name, [scriptblock]$Check)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $status = "Failed"
+    if ($env:GITHUB_ACTIONS -eq "true") { Write-Output "::group::$Name" }
+    else { Write-Output "[$Name]" }
+    try {
+        & $Check
+        $status = "Passed"
+    } finally {
+        $verificationStages.Add([ordered]@{
+            name = $Name
+            status = $status
+            seconds = [math]::Round($timer.Elapsed.TotalSeconds, 1)
+        })
+        if ($env:GITHUB_ACTIONS -eq "true") { Write-Output "::endgroup::" }
+    }
 }
 
 function New-BuildScratch {
@@ -49,6 +73,7 @@ function New-BuildScratch {
 }
 
 $scratch = $null
+$run = $null
 Push-Location $repo
 try {
     $scratch = New-BuildScratch
@@ -86,11 +111,13 @@ $file = Join-Path $temp 'native-write-probe'
         Copy-Item -LiteralPath $testFiles -Destination $testSource -Recurse
         $buildRuntime = Join-Path $testSource "runtime"
     }
-    Invoke-Checked "python" @("tools/make_portable.py", "--runtime-dir", $buildRuntime)
-    $stagedPortable = Join-Path $buildRuntime "portable"
-
     $output = (New-Item -ItemType Directory -Force -Path $OutputDir).FullName
     $run = (New-Item -ItemType Directory -Path (Join-Path $output ([guid]::NewGuid().ToString("N")))).FullName
+    Invoke-VerificationStage "Build and verify portable Python" {
+        Invoke-Checked "python" @("tools/make_portable.py", "--runtime-dir", $buildRuntime)
+    }
+    $stagedPortable = Join-Path $buildRuntime "portable"
+
     if (-not $PackageOnly) {
         if (-not $env:SCILIB_PATH) {
             $reference = Join-Path (Split-Path -Parent $repo) "Sci-lib"
@@ -99,35 +126,50 @@ $file = Join-Path $temp 'native-write-probe'
         Push-Location $testSource
         try {
             $testPython = Join-Path $stagedPortable "python.exe"
-            Invoke-Checked $testPython @("-X", "utf8", "-B", "-c", $assertTemp, $testSource, $scratch)
-            Invoke-Checked $testPython @("-X", "utf8", "-B", "tools/lint_check.py")
-            Invoke-Checked "node" @("test/ui-smoke/check-imports.mjs")
-            Invoke-Checked $testPython @("-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "test")
-            $nodeTests = @(Get-ChildItem -Path "test/js" -Filter "*.test.mjs" | ForEach-Object FullName)
-            Invoke-Checked "node" (@("--test") + $nodeTests)
-            Invoke-Checked $testPython @("-X", "utf8", "-B", "tools/contract_check.py",
-                                         "--json", (Join-Path $run "contracts.json"))
+            Invoke-VerificationStage "Staged source checks" {
+                Invoke-Checked $testPython @("-X", "utf8", "-B", "-c", $assertTemp, $testSource, $scratch)
+                Invoke-Checked $testPython @("-X", "utf8", "-B", "tools/lint_check.py")
+                Invoke-Checked "node" @("test/ui-smoke/check-imports.mjs")
+            }
+            Invoke-VerificationStage "Python regression tests" {
+                Invoke-Checked $testPython @("-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "test", "-b") `
+                    (Join-Path $run "python-tests.log")
+            }
+            Invoke-VerificationStage "Node regression tests" {
+                $nodeTests = @(Get-ChildItem -Path "test/js" -Filter "*.test.mjs" | ForEach-Object FullName)
+                Invoke-Checked "node" (@("--test", "--test-reporter=tap") + $nodeTests) (Join-Path $run "node-tests.log")
+            }
+            Invoke-VerificationStage "API contracts in staged source" {
+                Invoke-Checked $testPython @("-X", "utf8", "-B", "tools/contract_check.py",
+                                             "--json", (Join-Path $run "contracts.json"))
+            }
         }
         finally { Pop-Location }
     }
 
     $packageRoot = Join-Path $scratch "bundle"
-    Invoke-Checked "python" @("-X", "utf8", "-B", "tools/release.py", "--out", $packageRoot,
-                              "--portable-dir", $stagedPortable)
-    $package = Get-ChildItem -LiteralPath $packageRoot -Directory -Filter "PaperLibrary-*" | Select-Object -First 1
-    if (-not $package) { throw "Release build produced no package" }
     $zip = Join-Path $scratch "PaperLibrary-smoke.zip"
-    Invoke-Checked "python" @("-X", "utf8", "-B", "tools/package_zip.py", "--src", $package.FullName, "--out", $zip)
-
     $extracted = Join-Path $scratch "extracted"
-    Invoke-Checked "python" @("-B", "-m", "zipfile", "-e", $zip, $extracted)
-    $packagePython = Join-Path $extracted "runtime/portable/python.exe"
-    $packageContracts = Join-Path $extracted "tools/contract_check.py"
-    Invoke-Checked $packagePython @("-X", "utf8", "-B", "-c", $assertTemp, $extracted, $scratch)
-    Invoke-Checked $packagePython @("-X", "utf8", "-B", $packageContracts, "--json", (Join-Path $run "package-contracts.json"))
+    Invoke-VerificationStage "Build release ZIP" {
+        Invoke-Checked "python" @("-X", "utf8", "-B", "tools/release.py", "--out", $packageRoot,
+                                  "--portable-dir", $stagedPortable)
+        $package = Get-ChildItem -LiteralPath $packageRoot -Directory -Filter "PaperLibrary-*" | Select-Object -First 1
+        if (-not $package) { throw "Release build produced no package" }
+        Invoke-Checked "python" @("-X", "utf8", "-B", "tools/package_zip.py", "--src", $package.FullName, "--out", $zip)
+    }
+    Invoke-VerificationStage "API contracts in extracted release ZIP" {
+        Invoke-Checked "python" @("-B", "-m", "zipfile", "-e", $zip, $extracted)
+        $packagePython = Join-Path $extracted "runtime/portable/python.exe"
+        $packageContracts = Join-Path $extracted "tools/contract_check.py"
+        Invoke-Checked $packagePython @("-X", "utf8", "-B", "-c", $assertTemp, $extracted, $scratch)
+        Invoke-Checked $packagePython @("-X", "utf8", "-B", $packageContracts,
+                                      "--json", (Join-Path $run "package-contracts.json"))
+    }
     # The native launcher uses a fixed port and a single-instance mutex. Never steal a local desktop session.
     if (-not $PackageOnly -and $env:GITHUB_ACTIONS -eq "true") {
-        Invoke-Checked "node" @("test/ui-smoke/packaged-launcher.mjs", $extracted)
+        Invoke-VerificationStage "Native WebView2 launch from extracted ZIP" {
+            Invoke-Checked "node" @("test/ui-smoke/packaged-launcher.mjs", $extracted)
+        }
     }
     Copy-Item -LiteralPath $zip -Destination $run
     Write-Output "Verification artifacts: $run"
@@ -135,6 +177,12 @@ $file = Join-Path $temp 'native-write-probe'
 finally {
     foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name, $originalEnv[$name]) }
     Pop-Location
+    if ($env:GITHUB_STEP_SUMMARY -and $run) {
+        try {
+            ConvertTo-Json -InputObject $verificationStages.ToArray() |
+                Set-Content -LiteralPath (Join-Path $run "verification-stages.json") -Encoding utf8
+        } catch { Write-Warning "Could not save Windows verification details: $_" }
+    }
     if ($scratch -and (Test-Path -LiteralPath $scratch)) {
         $item = Get-Item -LiteralPath $scratch -Force
         if ($item.FullName -ceq $scratch -and $item.Name -match '^pl-check-[0-9a-f]{32}$' -and
