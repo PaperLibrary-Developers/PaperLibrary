@@ -736,7 +736,7 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
         ...(selected.size >= 2 && selected.size <= 8
           ? [action('⇄ 横向对比', {
             title: '把选中的 2–8 篇文献带进横向对比',
-            run: () => go('compare', { ids: [...selected] })
+            run: () => go('workstation', { ids: [...selected], tab: 'compare' })
           })]
           : []),
         action('加标签', {

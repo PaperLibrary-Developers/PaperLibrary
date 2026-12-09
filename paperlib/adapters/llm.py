@@ -610,7 +610,30 @@ class LLM:
         endpoint["maxTokens"] = settings.get("maxTokens")
         return endpoint
 
-    def _anthropic_parts(self, messages):
+    @staticmethod
+    def _vision_parts(content, protocol):
+        parts = []
+        for part in content:
+            if part.get("type") == "text":
+                text = str(part.get("text") or "")
+                parts.append({"text": text} if protocol == "gemini" else
+                             {"type": "input_text" if protocol == "openai-responses" else "text", "text": text})
+                continue
+            url = (part.get("image_url") or {}).get("url") or ""
+            if protocol == "openai-responses" and url:
+                parts.append({"type": "input_image", "image_url": url})
+                continue
+            head, sep, data = url.partition(";base64,")
+            if not sep or not head.startswith("data:image/"):
+                raise ValueError("识图需要本地图像数据")
+            mime = head[5:]
+            if protocol == "gemini":
+                parts.append({"inlineData": {"mimeType": mime, "data": data}})
+            else:
+                parts.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}})
+        return parts
+
+    def _anthropic_parts(self, messages, protocol="anthropic-messages"):
         """Anthropic 的 system 是顶层字段，且 messages 必须 user 开头、角色交替。"""
         system = []
         chat = []
@@ -626,8 +649,16 @@ class LLM:
                 continue
             if role not in ("user", "assistant"):
                 role = "user"
+            if isinstance(content, list):
+                content = self._vision_parts(content, protocol)
             if chat and chat[-1]["role"] == role:
-                chat[-1]["content"] = str(chat[-1]["content"]) + "\n\n" + str(content)
+                prior = chat[-1]["content"]
+                if isinstance(prior, list) or isinstance(content, list):
+                    def as_parts(value):
+                        return value if isinstance(value, list) else self._vision_parts([{"type": "text", "text": value}], protocol)
+                    chat[-1]["content"] = as_parts(prior) + as_parts(content)
+                else:
+                    chat[-1]["content"] = str(prior) + "\n\n" + str(content)
             else:
                 chat.append({"role": role, "content": content})
         while chat and chat[0]["role"] != "user":
@@ -649,11 +680,11 @@ class LLM:
                 system.append(str(content))
                 continue
             role = "model" if role == "assistant" else "user"
-            text = str(content)
+            parts = self._vision_parts(content, "gemini") if isinstance(content, list) else [{"text": str(content)}]
             if contents and contents[-1]["role"] == role:
-                contents[-1]["parts"].append({"text": text})
+                contents[-1]["parts"].extend(parts)
             else:
-                contents.append({"role": role, "parts": [{"text": text}]})
+                contents.append({"role": role, "parts": parts})
         while contents and contents[0]["role"] != "user":
             contents.pop(0)
         return "\n\n".join(system), contents
@@ -698,7 +729,7 @@ class LLM:
             if system:
                 payload["systemInstruction"] = {"parts": [{"text": system}]}
         elif protocol == "openai-responses":
-            instructions, chat = self._anthropic_parts(messages)
+            instructions, chat = self._anthropic_parts(messages, protocol)
             payload = {
                 "model": model,
                 "stream": bool(stream),

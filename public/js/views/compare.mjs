@@ -17,7 +17,9 @@ const MAX_PAPERS = 8
 const MIN_PAPERS = 2
 
 /** 模块级选择：切模板/加文献时原地更新，不写地址 → 不会把用户正在输入的检索框冲掉 */
-const selected = []
+const lastSelection = []
+// Keep the latest workstation comparison while the reader checks a figure or a PDF.
+let deskComparison = null
 /** paperId → { title, year, venue }（表格列头与选择条都要用） */
 const titleCache = new Map()
 
@@ -52,6 +54,7 @@ function cellText (value) {
 
 function compareHandler (ctx) {
   const { outlet, params, isStale } = ctx
+  const selected = ctx.embedded ? [] : lastSelection
 
   /* ---------------- 从地址带入（详情页「⇄ 对比」会带 ids） ---------------- */
   const idsFromUrl = String(params.get('ids') || '')
@@ -80,7 +83,7 @@ function compareHandler (ctx) {
     onclick: () => (history.length > 1 ? history.back() : go('#/'))
   }, '← 返回')
   outlet.replaceChildren(h('div.content',
-    h('div.page-head', h('div', { style: { display: 'grid', gap: '6px' } },
+    ctx.embedded ? null : h('div.page-head', h('div', { style: { display: 'grid', gap: '6px' } },
       h('div', backBtn),
       h('div.page-title', '横向对比'),
       h('div.page-sub', '选 2–8 篇同类文献，按模板抽出同样的字段排成一张表；没有大模型时退化成「本地对比」。')
@@ -199,7 +202,7 @@ function compareHandler (ctx) {
 
   function renderPickerRefresh () {
     // 让选择器里已选的行显示 ✓（重跑一次同样的检索即可，输入框内容不丢）
-    picker.load(picker.input ? picker.input.value : '')
+    if (!ctx.embedded) picker.load(picker.input ? picker.input.value : '')
   }
 
   function renderTemplateDesc () {
@@ -244,9 +247,9 @@ function compareHandler (ctx) {
         h('span', { style: { flex: '1 1 auto' } })
       ),
       tmplDesc,
-      chipsBox,
+      ctx.embedded ? null : chipsBox,
       noteBox,
-      h('details.cmp-add', { open: selected.length < MIN_PAPERS },
+      ctx.embedded ? null : h('details.cmp-add', { open: selected.length < MIN_PAPERS },
         h('summary', '添加文献（检索，或粘贴 id）'),
         h('div', { style: { display: 'grid', gap: '8px', paddingTop: '8px' } },
           picker.el,
@@ -267,7 +270,7 @@ function compareHandler (ctx) {
     if (show) noteBox.textContent = LOCAL_NOTE
   }
 
-  async function runCompare () {
+  async function runCompare (resume) {
     if (selected.length < MIN_PAPERS) { toast('至少选 ' + MIN_PAPERS + ' 篇才能对比', 'warn'); return }
     if (selected.length > MAX_PAPERS) { toast('最多只能对比 ' + MAX_PAPERS + ' 篇', 'warn'); return }
     runBtn.setAttribute('disabled', '')
@@ -278,16 +281,19 @@ function compareHandler (ctx) {
       h('div.big', '正在对比…'),
       h('p', { text: '先给每篇抽同样的字段，再合并成一张表；没有大模型时只走本地字段。' })))
     try {
-      const res = await api.compareRun(selected.slice(), currentTemplate)
+      const request = resume || api.compareRun(selected.slice(), currentTemplate)
+      if (ctx.embedded && !resume) deskComparison = { ids: selected.join(','), template: currentTemplate, request }
+      const res = await request
       if (isStale()) return
       showLocalNote(resultLooksLocal(res && res.result))
       renderResult((res && res.result) || null)
     } catch (err) {
       if (isStale()) return
+      if (ctx.embedded && deskComparison?.ids === selected.join(',')) deskComparison = null
       renderError(err)
     } finally {
       runBtn.removeAttribute('disabled')
-      runBtn.textContent = oldLabel
+      runBtn.textContent = ctx.embedded && deskComparison ? '重新对比' : oldLabel
       syncRunBtn()
     }
   }
@@ -395,8 +401,12 @@ function compareHandler (ctx) {
 
   renderChips()
   syncRunBtn()
-  loadTemplates()
-  picker.load('')
+  if (ctx.embedded && deskComparison?.ids === selected.join(',')) {
+    currentTemplate = deskComparison.template
+    const previous = deskComparison.request
+    loadTemplates().then(() => { if (!isStale() && currentTemplate === deskComparison?.template) runCompare(previous) })
+  } else loadTemplates()
+  if (!ctx.embedded) picker.load('')
   if (selected.length) refreshSelection()
 }
 

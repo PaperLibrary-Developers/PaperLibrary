@@ -417,6 +417,11 @@ class Repository:
         return self.list_figures()
 
     # ------------------------------------------------------------------ 分析
+    def has_figure_readings(self, paper_id):
+        with self._lock:
+            return self.conn.execute("SELECT 1 FROM analysis WHERE paper_id=? AND kind GLOB 'figure-reading-v1:*' LIMIT 1",
+                                     (paper_id,)).fetchone() is not None
+
     def get_analysis(self, paper_id, kind):
         with self._lock:
             row = self.conn.execute(

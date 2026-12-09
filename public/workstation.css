@@ -1,0 +1,43 @@
+/* Reading desk shares the active library palette, including Liquid Glass. */
+.ws { --desk-line: color-mix(in srgb, var(--accent) 26%, var(--border)); max-width: 1500px; }
+.ws-head { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:22px 26px; border:1px solid var(--desk-line); border-radius:18px; background:linear-gradient(110deg,var(--accent-soft),var(--surface) 78%); }
+.ws-head .hint { margin-bottom:0; }
+.ws-head h1 { font-size:clamp(24px,2.5vw,34px); line-height:1.25; margin:6px 0; letter-spacing:.02em; }
+.ws-kicker,.ws-label { color:var(--accent-text); font-weight:650; font-size:11px; letter-spacing:.09em; }
+.ws-head p,.ws-reading p,.ws-caption p,.ws-quote p { margin:6px 0 10px; }
+.ws-count { display:grid; justify-items:center; min-width:68px; color:var(--accent-text); }
+.ws-count strong { font:32px/1.1 Georgia,serif; }
+.ws-count span { margin-top:4px; font-size:12px; }
+.ws-context,.ws-modes,.ws-strip { display:flex; align-items:center; gap:8px; }
+.ws-context { flex-wrap:wrap; margin:14px 0 6px; }
+.ws-chip { display:flex; align-items:center; min-width:0; max-width:100%; border:1px solid var(--border); border-radius:10px; }
+.ws-chip.current { border-color:var(--desk-line); background:var(--accent-soft); }
+.ws-chip .btn:first-child { display:block; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:65ch; }
+.ws-picker { margin:8px 0 12px; }
+.ws-picker summary { color:var(--accent-text); font-size:13px; width:fit-content; padding:5px 0; cursor:pointer; }
+.ws-picker .paper-pick { max-width:830px; margin-top:7px; }
+.ws-modes { padding:10px 0; border-bottom:1px solid var(--desk-line); flex-wrap:wrap; }
+.ws-body { min-width:0; }
+.ws-body > .content { padding:14px 0; }
+.ws-strip { overflow-x:auto; padding:12px 1px; }
+.ws-thumb { display:flex; flex:0 0 auto; align-items:center; gap:7px; padding:4px 10px 4px 5px; border:1px solid var(--border); background:var(--surface); color:inherit; border-radius:8px; font:inherit; font-size:12px; cursor:pointer; }
+.ws-thumb img { width:38px; height:30px; border-radius:4px; background:white; object-fit:contain; }
+.ws-thumb.current { border-color:var(--accent); color:var(--accent-text); background:var(--accent-soft); }
+.ws-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(245px,1fr); align-items:start; gap:14px; }
+.ws-panel,.ws-empty { padding:16px; background:var(--surface); border:1px solid var(--border); border-radius:13px; overflow-wrap:anywhere; min-width:0; }
+.ws-empty { margin-top:16px; }
+.ws-panelhead { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:5px; margin:0 0 12px; }
+.ws-panel h2,.ws-empty h2 { margin:0; font-size:16px; }
+.ws-stage { display:grid; place-items:center; background:white; border-radius:8px; padding:10px; border:1px solid var(--border); min-height:160px; }
+.ws-stage a { display:block; width:100%; cursor:zoom-in; }
+.ws-stage img { display:block; width:100%; max-height:54vh; object-fit:contain; }
+.ws-caption { margin:14px 0 6px; }
+.ws-caption p,.ws-quote p { font-size:13px; line-height:1.65; }
+.ws-aside { display:grid; gap:12px; min-width:0; }
+.ws-evidence { max-height:52vh; overflow:auto; }
+.ws-quote { border-left:2px solid var(--desk-line); padding-left:10px; margin-bottom:12px; }
+.ws-quote .btn { color:var(--accent-text); }
+.ws-answer { white-space:pre-wrap; line-height:1.7; font-size:14px; margin-top:8px; }
+@container (max-width:760px) { .ws-grid { grid-template-columns:1fr; } }
+.ws-body { container-type:inline-size; }
+@media(max-width:760px) { .ws-grid { grid-template-columns:1fr; } .ws-head { padding:15px; } .ws-count { min-width:45px; } }

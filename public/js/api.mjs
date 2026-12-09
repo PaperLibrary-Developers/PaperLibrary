@@ -416,7 +416,9 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     deleteFigure: id => request('DELETE', '/api/figures/' + encodeURIComponent(id)),
     /** 某篇文献的图表列表 */
     paperFigures: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/figures', { signal }),
-    /** 从该文献的 PDF 重新提取图表（force=true 覆盖已有记录） */
+    /** 在本地读取图表及正文锚点；只有 readFigure 会向模型发送图像。 */
+    figureReading: (id, figure, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/figures/' + encodeURIComponent(figure) + '/reading', { signal }),
+    readFigure: (id, figure, revision) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/figures/' + encodeURIComponent(figure) + '/reading', { body: { revision } }),
     extractFigures: (id, options) => request('POST',
       '/api/papers/' + encodeURIComponent(id) + '/figures/extract',
       { body: { force: !!(options && options.force) } }),

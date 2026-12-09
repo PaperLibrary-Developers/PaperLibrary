@@ -5,9 +5,7 @@
 契约名：figure_anchor（extract_figure_identity / find_figure_mentions_in_paper /
         extract_offline_conclusion）
 
-保留待用：当前 10 条合并端点没有直接调用它（图表画廊用 figures.py 的提取结果）；
-下一版「图表详情里标出正文中讨论该图的段落」会接 find_figure_mentions_in_paper。
-不要因为暂时没接线就删掉——它是 PaperLibrary 图表闭环的一部分（功能回归表第 10 行）。
+工作站用 find_figure_mentions_in_paper 从 PDF 提取可回查页码的图号引用。
 
 与旧版的差异（去 Streamlit / 去直连 sqlite3 / 去在线依赖）：
   · 删除 summarize_figure_with_llm 与 save_figure_conclusion（在线调用归 services.llm，
@@ -52,24 +50,24 @@ def extract_figure_identity(caption: str, figure_type: str = "") -> dict:
     prefix, num = "Fig", ""
 
     m = re.search(
-        r"\b(Figure|Fig\.?|FIG\.?|Scheme|Chart|Table)\s*\(?([S0-9]+(?:[\.\-][0-9]+)?[a-zA-Z]?)\b",
+        r"(\bFigure|\bFig\.?|\bScheme|\bChart|\bTable|图|表)\s*\(?(S?\d+(?:[.\-]\d+)?[a-z]?)(?![a-z0-9])",
         cap, re.IGNORECASE,
     )
     if m:
         matched, num = m.group(1).strip(), m.group(2).strip()
         low = matched.lower()
         prefix = ("Scheme" if "scheme" in low else
-                  "Table" if "table" in low else
+                  "Table" if "table" in low or low == "表" else
                   "Chart" if "chart" in low else "Fig")
     else:
         # 省略 Figure 单词的图注，如 "1.3 Schematic diagram ..."
-        lead = re.search(r"^([S0-9]+(?:[\.\-][0-9]+)?[a-zA-Z]?)\s+[A-Z]", cap)
+        lead = re.search(r"^(S?\d+(?:[.\-]\d+)?[a-zA-Z]?)\s+[A-Z]", cap)
         if lead:
             num = lead.group(1).strip()
             prefix = ("Scheme" if "scheme" in ftype.lower() else
                       "Table" if "table" in ftype.lower() else "Fig")
         else:
-            m_ft = re.search(r"([S0-9]+(?:[\.\-][0-9]+)?[a-zA-Z]?)", ftype)
+            m_ft = re.search(r"(S?[0-9]+(?:[\.\-][0-9]+)?[a-zA-Z]?)", ftype)
             if m_ft:
                 num = m_ft.group(1).strip()
                 prefix = ("Scheme" if "scheme" in ftype.lower() else
@@ -80,20 +78,20 @@ def extract_figure_identity(caption: str, figure_type: str = "") -> dict:
 
     base_num = re.sub(r"[a-zA-Z]$", "", num)  # 1a → 1
     escaped = re.escape(base_num)
-    if prefix in ("Scheme", "Table", "Chart"):
-        pattern = re.compile(
-            r"\b" + prefix + r"\s*\(?" + escaped + r"(?![0-9])([a-zA-Z]?)\b", re.IGNORECASE)
-    else:
-        pattern = re.compile(
-            r"\b(?:Fig(?:ure)?s?\.?|FIGS?\.?)\s*\(?" + escaped + r"(?![0-9])([a-zA-Z]?)\b",
-            re.IGNORECASE)
+    marker = {"Scheme": r"\bScheme", "Chart": r"\bChart", "Table": r"(?:\bTable|表)",
+              "Fig": r"(?:\bFig(?:ure)?s?\.?|图)"}[prefix]
+    pattern = re.compile(marker + r"\s*\(?" + escaped + r"([a-z]?)(?![a-z0-9]|[.]\d)", re.I)
 
     return {"prefix": prefix, "num": num, "base_num": base_num,
             "label": prefix + ". " + num, "pattern": pattern}
 
 
 def _split_sentences(text: str):
-    parts = re.split(r"([.。?!；;\n\r]{1,2})", text)
+    # Keep the period in Fig. 3 and decimal values intact.
+    text = re.sub(
+        r"\b(figs?)\.(?=\s*S?\d)", lambda m: m[1] + "․", text, flags=re.I)
+    parts = re.split(r"(\.(?=\s|$)|[。?!；;\n\r]{1,2})", text)
+    parts = [part.replace("․", ".") for part in parts]
     sentences = []
     for i in range(0, len(parts) - 1, 2):
         sentences.append(parts[i] + parts[i + 1])
@@ -122,26 +120,27 @@ def find_figure_mentions_in_paper(pdf_path: str, caption: str, figure_type: str 
         return []
     try:
         for page_idx in range(len(doc)):
-            text = doc[page_idx].get_text("text")
-            if not text:
-                continue
-            clean = normalize_academic_text(re.sub(r"[ \t]+", " ", text))
-            sentences = _split_sentences(clean)
-            for s_idx, sentence in enumerate(sentences):
+            # Keep columns and captions in separate PDF text blocks. Joining
+            # the whole page can turn a caption into the end of a body sentence.
+            sentences = []
+            for block in doc[page_idx].get_text("blocks"):
+                if block[6] != 0:
+                    continue
+                clean = normalize_academic_text(re.sub(r"\s+", " ", block[4])).strip()
+                if re.match(r"^(?:Fig(?:ure)?\.?|Scheme|Chart|Table|图|表)\s*S?\d+[a-z]?\s*[.:：]", clean, re.I):
+                    continue
+                sentences.extend(_split_sentences(clean))
+            for sentence in sentences:
                 stripped = sentence.strip()
                 if len(stripped) < 15:
                     continue
                 # 跳过图注自身（避免把图注当正文讨论）
-                if caption and len(caption) > 20 and caption[:30] in stripped:
+                if caption and re.sub(r"\s+", " ", caption).strip()[:30].casefold() in stripped.casefold():
                     continue
                 match = pattern.search(stripped)
                 if not match:
                     continue
                 ctx = stripped
-                if s_idx + 1 < len(sentences):
-                    nxt = sentences[s_idx + 1].strip()
-                    if 15 < len(nxt) < 300:
-                        ctx += " " + nxt
                 ctx = re.sub(r"(\w+)-\s+(\w+)", r"\1\2", ctx)  # 连字符折行
                 ctx = re.sub(r"\s+", " ", ctx).strip()
                 key = "%d:%s" % (page_idx + 1, ctx[:60])

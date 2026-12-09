@@ -104,7 +104,7 @@ async function detailHandler (ctx) {
     paper,
     pdfOk,
     loadAiSettings,
-    figureLocation: data.figureLocation,
+    figureLocation: data.figureLocation || (Number(params.get('pdfPage')) > 0 ? { page: Number(params.get('pdfPage')) } : null),
     signal,
     isStale,
     toast,
@@ -154,6 +154,7 @@ async function detailHandler (ctx) {
     later,
     cancelLater,
     showOverlay,
+    onWorkstation: tab => go('workstation', { ids: id, tab, figure: figureId, pdfPage: pdfMod.getOriginalPage() }),
     onExportPdf: () => summaryMod.exportSummaryAndChatPdf()
   })
 

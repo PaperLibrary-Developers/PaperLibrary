@@ -121,8 +121,8 @@ function deepHandler (ctx) {
   outlet.replaceChildren(h('div.content',
     h('div.page-head',
       h('div', { style: { display: 'grid', gap: '6px' } },
-        h('div', backBtn),
-        h('div', headTitle, headSub)),
+        ctx.embedded ? null : h('div', backBtn),
+        ctx.embedded ? h('div.deep-block-title', '研究问题、方法与证据') : h('div', headTitle, headSub)),
       h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, detailBtn, redoBtn)
     ),
     body
@@ -141,6 +141,7 @@ function deepHandler (ctx) {
       paper = null
       if (isStale()) return
       headSub.textContent = '读不到这条文献：' + err.message
+      if (ctx.embedded) body.replaceChildren(h('p.hint', headSub.textContent))
     }
     if (paper) {
       headTitle.textContent = '深度分析 · ' + truncate(paper.title || '', 60)
@@ -152,6 +153,7 @@ function deepHandler (ctx) {
 
   function renderAnalysis () {
     redoBtn.textContent = analysis ? '重新分析' : '开始分析'
+    redoBtn.hidden = !!ctx.embedded && !analysis
     redoBtn.disabled = running
     if (running) {
       body.replaceChildren(h('section.panel',

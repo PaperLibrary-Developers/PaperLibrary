@@ -20,6 +20,7 @@ import { timeline as timelineHandler } from './views/timeline.mjs'
 // 合并后新增的 3 个视图（图表画廊 / 横向对比 / 深度分析）
 import { figuresHandler } from './views/figures.mjs'
 import { compareHandler } from './views/compare.mjs'
+import { workstationHandler } from './views/workstation.mjs'
 import { deepHandler } from './views/deep.mjs'
 // 使用文档（新手手册）：纯静态页，放在侧栏最下方
 import { guideHandler } from './views/guide.mjs'
@@ -481,6 +482,7 @@ const { h, toast, debounce } = util
         }),
         navItem('年份时间线', '#/timeline', '⏱', null, activePath === '/timeline'),
         // 合并后新增：PaperLibrary 的三项能力（图表画廊 / 横向对比 / 深度分析）
+        navItem('文献工作站', '#/workstation', '◫', null, activePath === '/workstation'),
         navItem('图表画廊', '#/figures', '🖼', null, activePath === '/figures'),
         navItem('横向对比', '#/compare', '⇄', null, activePath === '/compare'),
         navItem('深度分析', '#/deep', '🔬', null, activePath === '/deep')
@@ -833,6 +835,7 @@ const { h, toast, debounce } = util
     // 合并后新增的 3 个视图：图表画廊、横向对比、单篇深度分析（/deep/:id 也走同一个处理器）
     add('/figures', figuresHandler)
     add('/compare', compareHandler)
+    add('/workstation', workstationHandler)
     add('/deep', deepHandler)
     add('/deep/:id', deepHandler)
     // 智能问答助手：每次进入都会拉一次概览（就绪状态 + 库藏统计）

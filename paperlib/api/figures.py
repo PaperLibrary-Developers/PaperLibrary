@@ -17,6 +17,7 @@ import os
 
 from paperlib.api.paper_scope import require_paper
 from paperlib.assets import paper_pdf_reference
+from paperlib.domain import figure_reading
 from paperlib.legacy import figures as legacy_figures
 from paperlib.legacy import lexicon
 from paperlib.util import clamp_int
@@ -167,6 +168,29 @@ def paper_figures(ctx):
         "paperId": paper.get("id"),
         "figures": [figure_item(row, data_dir) for row in rows],
     })
+
+
+def reading(ctx):
+    paper = require_paper(ctx)
+    if not paper:
+        return
+    row = ctx.services.db.repo.get_figure(paper["id"], ctx.params["figure"])
+    if not row:
+        return ctx.fail(404, "这张图已不存在，请重新选择。")
+    try:
+        if ctx.method == "POST":
+            opts, error = _read_options(ctx)
+            if error:
+                return ctx.fail(400, error)
+            result = figure_reading.generate(ctx.services, paper, row, opts.get("revision"))
+            return ctx.json(200, {"ok": True, "reading": result})
+        return ctx.json(200, {"ok": True, **figure_reading.preview(ctx.services, paper, row)})
+    except FileNotFoundError as exc:
+        return ctx.fail(404, str(exc))
+    except ValueError as exc:
+        return ctx.fail(400, str(exc))
+    except Exception as exc:
+        return ctx.fail(502, "解读失败：" + str(exc))
 
 
 def _read_options(ctx):

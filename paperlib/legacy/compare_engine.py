@@ -150,7 +150,7 @@ def _sentences(text):
     return [re.sub(r"\s+", " ", s).strip() for s in parts if s and len(s.strip()) >= 12]
 
 
-def _paper_blob(paper, full_text="", figures=None):
+def _paper_blob(paper, full_text="", figures=None, *, include_readings=False):
     """离线抽取的素材：题录 + 摘要 + 正文节选 + 图注。"""
     chunks = []
     for key in ("title", "abstract", "keywords", "summary", "notes"):
@@ -163,6 +163,8 @@ def _paper_blob(paper, full_text="", figures=None):
         caption = str(fig.get("caption") or "").strip()
         if caption:
             chunks.append(caption)
+        if include_readings and fig.get("saved_reading"):
+            chunks.append("已有 AI 解读（辅助线索，核对正文）：" + fig["saved_reading"])
     if full_text:
         chunks.append(str(full_text)[:MAX_LOCAL_TEXT])
     return "\n".join(chunks)
@@ -347,10 +349,13 @@ def run(services, papers, template_id):
 
     for paper in papers:
         full_text, figures = _load_extra(paper.get("id"), services)
-        blob = _paper_blob(paper, full_text, figures)
+        if figures:
+            from paperlib.domain.figure_reading import with_saved_readings
+            figures = with_saved_readings(services.db, paper, figures)
+        blob = _paper_blob(paper, full_text, figures, include_readings=True)
         values, usage = _extract_with_llm(services, paper, fields, blob)
         if values is None:
-            values = extract_local_values(blob, fields)
+            values = extract_local_values(_paper_blob(paper, full_text, figures), fields)
         else:
             mode = "llm"
             if usage:

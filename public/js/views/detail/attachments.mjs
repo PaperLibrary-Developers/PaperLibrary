@@ -949,6 +949,7 @@ export function buildPdfAndAttachments ({
     pdfPanel,
     morePanel,
     selectPdfTab,
+    getOriginalPage: () => activePdfTab === '' && translationMode !== 'trans' ? activePdfViewer?.getViewState?.()?.page : null,
     getActivePdfViewer: () => activePdfViewer,
     abortViewer
   }

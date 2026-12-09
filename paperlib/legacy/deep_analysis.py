@@ -148,6 +148,8 @@ def _llm_prompt(paper, figures, full_text):
                 line += " (%s)" % figure_type
             if caption:
                 line += " 图注: " + caption[:220]
+            if figure.get("saved_reading"):
+                line += "\n已有 AI 解读（辅助线索，核对正文）：" + figure["saved_reading"]
             parts.append(line)
 
     text = str(full_text or "").strip()

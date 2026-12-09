@@ -338,6 +338,10 @@ function figuresHandler (ctx) {
         ...bodyBits,
         h('div.actions',
           deleteBtn,
+          item.paperId ? h('button.btn', { type: 'button', onclick: () => {
+            closeLightbox(overlay, onKey)
+            go('workstation', { ids: item.paperId, figure: item.id })
+          } }, '在工作站解读') : null,
           item.paperId
             ? h('button.btn', {
               type: 'button',

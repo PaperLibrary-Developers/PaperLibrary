@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from paperlib.api.paper_scope import require_paper
 from paperlib.legacy import deep_analysis
+from paperlib.domain.figure_reading import with_saved_readings
 
 KIND = "deep"
 
@@ -50,7 +51,7 @@ def run_analysis(ctx):
     except Exception:  # noqa: BLE001
         full_text = ""
 
-    analysis = deep_analysis.run(services, paper, figures, full_text)
+    analysis = deep_analysis.run(services, paper, with_saved_readings(store, paper, figures), full_text)
     saved = True
     try:
         store.repo.save_analysis(paper_id, KIND, analysis)

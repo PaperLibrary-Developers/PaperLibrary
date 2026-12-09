@@ -28,7 +28,7 @@ function metaCell (key, value, options) {
 }
 
 export function buildDetailHeaderAndMeta ({
-  paper, pdfOk, signal, isStale, toast, confirm, later, cancelLater, showOverlay, onExportPdf
+  paper, pdfOk, signal, isStale, toast, confirm, later, cancelLater, showOverlay, onExportPdf, onWorkstation
 }) {
   const originalName = paper.endnote?.pdfName || paper.pdfFile
   /* ---------- 顶部 ---------- */
@@ -352,16 +352,17 @@ export function buildDetailHeaderAndMeta ({
           }
         }
       }, '📄 查看 PDF') : null,
+      h('button.btn.sm', { type: 'button', onclick: () => onWorkstation('figures') }, '◫ 文献工作站'),
       buildFigureButton(),
       h('button.btn.sm', {
         type: 'button',
         title: '把这篇带进横向对比，再挑其它文献一起比',
-        onclick: () => go('compare', { ids: [paper.id] })
+        onclick: () => onWorkstation('compare')
       }, '⇄ 对比'),
       h('button.btn.sm', {
         type: 'button',
         title: '22 字段深度分析 + 五维评分（结果存本地）',
-        onclick: () => go('deep/' + encodeURIComponent(paper.id))
+        onclick: () => onWorkstation('deep')
       }, '🔬 深度分析')
     )
   )
