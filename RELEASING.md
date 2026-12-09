@@ -248,3 +248,35 @@ SHA-256、zip 无 `data/`、含 `PaperLibrary.exe` 与匹配的 `version.json`�
 - 旧分支 `PaperLibrary`、`sci-lib-refactor/p0-safety-net` 与旧整理 tag 已按审计结论删除（R1）；
   GitHub 侧不可达对象缓存仍需 Support 清理，详见 `docs/update-p0-20261115/p0-05-audit.md`。
 - 仓库已公开可见；私有数据（data/、settings、私钥）不在任何资产中。
+
+## 6. GitHub Actions 手动一键发布
+
+在仓库 Actions → **PaperLibrary manual release** → **Run workflow** 选择 main，
+输入版本号（如 `2.2.1`）。首次建议不勾选 publish：执行完整 Windows 构建和
+安装/重启/回滚验收，并将试跑产物与更新说明放在该次 Actions 的 Artifacts / Summary。
+试跑使用临时测试签名密钥，**不推送 main、tag、Release，也不可将试跑清单用于正式更新**。
+
+### 一次性配置
+
+- 在 Settings → Environments 创建 `release`，部署分支限制为 main；可设置审批保护。
+- 在该环境的 Secrets 添加 `PAPERLIB_UPDATE_SIGNING_KEY`，值必须为**现有签名私钥 JSON 的 seed 字段**（32 字节 seed 的 Base64），不可生成新的密钥替换。不要把私钥放入仓库、日志或聊天。
+  已登录 GitHub CLI 的原 Windows 发布机可在 PowerShell 执行：
+
+      (Get-Content "$env:USERPROFILE\.paperlibrary\update-signing-key.json" -Raw | ConvertFrom-Json).seed | gh secret set PAPERLIB_UPDATE_SIGNING_KEY --env release --repo PaperLibrary-Developers/PaperLibrary
+
+  正式签名阶段会校验私钥是否对应客户端内置公钥；不符即停止。
+- 可选：在 Settings → Secrets and variables → Actions → Repository secrets 添加
+  `DEEPSEEK_API_KEY`。也可用环境 Secret 分别配置 release / release-preview。
+  Repository variable `DEEPSEEK_MODEL` 默认为 `deepseek-flash`。接口为官方 HTTPS
+  Chat Completions，只发送公开的 Git 提交标题与变更文件统计，不发送签名密钥、
+  用户文献或本地数据。API 不可用则使用本地提交摘要；填写 notes 可覆盖自动说明。
+- 正式发布需要仓库允许 Actions 的 GITHUB_TOKEN 写入 contents（包括 main 的版本号提交和 tag）。
+  若 main 分支保护禁止此操作，流程会停止；不要为了绕过保护而关闭安全策略。
+
+### 正式发布
+
+试跑验收无误后，再次运行同一 workflow 并勾选 publish。流程重新验证确切的
+版本提交、ZIP 和安装器（不是复用试跑的测试清单）；生成说明、签名、校验 SHA-256；
+确保 main 在构建期间未变化、新 tag 未占用，然后提交版本号、推送 tag、创建 Release，
+并匿名下载真实线上资产核验。重复版本、降版本、签名不匹配以及任何验收失败均停止。
+若 tag/Release 已创建但后续网络校验失败，请核对仓库现场，不要盲目再次触发或覆盖 tag。
