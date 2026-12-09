@@ -35,7 +35,12 @@ ws.addEventListener('message', event => {
   if (msg.error) item.reject(new Error(JSON.stringify(msg.error)))
   else item.resolve(msg.result)
 })
+ws.addEventListener('close', () => {
+  for (const { reject } of pending.values()) reject(new Error('client closed'))
+  pending.clear()
+})
 function send (method, params = {}) {
+  if (ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error('client closed'))
   const id = nextId++
   ws.send(JSON.stringify({ id, method, params }))
   return new Promise((resolve, reject) => pending.set(id, { resolve, reject }))
@@ -62,18 +67,23 @@ if (mockApply) {
   await send('Page.reload', { ignoreCache: true })
   await new Promise(resolve => setTimeout(resolve, 1000))
 }
-await evaluate("location.hash = '#/settings'")
+await evaluate("location.hash = '#/settings?panel=about'")
 await new Promise(resolve => setTimeout(resolve, 600))
 await evaluate("(function(){var e=document.querySelector('#update-check-status');if(e)e.scrollIntoView({block:'center'});return true;})()")
 await new Promise(resolve => setTimeout(resolve, 300))
 await shot('01-before-click.png')
 
-const clicked = await evaluate("(function(){var b=document.querySelector('#update-install-btn');if(!b)return 'no-install-button';b.click();return 'clicked';})()")
+const clicked = await evaluate("(function(){var b=document.querySelector('#update-install-btn');if(!b||!b.getClientRects().length||b.disabled)throw Error('restart control not visible or enabled');b.click();return 'clicked';})()")
 console.log('install button: ' + clicked)
 await new Promise(resolve => setTimeout(resolve, 1200))
-const status = await evaluate("(function(){var e=document.querySelector('#update-check-status');return e?e.textContent:'';})()")
-console.log('status: ' + status)
-await evaluate("(function(){var e=document.querySelector('#update-check-status');if(e)e.scrollIntoView({block:'center'});return true;})()")
-await new Promise(resolve => setTimeout(resolve, 200))
-await shot('02-after-restart-request.png')
+try {
+  const status = await evaluate("(function(){var e=document.querySelector('#update-check-status');return e?e.textContent:'';})()")
+  console.log('status: ' + status)
+  await evaluate("(function(){var e=document.querySelector('#update-check-status');if(e)e.scrollIntoView({block:'center'});return true;})()")
+  await new Promise(resolve => setTimeout(resolve, 200))
+  await shot('02-after-restart-request.png')
+} catch (err) {
+  if (err.message !== 'client closed') throw err
+  console.log('client closed after restart request; verify the new app version separately')
+}
 ws.close()
