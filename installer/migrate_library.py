@@ -18,11 +18,25 @@ def linked(path):
                                               & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def database_parts(source):
+    """Stamp the closed DB and its recovery logs; SQLite may rebuild -shm locally."""
+    found = {}
+    for name in ("library.db", "library.db-wal", "library.db-journal"):
+        path = source / name
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            if name == "library.db":
+                raise
+            continue
+        if not stat.S_ISREG(info.st_mode) or linked(path):
+            raise ValueError("Expected an ordinary SQLite file: " + name)
+        found[name] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return found
+
+
 def migrate(source, dest):
     source, dest = Path(source).resolve(strict=True), Path(dest).resolve()
-    db = source / "library.db"
-    if not db.is_file() or linked(db):
-        raise ValueError("Choose the data folder containing library.db")
     if dest.exists() or dest.is_relative_to(source) or source.is_relative_to(dest):
         raise ValueError("An existing or overlapping library cannot be overwritten")
 
@@ -36,12 +50,19 @@ def migrate(source, dest):
     # Same volume, publish only after the complete copy and database check succeed.
     with tempfile.TemporaryDirectory(prefix=".library-import-", dir=dest.parent) as tmp:
         copied = Path(tmp) / "data"
+        parts = database_parts(source)
         shutil.copytree(source, copied, ignore=ignore)
-        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as src, \
-                closing(sqlite3.connect(copied / "library.db")) as dst:
-            src.backup(dst)
+        # Do not open the source with SQLite: even mode=ro can create -wal and
+        # -shm in a closed WAL library. Recover a private, writable copy instead.
+        for name in parts:
+            shutil.copyfile(source / name, copied / name)
+        if database_parts(source) != parts:
+            raise ValueError("The source library changed; close PaperLibrary and retry")
+        with closing(sqlite3.connect(copied / "library.db")) as dst:
             if dst.execute("PRAGMA quick_check").fetchone() != ("ok",):
                 raise ValueError("Database integrity check failed")
+            if not dst.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='papers'").fetchone():
+                raise ValueError("Not a PaperLibrary database")
         os.rename(copied, dest)
 
 

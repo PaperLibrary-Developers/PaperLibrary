@@ -47,22 +47,23 @@ def verify_library(data):
         store.repo.close()
 
 
-def run(cmd, cwd=None):
+def run(cmd, cwd=None, *, check=True):
     cmd = list(cmd)
     if "/VERYSILENT" in cmd and not Path(cmd[0]).name.startswith("unins"):
         with tempfile.TemporaryDirectory() as logs:
             log = Path(logs) / "setup.log"
             proc = subprocess.run(cmd + ["/LOG=" + str(log)], cwd=cwd, timeout=200,
                                   creationflags=subprocess.CREATE_NO_WINDOW)
-            if proc.returncode and log.exists():
+            if check and proc.returncode and log.exists():
                 lines = log.read_text("utf-8-sig", errors="replace").splitlines()
                 print("\n".join(lines[:32]))
                 for i, line in enumerate(lines):
                     if "Exception message:" in line:
                         print("\n".join(lines[i:i + 8]))
-            proc.check_returncode()
+            if check:
+                proc.check_returncode()
             return proc
-    return subprocess.run(cmd, cwd=cwd, check=True, timeout=200, creationflags=subprocess.CREATE_NO_WINDOW)
+    return subprocess.run(cmd, cwd=cwd, check=check, timeout=200, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def smoke(old_setup, new_zip, new_setup):
@@ -99,6 +100,16 @@ def smoke(old_setup, new_zip, new_setup):
                 time.sleep(.1)
             require(not registered() and not link.exists() and not exe.exists(), "uninstall did not complete")
         try:
+            # A corrupt DB passes the wizard's file-exists check but must fail
+            # before Setup registers the app or leaves a launcher blocking retries.
+            invalid = work / "损坏的库"
+            invalid.mkdir()
+            (invalid / "library.db").write_bytes(b"not a database")
+            failed = run([str(new_setup), *flags, "/LIBRARY=" + str(invalid)], check=False)
+            require(failed.returncode != 0, "invalid library was reported as installed")
+            require(not registered() and not link.exists() and not (app / "PaperLibrary.exe").exists()
+                    and not data.exists(), "failed migration left a half-installed application")
+            require((invalid / "library.db").read_bytes() == b"not a database", "failure changed source")
             run([str(old_setup), *flags, "/LIBRARY=" + str(old)])
             require(link.is_file() and registered(), "missing Start menu link or uninstall entry")
             verify_library(data)

@@ -67,8 +67,8 @@ StatusUninstalling=正在卸载 %1…
 Name: desktopicon; Description: "创建桌面快捷方式"; Flags: unchecked
 
 [Files]
+Source: "migrate_library.py"; Flags: dontcopy
 Source: "{#SourceDir}\*"; DestDir: "{app}\program"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "migrate_library.py"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
 Name: "{group}\PaperLibrary"; Filename: "{app}\program\PaperLibrary.exe"; WorkingDir: "{app}\program"
@@ -134,6 +134,8 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var Code: Integer;
+    TempPython: String;
 begin
   Result := '';
   if FileExists(ExpandConstant('{app}\program\PaperLibrary.exe')) then
@@ -144,16 +146,21 @@ begin
     if not FileExists(AddBackslash(LibraryPage.Values[0]) + 'library.db') then
       Result := '请选择包含 library.db 的 data 文件夹。'
     else if DirExists(TargetData) then
-      Result := '目标位置已有文献库，不能覆盖。请返回并选择「使用安装版文献库」。';
+      Result := '目标位置已有文献库，不能覆盖。请返回并选择「使用安装版文献库」。'
+    else try
+      { ssPostInstall is too late to fail the installation. Extract the existing
+        payload interpreter only for imports; no second runtime in the EXE. }
+      ExtractTemporaryFile('migrate_library.py');
+      ExtractTemporaryFiles('{app}\program\runtime\portable\*');
+      TempPython := ExpandConstant('{tmp}\') + '{app}\program\runtime\portable\python.exe';
+      if not ForceDirectories(ExtractFileDir(TargetData)) then
+        Result := '无法创建文献库目标目录。'
+      else if not Exec(TempPython,
+        '-I -B "' + ExpandConstant('{tmp}\migrate_library.py') + '" "' + LibraryPage.Values[0] + '" "' + TargetData + '"',
+        ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+        Result := '旧文献库复制失败，未安装。请关闭旧程序，检查文献库、可用空间及目录链接后重试。原库保留在原处。';
+    except
+      Result := '无法准备文献库导入，未安装：' + GetExceptionMessage;
+    end;
   end;
-end;
-
-procedure CurStepChanged(Step: TSetupStep);
-var Code: Integer;
-begin
-  if (Step = ssPostInstall) and (ModePage.SelectedValueIndex = 1) then
-    if not Exec(ExpandConstant('{app}\program\runtime\portable\python.exe'),
-      '-B "' + ExpandConstant('{tmp}\migrate_library.py') + '" "' + LibraryPage.Values[0] + '" "' + TargetData + '"',
-      '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-      RaiseException('旧文献库复制失败。请检查空间、关闭旧程序并确认库中没有目录链接。原库保留在原处。');
 end;
