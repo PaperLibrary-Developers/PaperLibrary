@@ -29,6 +29,15 @@ export function autoDownloadEnabled (prefs) {
   return !!(prefs && prefs.updateAutoDownload === true)
 }
 
+// A migrated library keeps prefs.json but starts with a fresh WebView profile.
+export function missingUpdatePrefs (local, saved) {
+  const fields = { updateAutoCheck: 'boolean', updateAutoDownload: 'boolean',
+    updateLastCheckAt: 'number', updateSkippedVersion: 'string' }
+  return Object.fromEntries(Object.entries(fields).filter(([name, type]) =>
+    local[name] === undefined && typeof saved[name] === type
+  ).map(([name]) => [name, saved[name]]))
+}
+
 /** 启动后首次检查的延迟（10–30 秒，含端点） */
 export function startupDelay (random) {
   const r = typeof random === 'function' ? random() : Math.random()

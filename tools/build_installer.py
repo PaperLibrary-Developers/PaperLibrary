@@ -40,7 +40,10 @@ def build(archive, out, version, min_windows):
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp, zipfile.ZipFile(archive) as z:
-        staging.inspect_entries(z.infolist())
+        try:
+            staging.inspect_entries(z.infolist())
+        except staging.StagingError as exc:
+            raise ValueError(str(exc)) from exc
         for name in z.namelist():
             parts = name.replace("\\", "/").split("/")
             if parts[0].casefold() == "data" or any(

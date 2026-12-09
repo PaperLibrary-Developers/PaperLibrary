@@ -29,7 +29,7 @@ import { copilotHandler } from './views/copilot.mjs'
 // 文件夹分类：侧栏树、导入选目录、管理器共用的组件
 import * as foldersUi from './folders.mjs'
 import { collectionSidebar } from './endnote.mjs'
-import { autoCheckEnabled, autoDownloadEnabled, createAutoChecker } from './update-auto.mjs'
+import { autoCheckEnabled, autoDownloadEnabled, createAutoChecker, missingUpdatePrefs } from './update-auto.mjs'
 import { mountUpdateNotice } from './update-notice.mjs'
 import { maybeShowStartupNotice } from './notice.mjs'
 import { maybePromptApiKey } from './api-key-hint.mjs'
@@ -891,18 +891,18 @@ const { h, toast, debounce } = util
     const initialPalette = state.prefs.glassPalette
     const prefsReady = api.getPrefs().then(res => {
       const server = res.prefs || {}
-      const appearance = {}
+      const restored = missingUpdatePrefs(state.prefs, server)
       if (state.prefs.theme === initialTheme && (server.theme === 'paper' || server.theme === 'night')) {
-        appearance.theme = server.theme
+        restored.theme = server.theme
       }
       if (state.prefs.skin === initialSkin && (server.skin === 'classic' || server.skin === 'glass')) {
-        appearance.skin = server.skin
+        restored.skin = server.skin
       }
       if (state.prefs.glassPalette === initialPalette && isGlassPalette(server.glassPalette)) {
-        appearance.glassPalette = server.glassPalette
+        restored.glassPalette = server.glassPalette
       }
-      if (Object.keys(appearance).length) {
-        patch({ prefs: appearance })
+      if (Object.keys(restored).length) {
+        patch({ prefs: restored })
         persistPrefs()
       }
       if (typeof server.noticeDismissedId === 'string' && server.noticeDismissedId !== state.prefs.noticeDismissedId) {
@@ -954,7 +954,7 @@ const { h, toast, debounce } = util
     })
     // 暴露给验收脚本/排错（不参与业务逻辑）
     window.__paperUpdateAuto = autoChecker
-    autoChecker.start()
+    prefsReady.then(() => autoChecker.start())
     document.addEventListener('update:auto-changed', ev => {
       autoChecker.setEnabled(!!(ev && ev.detail && ev.detail.enabled))
     })

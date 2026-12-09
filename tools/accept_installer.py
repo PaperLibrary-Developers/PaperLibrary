@@ -132,7 +132,8 @@ def smoke(old_setup, new_zip, new_setup):
             uninstall()
             verify_library(old)
             verify_library(data)
-            print(f"PASS: installed {old_version}, imported PDF + SQLite, updated to {new_version}, "
+            transition = f", updated to {new_version}" if test_update else ""
+            print(f"PASS: installed {old_version}, imported PDF + SQLite{transition}, "
                   "uninstalled, reinstalled with retained data, uninstalled again")
         finally:
             if registered() and list((install / "maintenance").glob("unins*.exe")):

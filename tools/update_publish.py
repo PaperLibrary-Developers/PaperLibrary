@@ -34,12 +34,14 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools import build_installer  # noqa: E402
 from paperlib.update import ed25519, keys, manifest, release, signing  # noqa: E402
 from paperlib.version import (VersionError,  # noqa: E402
                               load as load_version, ui_label, validate as validate_version)
@@ -215,6 +217,8 @@ def require_clean_tree():
 
 def publish(tag: str, assets, notes_file: str, pubkey_b64: str):
     log("发布：tag=%s（需要工作区干净、tag 不存在）" % tag)
+    notes = Path(notes_file).read_text(encoding="utf-8-sig") if notes_file else "PaperLibrary %s HELIX" % tag
+    cta = "[下载 Windows 安装版](%s)" % release.release_asset_url(tag, build_installer.NAME)
     require_clean_tree()
     reason = tag_exists(tag)
     if reason:
@@ -236,16 +240,15 @@ def publish(tag: str, assets, notes_file: str, pubkey_b64: str):
         raise PublishError("推送 tag 失败：" + ((proc.stderr or proc.stdout or ""))[-400:])
     cmd = ["gh", "release", "create", tag] + [str(item) for item in assets]
     cmd += ["--title", "PaperLibrary %s HELIX" % tag]
-    if notes_file:
-        cmd += ["--notes-file", notes_file]
-    else:
-        cmd += ["--notes", "PaperLibrary %s HELIX" % tag]
-    proc = run(cmd, timeout=900)
+    with tempfile.TemporaryDirectory() as temp:
+        body = Path(temp) / "notes.md"
+        body.write_text(cta + "\n\n" + notes, encoding="utf-8")
+        proc = run(cmd + ["--notes-file", str(body)], timeout=900)
     if proc.returncode != 0:
         raise PublishError("创建 GitHub Release 失败：" + ((proc.stderr or proc.stdout or ""))[-800:])
     log("Release 已创建；开始发布后校验（稳定地址 + 真实下载）")
     verify = [sys.executable, "tools/verify_release.py", "--manifest", str(assets[1]),
-              "--latest", "--download"]
+              "--latest", "--download", "--installer-path", str(next(path for path in assets if path.name == build_installer.NAME))]
     if pubkey_b64:
         verify += ["--pubkey", pubkey_b64]
     proc = run(verify, timeout=1800)
@@ -260,6 +263,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="发布流程编排（构建/签名/上传/校验）")
     parser.add_argument("--set-version", default="", help="先写入 version.json（x.y.z）")
     parser.add_argument("--zip", default="", help="复用已有 zip（跳过构建与打包）")
+    parser.add_argument("--portable-only", action="store_true", help="仅本地校验便携包，不生成安装器")
     parser.add_argument("--build", action="store_true", help="构建（默认行为；显式写出便于阅读）")
     parser.add_argument("--no-build", action="store_true", help="不构建（配合 --zip 使用）")
     parser.add_argument("--skip-tests", action="store_true")
@@ -294,6 +298,14 @@ def main(argv=None):
         if not TAG_RE.match(tag):
             raise PublishError("version.json 的 tag 非法：" + tag)
 
+        if args.publish:
+            if not args.yes:
+                raise PublishError("--publish 需要同时给 --yes 确认")
+            if args.portable_only:
+                raise PublishError("公开发布需要 Windows 安装器，不能使用 --portable-only")
+            if (run(["git", "tag", "-l", tag]).stdout or "").strip():
+                raise PublishError("本地已存在 tag " + tag)
+
         out_dir = (ROOT / args.out).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         asset_name = release.asset_name(tag)
@@ -325,7 +337,11 @@ def main(argv=None):
         log("清单已签名并写入：" + display_path(manifest_path)
             + "（keyId=%s）" % signing.key_id(expected_public))
 
-        sums = write_sums(out_dir, [zip_path, manifest_path])
+        assets = [zip_path, manifest_path]
+        setup = None
+        if not args.portable_only:
+            setup = build_installer.build(zip_path, out_dir, version_info["version"], args.min_windows)
+        sums = write_sums(out_dir, assets + ([setup] if setup else []))
         record = {
             "publishedAt": manifest_data["publishedAt"],
             "product": version_info["product"],
@@ -339,6 +355,9 @@ def main(argv=None):
             "commit": (run(["git", "rev-parse", "HEAD"]).stdout or "").strip(),
             "publish": bool(args.publish),
         }
+        if setup:
+            record["installer"] = {"name": setup.name, "size": setup.stat().st_size, "sha256": sha256_file(setup)}
+            log("  installer " + str(setup.name))
         record_path = out_dir / ("release-%s.json" % tag)
         record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n",
                                encoding="utf-8")
@@ -354,11 +373,9 @@ def main(argv=None):
             log("  python tools/update_publish.py --zip %s --min-windows %s --publish --yes"
                 % (zip_path, args.min_windows))
             return 0
-        if not args.yes:
-            raise PublishError("--publish 需要同时给 --yes 确认")
-        publish(tag, [zip_path, manifest_path, sums, record_path], args.notes_file, args.pubkey)
+        publish(tag, assets + [sums, record_path, setup], args.notes_file, args.pubkey)
         return 0
-    except PublishError as exc:
+    except (PublishError, OSError, subprocess.CalledProcessError) as exc:
         log("失败：" + str(exc))
         return 1
     except (manifest.ManifestError, signing.SigningError, VersionError, ValueError) as exc:

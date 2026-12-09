@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,7 +112,7 @@ class PublishCliTest(unittest.TestCase):
                               errors="replace", cwd=str(ROOT), env=env, timeout=180)
 
     def base_args(self):
-        return ["--zip", str(self.zip), "--no-build", "--skip-tests", "--out", str(self.out),
+        return ["--zip", str(self.zip), "--portable-only", "--no-build", "--skip-tests", "--out", str(self.out),
                 "--key", str(self.key), "--pubkey", self.pubkey,
                 "--min-windows", "10.0.17763"]
 
@@ -127,6 +128,21 @@ class PublishCliTest(unittest.TestCase):
         self.assertIn("发布校验通过", proc.stdout)
         data = manifest.load_file(self.out / "update-manifest.json")
         signing.verify_manifest(data, TEST_PUBLIC)
+
+    def test_installer_is_recorded_without_changing_update_manifest(self):
+        args = self.base_args()
+        args.remove("--portable-only")
+        def build(archive, out, version, minimum):
+            self.assertEqual((archive.name, version, minimum), (ASSET, VERSION, "10.0.17763"))
+            setup = out / update_publish.build_installer.NAME
+            setup.write_bytes(b"installer fixture")
+            return setup
+        with patch.object(update_publish.build_installer, "build", side_effect=build):
+            self.assertEqual(update_publish.main(args), 0)
+        record = json.loads((self.out / ("release-%s.json" % TAG)).read_text("utf-8"))
+        self.assertEqual(record["installer"]["sha256"], update_publish.sha256_file(self.out / "PaperLibrary-Setup.exe"))
+        self.assertIn("  PaperLibrary-Setup.exe", (self.out / "SHA256SUMS").read_text("utf-8"))
+        self.assertEqual(set(manifest.load_file(self.out / "update-manifest.json")["assets"]), {"full"})
 
     def test_rejects_zip_with_data_directory(self):
         bad = make_zip(self.dir / "bad.zip", extra={"data/library.json": b"{}"})
@@ -154,6 +170,7 @@ class PublishCliTest(unittest.TestCase):
         if not LOCAL_TAG_EXISTS:
             self.skipTest("本版本 tag 尚未创建：跳过「拒绝已存在 tag」分支，避免真实发布")
         args = self.base_args() + ["--publish", "--yes"]
+        args.remove("--portable-only")
         proc = self.run_tool(*args)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("tag", proc.stdout + proc.stderr)
