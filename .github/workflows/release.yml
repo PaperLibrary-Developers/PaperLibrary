@@ -161,4 +161,4 @@ jobs:
           CHECK_STATUS: ${{ job.status }}
           CHECK_MODE: ${{ inputs.publish && 'publish' || 'preview' }}
           CHECK_VERSION: ${{ inputs.version }}
-        run: python -X utf8 -B tools/windows_check_summary.py
+        run: python -X utf8 -B .github/scripts/windows_check_summary.py

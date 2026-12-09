@@ -77,4 +77,4 @@ jobs:
           CHECK_STEPS: ${{ toJSON(steps) }}
           CHECK_STATUS: ${{ job.status }}
           CHECK_MODE: ci
-        run: python -X utf8 -B tools/windows_check_summary.py
+        run: python -X utf8 -B .github/scripts/windows_check_summary.py

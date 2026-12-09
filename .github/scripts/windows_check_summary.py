@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 STATUS = {
     "success": "✅ 通过", "failure": "❌ 失败", "skipped": "⏭️ 跳过", "cancelled": "⏹️ 已取消",
 }
