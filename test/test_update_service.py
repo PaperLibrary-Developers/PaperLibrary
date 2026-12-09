@@ -164,6 +164,33 @@ class ServiceDownloadTest(unittest.TestCase):
         self.assertFalse(third.get("started"))
         self.assertEqual(downloader.calls, 1, "ready 后重复调用不应重新下载")
 
+    def test_newer_failed_download_does_not_offer_previous_ready_payload(self):
+        downloader = FakeDownloader(self.zip)
+        svc = self.make_service(downloader)
+        svc.start_download()
+        self.assertTrue(svc.wait_idle(10))
+        self.assertEqual(svc.snapshot()["stagingVersion"], "1.7.1")
+
+        downloader.zip_bytes = make_zip("1.8.0")
+        self.raw = signed_manifest("1.8.0", downloader.zip_bytes)
+        downloader.fail_times = 2  # First transfer of 1.8.0 fails.
+        svc.start_download()
+        self.assertTrue(svc.wait_idle(10))
+        failed = svc.snapshot()
+        self.assertEqual((failed["phase"], failed["version"], failed["code"]),
+                         ("failed", "1.8.0", "network"))
+        self.assertFalse(failed["ready"])
+        self.assertFalse(failed["stagingVersion"])
+        self.assertFalse(failed["stagingPath"])
+        with self.assertRaises(service_mod.UpdateServiceError):
+            svc.apply()
+        self.assertFalse(svc.store.apply_path.exists())
+
+        svc.start_download()
+        self.assertTrue(svc.wait_idle(10))
+        self.assertEqual(svc.snapshot()["stagingVersion"], "1.8.0")
+        self.assertEqual(svc.apply()["apply"]["version"], "1.8.0")
+
     def test_failure_then_retry(self):
         downloader = FakeDownloader(self.zip, fail_times=1)
         svc = self.make_service(downloader)
