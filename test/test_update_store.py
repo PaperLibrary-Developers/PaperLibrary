@@ -78,6 +78,22 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(versions, ["1.7.1"], "阶段 2A 策略：只保留当前目标版本")
         self.assertTrue(paths.root.is_dir())
 
+    def test_new_download_preserves_program_rollback_and_unmanaged_directories(self):
+        backups = self.store.updates_dir / "backups" / "app-1.6.0"
+        backups.mkdir(parents=True)
+        old_exe = backups / "PaperLibrary.exe"
+        old_exe.write_bytes(b"previous program")
+        reports = self.store.updates_dir / "support" / "update.txt"
+        reports.parent.mkdir()
+        reports.write_bytes(b"diagnostics")
+        previous = self.store.prepare("1.7.1", prune=False)
+        previous.package.write_bytes(b"old download")
+        self.store.prepare("1.8.0")
+        self.assertTrue(old_exe.is_file(), "downloading must not delete the helper's rollback copy")
+        self.assertEqual(old_exe.read_bytes(), b"previous program")
+        self.assertEqual(reports.read_bytes(), b"diagnostics")
+        self.assertFalse(previous.root.exists())
+
     def test_old_part_is_not_reused_after_prepare(self):
         paths = self.store.prepare("1.7.1")
         paths.part.write_bytes(b"stale bytes")
