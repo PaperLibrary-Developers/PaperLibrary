@@ -79,8 +79,10 @@ await shot('03-ready.png')
 
 await evaluate("(function(){var b=document.querySelector('#update-install-btn');if(b)b.click();return true;})()")
 await new Promise(r => setTimeout(r, 600))
-await shot('04-confirm.png')
-const confirmed = await evaluate("(function(){var bs=Array.from(document.querySelectorAll('button'));var b=bs.find(function(x){return (x.textContent||'').indexOf('立即安装并关闭')>=0;});if(!b)return 'no-confirm';b.click();return 'confirmed';})()")
+// Older releases have a second confirmation. New clients may already have closed.
+let confirmed
+try { confirmed = await evaluate("(function(){var bs=Array.from(document.querySelectorAll('button'));var b=bs.find(function(x){return (x.textContent||'').indexOf('立即安装并关闭')>=0;});if(!b)return 'no-confirm';b.click();return 'confirmed';})()")
+} catch { confirmed = 'client closed' }
 console.log('confirm: ' + confirmed)
 await new Promise(r => setTimeout(r, 900))
 try { await shot('05-closing.png') } catch (err) { console.log('closing screenshot skipped: ' + err.message) }

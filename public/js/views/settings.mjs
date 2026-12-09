@@ -6,7 +6,8 @@ import { notifyChanged as refreshFolders, parentOf } from '../folders.mjs'
 import { getState } from '../state/store.mjs'
 import { go, refreshMeta, render, savePrefs } from '../shell/app-api.mjs'
 import { autoCheckEnabled, autoDownloadEnabled } from '../update-auto.mjs'
-import { isWebViewHost, requestInstall, fallbackInstallMessage } from '../update-install.mjs'
+import { restartUpdate, restartHint } from '../update-notice.mjs'
+import { isWebViewHost, fallbackInstallMessage } from '../update-install.mjs'
 import { fetchNotice, openNoticeModal } from '../notice.mjs'
 import { createAiModelsSection } from './settings-ai-models.mjs'
 import { endNoteSettings } from '../endnote.mjs'
@@ -1238,7 +1239,6 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
     const updateActions = h('div.update-actions', { id: 'update-actions' })
     let checkRunning = false
     let pollTimer = null
-    let readyInfo = null
     let installing = false
 
     const updateRow = (label, value) => h('div.update-line',
@@ -1284,7 +1284,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       type: 'button',
       onclick: () => {
         stopStatusPoll()
-        setUpdateStatus('已稍后：更新任务在后台继续，下次打开设置页可查看进度', '')
+        setUpdateStatus('可以继续使用。稍后可在这里查看更新。', '')
         showUpdateActions(h('button.btn.sm.ghost', {
           id: 'update-resume-btn',
           type: 'button',
@@ -1303,52 +1303,16 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       id: 'update-install-btn',
       type: 'button',
       onclick: () => prepareInstall()
-    }, '立即安装')
+    }, '重启并更新')
 
     async function prepareInstall () {
       if (installing) return
-      const version = readyInfo && readyInfo.version ? readyInfo.version : ''
-      const tag = version ? 'v' + version : ''
-      const accepted = await confirmDialog({
-        title: '立即安装 ' + (tag || ''),
-        body: h('div', { style: { display: 'grid', gap: '8px', fontSize: '13.5px' } },
-          h('div', '点击「立即安装」后，应用会立即关闭并安装新版本，安装完成后自动重新打开。'),
-          h('div', '文献库数据（data/）会保留，不会随更新删除。'),
-          h('div', '正在进行中的 AI 请求会被中断，请等它完成或稍后再试。'),
-          h('div.hint', '不会静默安装：点「稍后」可以保持当前版本，什么都不改。')
-        ),
-        okText: '立即安装并关闭',
-        cancelText: '稍后'
-      })
-      if (!accepted) {
-        setUpdateStatus('已取消安装，保持当前版本', '')
-        return
-      }
       installing = true
       updateInstallBtn.disabled = true
-      setUpdateStatus('正在准备安装…', 'loading')
-      showUpdateActions()
-      let appliedVersion = version
-      let appliedTag = tag
+      setUpdateStatus('正在准备重启…', 'loading')
       try {
-        const res = await api.applyUpdate()
-        const applied = res && res.apply ? res.apply : {}
-        if (applied.version) {
-          appliedVersion = applied.version
-          appliedTag = 'v' + applied.version
-        }
-        if (!isWebViewHost()) {
-          installing = false
-          updateInstallBtn.disabled = false
-          setUpdateStatus('安装包已准备好' + (appliedTag ? '：' + appliedTag : '') +
-            '。' + fallbackInstallMessage(), '')
-          showUpdateActions(updateLaterBtn)
-          return
-        }
-        setUpdateStatus('正在请求启动器安装' + (appliedTag ? ' ' + appliedTag : '') + '…', 'loading')
-        await requestInstall({ version: appliedVersion })
-        setUpdateStatus('正在关闭并安装' + (appliedTag ? ' ' + appliedTag : '') +
-          '…（数据保留，完成后自动重新打开）', 'ok')
+        await restartUpdate()
+        setUpdateStatus('正在关闭应用，更新后会自动打开。', 'ok')
         showUpdateActions()
       } catch (err) {
         installing = false
@@ -1413,7 +1377,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
         case 'verified': return '校验完成，准备解压…'
         case 'extracting': return '正在解压并检查更新包…'
         case 'ready': return '更新已准备好：' + (snapshot.stagingVersion || snapshot.version) +
-          '（点击「立即安装」）'
+          (isWebViewHost() ? '。' + restartHint : '。' + fallbackInstallMessage())
         case 'failed': return '下载/校验失败：' + (snapshot.error || snapshot.code || '未知错误')
         case 'cancelled': return '已取消下载（临时文件已清理）'
         case 'idle': return '尚未检查'
@@ -1430,7 +1394,6 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       else if (['checking', 'downloading', 'verifying', 'verified', 'extracting'].includes(phase)) kind = 'loading'
       setUpdateStatus(phaseText(snapshot), kind)
       if (phase === 'ready') {
-        readyInfo = { version: snapshot.stagingVersion || snapshot.version || '' }
         updateLatest.replaceChildren(
           updateRow('待安装版本', snapshot.stagingVersion || snapshot.version),
           updateRow('当前版本', currentVersion && currentVersion.tag ? currentVersion.tag : '—')
@@ -1444,7 +1407,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       }
       const running = ['checking', 'downloading', 'verifying', 'verified', 'extracting'].includes(phase)
       if (running) showUpdateActions(updateCancelBtn, updateLaterBtn)
-      else if (phase === 'ready') showUpdateActions(updateInstallBtn, updateLaterBtn)
+      else if (phase === 'ready') showUpdateActions(isWebViewHost() && updateInstallBtn, updateLaterBtn)
       else if (phase === 'failed') showUpdateActions(updateRetryBtn, updateLaterBtn)
       else if (phase === 'cancelled') showUpdateActions()
     }
@@ -1501,6 +1464,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       showUpdateActions(h('button.btn.sm.ghost', { type: 'button', disabled: true }, '启动中…'))
       try {
         const snapshot = await api.startUpdateDownload()
+        document.dispatchEvent(new CustomEvent('update:download-started', { detail: snapshot }))
         renderStatus(snapshot)
         startStatusPoll()
       } catch (err) {
@@ -1530,7 +1494,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
         const on = !!ev.target.checked
         savePrefs({ updateAutoCheck: on }, { silent: true })
         document.dispatchEvent(new CustomEvent('update:auto-changed', { detail: { enabled: on } }))
-        toast(on ? '已开启自动检查（只通知，不下载）' : '已关闭自动检查')
+        toast(on ? '已开启自动检查更新' : '已关闭自动检查')
       }
     })
     const autoDownloadOn = autoDownloadEnabled(state.prefs)
@@ -1541,7 +1505,7 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       onchange: ev => {
         const on = !!ev.target.checked
         savePrefs({ updateAutoDownload: on }, { silent: true })
-        toast(on ? '已开启自动下载：发现新版本后自动下载，仍需手动点击立即安装'
+        toast(on ? '已开启自动下载：发现新版本后自动下载，仍需手动点击重启并更新'
           : '已关闭自动下载')
       }
     })
@@ -1600,18 +1564,19 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
         updateActions,
         skippedBox,
         h('label.update-auto', autoToggle,
-          h('span', '启动后自动检查更新（只通知，不下载）')),
+          h('span', '启动后自动检查更新')),
         h('label.update-auto', autoDownloadToggle,
-          h('span', '自动下载更新（默认关；下载后仍需点击立即安装）')),
+          h('span', '自动下载更新（默认关；下载后仍需点击重启并更新）')),
         h('div.hint',
-          '自动检查默认开启（只通知，不下载）：启动约 10–30 秒检查一次、之后每 24 小时最多一次，失败静默；可随时关闭。' +
-          '自动下载默认关闭；开启后只自动下载，不会静默安装，下载完成仍需点击「立即安装」。')
+          '自动检查默认开启：启动约 10–30 秒检查一次、之后每 24 小时最多一次，失败静默；可随时关闭。' +
+          '自动下载默认关闭；开启后只自动下载，不会静默安装，下载完成仍需点击「重启并更新」。')
       ))
 
     // 进入设置页时恢复正在进行的下载/已准备好的状态（只读查询，不启动任务）
     api.updateStatus().then(snapshot => {
       if (isStale()) return
-      if (snapshot.phase !== 'idle') renderStatus(snapshot)
+      if (snapshot.running) startStatusPoll()
+      else if (snapshot.phase !== 'idle') renderStatus(snapshot)
     }).catch(() => {})
 
     const navigation = settingsNavigation([

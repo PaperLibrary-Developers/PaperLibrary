@@ -4004,3 +4004,12 @@ html[data-theme="night"] .feedback-github { filter: invert(1); }
 .feedback-footer > .btn { margin-left: auto; }
 .feedback-status { font-size: 13px; color: var(--text); }
 .feedback-status:not(:empty) { margin-top: 10px; }
+
+.update-notice {
+  position: fixed; inset-inline-end: 18px; bottom: 22px; z-index: 80;
+  width: min(360px, calc(100vw - 36px)); box-sizing: border-box;
+  display: grid; gap: 10px; padding: 16px; border-radius: 14px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  box-shadow: 0 8px 30px #0002;
+}
+.update-notice .update-actions { margin: 0; }

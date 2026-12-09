@@ -30,6 +30,7 @@ import { copilotHandler } from './views/copilot.mjs'
 import * as foldersUi from './folders.mjs'
 import { collectionSidebar } from './endnote.mjs'
 import { autoCheckEnabled, autoDownloadEnabled, createAutoChecker } from './update-auto.mjs'
+import { mountUpdateNotice } from './update-notice.mjs'
 import { maybeShowStartupNotice } from './notice.mjs'
 import { maybePromptApiKey } from './api-key-hint.mjs'
 import { openFeedback } from './feedback.mjs'
@@ -936,14 +937,12 @@ const { h, toast, debounce } = util
 
     // 自动检查更新（阶段 1：只通知，不下载）：默认开（产品已确认），设置页可关；失败静默、24 小时节流。
     // 定时器只活在页面里：关掉页面/应用后不再检查，也不起任何后台进程。
+    const updateNotice = mountUpdateNotice()
     const autoChecker = createAutoChecker({
       check: () => api.checkUpdate(),
-      notify: latest => toast('发现新版本 ' + (latest && latest.tag ? latest.tag : '') +
-        '，可在「设置 → 关于」查看'),
+      notify: updateNotice.available,
       autoDownload: () => autoDownloadEnabled(getState().prefs),
-      download: () => api.startUpdateDownload(),
-      onAutoDownload: latest => toast('已开始自动下载 ' + (latest && latest.tag ? latest.tag : '') +
-        '，完成后请在设置页点击「立即安装」（不会静默安装）'),
+      download: updateNotice.download,
       enabled: () => autoCheckEnabled(getState().prefs),
       getLastCheckAt: () => Number(getState().prefs.updateLastCheckAt) || 0,
       saveLastCheckAt: ts => {
