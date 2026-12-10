@@ -1,5 +1,7 @@
 """Copy a closed portable library into a fresh installation without modifying its source."""
+import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -66,9 +68,70 @@ def migrate(source, dest):
         os.rename(copied, dest)
 
 
+def prepare_relocation(old, new, uninstaller, version):
+    """Validate the registered install and copy its library before Inno removes any program files."""
+    def local_path(value):
+        path = Path(value)
+        if (not path.is_absolute() or path == Path(path.anchor) or ".." in path.parts
+                or (os.name == "nt" and (not re.fullmatch(r"[a-zA-Z]:", path.drive)
+                                         or any(":" in part or part.endswith((" ", "."))
+                                                for part in path.parts[1:])))):
+            raise ValueError("Expected an absolute path on a local drive")
+        for entry in (path, *path.parents):
+            try:
+                if linked(entry):
+                    raise ValueError("A linked path cannot be relocated")
+            except FileNotFoundError:
+                pass
+        return path.resolve()
+
+    old, new = local_path(old), local_path(new)
+    if new.is_relative_to(old) or old.is_relative_to(new):
+        raise ValueError("Installation locations overlap")
+    if new.exists() and (not new.is_dir() or any(new.iterdir())):
+        raise ValueError("Relocation requires an empty destination")
+    uninstaller = local_path(uninstaller)
+    if (uninstaller.parent != old / "maintenance"
+            or not re.fullmatch(r"unins\d{3}\.exe", uninstaller.name, re.I)):
+        raise ValueError("Unexpected uninstaller")
+    for file in (uninstaller, uninstaller.with_suffix(".dat"), old / "program/PaperLibrary.exe",
+                 old / "program/version.json"):
+        if not local_path(file).is_file():
+            raise ValueError("Incomplete old installation")
+    metadata = json.loads((old / "program/version.json").read_text(encoding="utf-8-sig"))
+    def semver(text):
+        if not isinstance(text, str) or not re.fullmatch(r"\d+\.\d+\.\d+", text):
+            raise ValueError("Invalid product version")
+        return tuple(map(int, text.split(".")))
+    if (not isinstance(metadata, dict) or metadata.get("product") != "PaperLibrary"
+            or semver(metadata.get("version")) > semver(version)):
+        raise ValueError("Cannot relocate an unknown or newer product")
+    source = local_path(old / "program/data")
+    # Exercise destination creation and write access even on an install that has no library yet.
+    dest_program = new / "program"
+    dest_program.mkdir(parents=True)
+    try:
+        with tempfile.TemporaryFile(dir=dest_program) as probe:
+            probe.write(b"ok")
+        if source.exists() and any(source.iterdir()):
+            migrate(source, dest_program / "data")
+    except Exception:
+        # Never recursively delete user-selected paths, even if the copy failed.
+        try:
+            dest_program.rmdir()
+        except OSError:
+            pass
+        raise
+
+
 if __name__ == "__main__":
     try:
-        migrate(sys.argv[1], sys.argv[2])
+        if len(sys.argv) == 6 and sys.argv[1] == "--relocate":
+            prepare_relocation(*sys.argv[2:])
+        elif len(sys.argv) == 3:
+            migrate(sys.argv[1], sys.argv[2])
+        else:
+            raise ValueError("Invalid arguments")
     except (ValueError, OSError, sqlite3.Error) as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)
