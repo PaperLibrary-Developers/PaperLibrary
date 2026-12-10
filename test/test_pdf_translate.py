@@ -355,6 +355,23 @@ class TranslationFramesTest(unittest.TestCase):
         self.assertNotEqual(quantities("3 × 10<sup>−2</sup> mM"), quantities("3e-3 mM"))
         self.assertNotEqual(quantities("30 μM"), quantities("30 mM"))
 
+    def test_unicode_scientific_concentrations_keep_coefficient_exponent_and_unit(self):
+        source = "The measured concentration was 2 × 10² mM."
+        for bad in ("9 × 10² mM", "2 × 10³ mM", "2 × 10² μM"):
+            with self.subTest(bad=bad):
+                llm = Mock()
+                llm.chat.return_value = {"text": f"实测浓度为 {bad}。"}
+                block = {"id": "q", "source": source}
+                translate_blocks(llm, [block])
+                self.assertEqual(block["translation"], "")
+                self.assertEqual(block["translation_issue"], "concentration_mismatch")
+                self.assertEqual(llm.chat.call_count, 3)
+
+        quantities = pdf_translate._molarity_quantities
+        for superscript, explicit in (("²", "2"), ("⁻²", "-2"), ("⁺¹²", "+12")):
+            with self.subTest(superscript=superscript):
+                self.assertEqual(quantities(f"2 × 10{superscript} μM"), quantities(f"2e{explicit} μM"))
+
     def test_severe_truncation_is_retried_then_reported(self):
         llm = Mock()
         llm.chat.return_value = {"text": "实验结果。"}
