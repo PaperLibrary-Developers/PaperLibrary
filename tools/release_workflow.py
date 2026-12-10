@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -76,7 +81,8 @@ def safe_bullets(value):
     if not isinstance(value, list) or not 1 <= len(value) <= 12:
         raise ValueError("Expected 1–12 release note items")
     for item in value:
-        if (not isinstance(item, str) or not 1 <= len(item) <= 350
+        if (not isinstance(item, str) or not item.strip() or len(item) > 350
+                or any(0xD800 <= ord(c) <= 0xDFFF for c in item)
                 or any(ord(c) < 32 for c in item)
                 or re.search(r"https?://|<|>|\]\(", item, re.I)):
             raise ValueError("Invalid release note item")
@@ -88,8 +94,55 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def generate_llm_notes(api_key, model, evidence, request=None):
+_MAX_RESPONSE_BYTES = 128 * 1024
+_TRANSIENT_FAILURES = {"empty_content", "timeout", "network_error", "http_408", "http_429",
+                       "http_500", "http_502", "http_503", "http_504"}
+
+
+def parse_llm_notes(raw):
+    """Return only validated bullets or a fixed diagnostic code, never raw provider text."""
+    if len(raw) > _MAX_RESPONSE_BYTES:
+        return None, "response_too_large"
+    if not raw.strip():
+        return None, "empty_content"
+    try:
+        choice = json.loads(raw)["choices"][0]
+        content = choice["message"]["content"]
+        if choice.get("finish_reason") == "length":
+            return None, "truncated_output"
+        if not isinstance(content, str):
+            return None, "invalid_response"
+        if not content.strip():
+            return None, "empty_content"
+        parsed = json.loads(content)
+    except (ValueError, RecursionError):
+        return None, "invalid_json"
+    except (KeyError, IndexError, TypeError):
+        return None, "invalid_response"
+    try:
+        return safe_bullets(parsed["items"]), None
+    except (KeyError, TypeError, ValueError):
+        return None, "invalid_items"
+
+
+def transport_failure(exc):
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, TimeoutError):
+        return "timeout"
+    if isinstance(reason, ssl.SSLError):
+        return "tls_error"
+    if isinstance(reason, socket.gaierror) and reason.errno != socket.EAI_AGAIN:
+        return "dns_error"
+    return "network_error"
+
+
+def generate_llm_notes(api_key, model, evidence, request=None, *, failures=None):
+    # Keep diagnostics separate from public Release copy. Only constants and a checked
+    # numeric HTTP status reach stdout / Actions Summary. Never log exceptions or bodies.
+    if failures is None:
+        failures = []
     if not api_key:
+        failures.append("missing_key")
         return None
     # Fixed official HTTPS destination: do not forward the key to an arbitrary URL.
     payload = {
@@ -108,14 +161,40 @@ def generate_llm_notes(api_key, model, evidence, request=None):
                                  headers={"Authorization": "Bearer " + api_key,
                                           "Content-Type": "application/json"}, method="POST")
     request = request or urllib.request.build_opener(NoRedirect()).open
-    try:
-        with request(req, timeout=90) as response:
-            data = json.loads(response.read(128 * 1024))
-        return safe_bullets(json.loads(data["choices"][0]["message"]["content"])["items"])
-    except (OSError, ValueError, KeyError, TypeError, IndexError):
-        # Never print response bodies, URLs, request headers or exception text.
-        print("LLM notes unavailable; using local commit summary.")
-        return None
+    for attempt in range(2):
+        try:
+            with request(req, timeout=90) as response:
+                raw = response.read(_MAX_RESPONSE_BYTES + 1)
+            bullets, reason = parse_llm_notes(raw)
+            if bullets is not None:
+                return bullets
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            reason = f"http_{code}" if type(code) is int and 100 <= code <= 599 else "http_error"
+            exc.close()
+        except (OSError, http.client.IncompleteRead) as exc:
+            reason = transport_failure(exc)
+        except (ValueError, http.client.HTTPException):
+            reason = "invalid_request"
+        failures.append(reason)
+        if attempt != 0 or reason not in _TRANSIENT_FAILURES:
+            break
+        time.sleep(1)
+    return None
+
+
+def report_notes(source, failures):
+    report = f"Notes source: {source}"
+    if failures:
+        report += " (" + " -> ".join(failures) + ")"
+    print(report)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        try:
+            with Path(summary).open("a", encoding="utf-8") as out:
+                out.write(report + "\n\n")
+        except OSError:
+            # Reporting is optional; the validated notes on disk remain usable.
+            print("Notes source summary unavailable; see the step log.")
 
 
 def notes(path):
@@ -126,18 +205,23 @@ def notes(path):
     subjects = [s for s in subjects if s and s != f"Release {ui_label(version)}"]
     evidence = ("Commit subjects:\n" + "\n".join(subjects) +
                 "\nChanged files:\n" + git("diff", "--stat", f"{previous}..HEAD"))[:28000]
+    failures = []
     if manual:
+        source = "Manual"
         bullets = safe_bullets([line.strip().lstrip("- ").strip()
                                 for line in manual.splitlines() if line.strip()])
     else:
+        source = "DeepSeek"
         bullets = generate_llm_notes(os.environ.get("DEEPSEEK_API_KEY", ""),
                                      os.environ.get("DEEPSEEK_MODEL", "") or "deepseek-flash",
-                                     evidence)
+                                     evidence, failures=failures)
         if bullets is None:
+            source = "Local fallback"
             clean = [re.sub(r"https?://\S+|[<>]|\]\(|[\x00-\x1f]", "", line)[:350].strip()
                      for line in subjects]
             bullets = safe_bullets([s for s in clean if s][:12] or ["版本更新与维护"])
     path.write_text(format_notes(version, previous, bullets), encoding="utf-8")
+    report_notes(source, failures)
 
 
 def check_build(zip_path, version, commit):

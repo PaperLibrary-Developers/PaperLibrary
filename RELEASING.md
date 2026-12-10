@@ -270,6 +270,12 @@ SHA-256、zip 无 `data/`、含 `PaperLibrary.exe` 与匹配的 `version.json`�
   Repository variable `DEEPSEEK_MODEL` 默认为 `deepseek-flash`。接口为官方 HTTPS
   Chat Completions，只发送公开的 Git 提交标题与变更文件统计，不发送签名密钥、
   用户文献或本地数据。API 不可用则使用本地提交摘要；填写 notes 可覆盖自动说明。
+  在 Actions 的 Summary 或生成说明步骤日志中查看 `Notes source`：`DeepSeek` 表示采用模型输出，
+  `Manual` 表示采用手填内容，`Local fallback` 表示改用本地提交标题。括号仅记录固定诊断，
+  例如 `missing_key`（当前环境未提供密钥）、`http_401`（认证失败）、`empty_content`（空内容）、
+  `invalid_json` 或 `invalid_items`（未获得可用条目）。不会将这些诊断写进公开 Release 正文。
+  空内容、网络中断、超时及 HTTP 408/429/500/502/503/504 最多重试一次；认证或输出校验失败不重试。
+  回退仍可完成发版。仅需验证配置时请运行**预演**，不要为补说明重复发布相同版本。
 - 正式发布需要仓库允许 Actions 的 GITHUB_TOKEN 写入 contents（包括 main 的版本号提交和 tag）。
   若 main 分支保护禁止此操作，流程会停止；不要为了绕过保护而关闭安全策略。
 
