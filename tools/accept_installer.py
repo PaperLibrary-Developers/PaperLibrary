@@ -12,6 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tools.installer_wizard_acceptance import relocate  # noqa: E402
 from paperlib.data.store import Store  # noqa: E402
 from paperlib.update import release, staging  # noqa: E402
 
@@ -37,7 +38,23 @@ def registered():
     return False
 
 
+def registered_at(folder):
+    import winreg
+    for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG, 0, winreg.KEY_READ | view) as key:
+                value, _ = winreg.QueryValueEx(key, "InstallLocation")
+                uninstaller, _ = winreg.QueryValueEx(key, "UninstallString")
+                exe = Path(uninstaller.strip('"'))
+                if Path(value) == folder and exe.parent == folder / "maintenance" and exe.is_file():
+                    return True
+        except FileNotFoundError:
+            pass
+    return False
+
+
 def verify_library(data):
+    require((data / "settings.json").read_bytes() == b'{"fixture":"keep-me"}', "settings changed")
     store = Store(data)
     try:
         store.load()
@@ -81,6 +98,7 @@ def smoke(old_setup, new_zip, new_setup):
             (store.papers_dir / "fixture.pdf").write_bytes(PDF)
         finally:
             store.repo.close()
+        (old / "settings.json").write_bytes(b'{"fixture":"keep-me"}')
         group = "PaperLibrary"
         link = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs" / group / "PaperLibrary.lnk"
         require(not link.parent.exists(), "Existing PaperLibrary Start menu folder detected. Use a clean test account.")
@@ -91,8 +109,10 @@ def smoke(old_setup, new_zip, new_setup):
         old_setup = Path(shutil.copyfile(old_setup or new_setup, work / "old-setup.exe"))
         new_setup = Path(shutil.copyfile(new_setup, work / "new-setup.exe"))
         flags = SILENT + ["/TASKS=", "/GROUP=" + group, "/DIR=" + str(install)]
-        def uninstall():
-            exe = next((install / "maintenance").glob("unins*.exe"))
+        moved = work / "迁移 B 目标"
+        def uninstall(folder):
+            require(registered_at(folder), "refusing to uninstall an unexpected registration")
+            exe = next((folder / "maintenance").glob("unins*.exe"))
             run([str(exe), *SILENT])
             for _ in range(600):
                 if not registered() and not link.exists() and not exe.exists():
@@ -135,20 +155,48 @@ def smoke(old_setup, new_zip, new_setup):
             run([str(app / "runtime/portable/python.exe"), "-B", "-c",
                  "from paperlib.data.store import Store; s=Store('data'); s.load(); "
                  "assert s.find_paper('setup-test')['fileName']=='fixture.pdf'; s.repo.close()"], cwd=app)
-            uninstall()
+            # Explicitly selecting the installed folder is not permission to remove it,
+            # and /SUPPRESSMSGBOXES must never convert a move into implicit approval.
+            for target in (install, moved):
+                quiet_move = run([str(new_setup), *SILENT, "/DIR=" + str(target)], check=False)
+                require(quiet_move.returncode != 0, "silent setup replaced the existing install")
+                require(registered_at(install) and link.is_file() and (app / "PaperLibrary.exe").is_file(),
+                        "silent setup changed the original installation")
+            relocate(new_setup, install, moved, approve=False)
+            require(registered_at(install) and link.is_file() and (app / "PaperLibrary.exe").is_file(),
+                    "declining relocation changed the original installation")
+            require(not (moved / "program").exists(), "decline created a second program tree")
+            verify_library(data)
+            relocate(new_setup, install, moved, approve=True)
+            require(registered_at(moved) and link.is_file(), "relocation did not move the registered install")
+            require(not (app / "PaperLibrary.exe").exists(), "old launcher survived relocation")
+            require((moved / "program/PaperLibrary.exe").is_file(), "new launcher missing")
+            verify_library(data)  # old copy remains a backup
+            verify_library(moved / "program/data")
+            # Resolve the real shortcut, not just its filename.
+            ps = "(New-Object -ComObject WScript.Shell).CreateShortcut($env:PL_TEST_LINK).TargetPath"
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                                     "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); " + ps],
+                                    env=dict(os.environ, PL_TEST_LINK=str(link)), capture_output=True,
+                                    encoding="utf-8-sig", check=True, timeout=15)
+            require(Path(result.stdout.strip()) == moved / "program/PaperLibrary.exe", "shortcut points to old path")
+            uninstall(moved)
+            verify_library(moved / "program/data")
             require(not (app / "PaperLibrary.exe").exists(), "updated launcher survived uninstall")
             verify_library(data)
             run([str(new_setup), *flags])
             verify_library(data)
-            uninstall()
+            uninstall(install)
             verify_library(old)
             verify_library(data)
             transition = f", updated to {new_version}" if test_update else ""
             print(f"PASS: installed {old_version}, imported PDF + SQLite{transition}, "
-                  "uninstalled, reinstalled with retained data, uninstalled again")
+                  "declined and confirmed changing directories in the real wizard, preserved data, reinstalled")
         finally:
-            if registered() and list((install / "maintenance").glob("unins*.exe")):
-                uninstall()
+            if registered_at(install):
+                uninstall(install)
+            elif registered_at(moved):
+                uninstall(moved)
 
 
 if __name__ == "__main__":
