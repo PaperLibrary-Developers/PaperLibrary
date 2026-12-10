@@ -1,5 +1,6 @@
 """Opt-in Windows acceptance. Uses real installers in a disposable folder on a clean test account."""
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,31 @@ def registered_at(folder):
         except FileNotFoundError:
             pass
     return False
+
+
+def verify_shortcut(link, expected):
+    # Resolve the .lnk through Windows Shell. Preserve Unicode across PowerShell's
+    # redirected stdout; log the WSH spelling too to make alias/encoding issues visible.
+    script = """
+    $ErrorActionPreference='Stop'
+    $shell=New-Object -ComObject Shell.Application
+    $folder=$shell.Namespace([IO.Path]::GetDirectoryName($env:PL_TEST_LINK))
+    $item=$folder.ParseName([IO.Path]::GetFileName($env:PL_TEST_LINK))
+    if (-not $item.IsLink) { throw 'Not a Shell link' }
+    $info=@{shell=[string]$item.GetLink.Path;
+            wsh=[string](New-Object -ComObject WScript.Shell).CreateShortcut($env:PL_TEST_LINK).TargetPath}
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($info | ConvertTo-Json -Compress)))
+    """
+    raw = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                                  env=dict(os.environ, PL_TEST_LINK=str(link)), timeout=15)
+    info = json.loads(base64.b64decode(raw.strip(), validate=True).decode("utf-8"))
+    actual = Path(info["shell"])
+    evidence = f"Shell={str(actual)!a}, WSH={info['wsh']!a}, expected={str(expected)!a}"
+    print("Start menu shortcut: " + evidence, flush=True)
+    # Both paths must exist and name the SAME filesystem object, not just share
+    # a suffix. Windows Shell may expand 8.3 components in the fixture's temp path.
+    require(actual.is_absolute() and actual.is_file() and expected.is_file()
+            and actual.samefile(expected), "shortcut does not resolve to the new launcher: " + evidence)
 
 
 def verify_library(data):
@@ -173,13 +199,7 @@ def smoke(old_setup, new_zip, new_setup):
             require((moved / "program/PaperLibrary.exe").is_file(), "new launcher missing")
             verify_library(data)  # old copy remains a backup
             verify_library(moved / "program/data")
-            # Resolve the real shortcut, not just its filename.
-            ps = "(New-Object -ComObject WScript.Shell).CreateShortcut($env:PL_TEST_LINK).TargetPath"
-            result = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                                     "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); " + ps],
-                                    env=dict(os.environ, PL_TEST_LINK=str(link)), capture_output=True,
-                                    encoding="utf-8-sig", check=True, timeout=15)
-            require(Path(result.stdout.strip()) == moved / "program/PaperLibrary.exe", "shortcut points to old path")
+            verify_shortcut(link, moved / "program/PaperLibrary.exe")
             uninstall(moved)
             verify_library(moved / "program/data")
             require(not (app / "PaperLibrary.exe").exists(), "updated launcher survived uninstall")
