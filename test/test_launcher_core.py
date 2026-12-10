@@ -267,6 +267,47 @@ class LauncherCoreTest(unittest.TestCase):
         self.assertEqual(data["action"], "notice-failed")
         self.assertIn("install.log", data["message"])
 
+    def test_recover_reply_is_for_this_invocation_not_previous_install(self):
+        journal = {"phase": "failed", "version": "2.2.1", "code": "health-version"}
+        state = dict(journal, restored=True, recovered=True, oldLaunchedPid=123,
+                     log="install-2.2.1.log")
+        for filename, data in (("state.json", state), ("journal.json", journal)):
+            (self.updates / filename).write_text(json.dumps(data), encoding="utf-8")
+
+        def decide(data):
+            _, result = self.probe_json("after-recover", self.base, self.home,
+                                        json.dumps(data) if data is not None else "{")
+            return result
+
+        reply = {"ok": True, "command": "recover", "recovered": False, "reason": "journal-failed"}
+        result = decide(reply)
+        self.assertEqual(result["action"], "notice-failed")
+        self.assertIn("health-version", result["message"])
+        self.assertIn("install-2.2.1.log", result["message"])
+        lock = self.updates / "install.lock"
+        lock.write_text(json.dumps({"pid": os.getpid(),
+                                    "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}),
+                        encoding="utf-8")
+        self.assertEqual(decide(reply)["action"], "stop")
+        lock.unlink()
+        for flag in ("restored", "recovered"):
+            (self.updates / "state.json").write_text(json.dumps(dict(state, **{flag: False})), encoding="utf-8")
+            result = decide(reply)
+            self.assertEqual(result["action"], "notice-failed")
+            self.assertNotIn("已恢复", result["message"])
+        for change in ({"phase": "failed", "code": "rollback-failed"},
+                       {"code": "recovery-failed"}, {"version": "2.2.0"}):
+            (self.updates / "state.json").write_text(json.dumps(dict(state, **change)), encoding="utf-8")
+            self.assertEqual(decide(reply)["action"], "stop")
+        handed = {"ok": True, "command": "recover", "recovered": True, "oldLaunchedPid": 456}
+        self.assertEqual(decide(handed)["action"], "handed-off")
+        for bad in (None, {}, dict(handed, oldLaunchedPid=0), dict(handed, ok=False),
+                    dict(reply, recovered="false"), dict(handed, command="install")):
+            self.assertEqual(decide(bad)["action"], "stop")
+        for name in ("state.json", "journal.json", "apply.json"):
+            (self.updates / name).unlink()
+        self.assertEqual(decide(dict(reply, reason="no-journal"))["action"], "start")
+
     def test_install_lock_active_and_stale(self):
         lock = self.updates / "install.lock"
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

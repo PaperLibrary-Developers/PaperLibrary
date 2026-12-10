@@ -53,7 +53,8 @@ class Launcher
         bool createdNew;
         appMutex = new Mutex(true, MutexName, out createdNew);
         mutexHeld = createdNew;
-        if (!createdNew)
+        // Recovery can leave an open handle with no owner: test ownership.
+        if (!createdNew && !TryReacquireMutex())
         {
             Log("second instance detected; focusing existing window");
             FocusExisting();
@@ -636,6 +637,7 @@ class Launcher
         ReleaseMutexForRecovery();
         Log("running recover: " + helper);
         int exitCode = -1;
+        string reply = "";
         try
         {
             ProcessStartInfo info = new ProcessStartInfo(helper,
@@ -643,15 +645,20 @@ class Launcher
                 + " --log " + LauncherCore.QuoteArgument(recoverLog));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
-            Process process = Process.Start(info);
-            if (process == null)
+            info.RedirectStandardOutput = true;
+            info.StandardOutputEncoding = Encoding.UTF8;
+            using (Process process = Process.Start(info))
             {
-                MessageBox.Show("无法启动更新助手进行恢复。\r\n日志：" + recoverLog,
-                    Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
+                if (process == null) throw new InvalidOperationException("未能启动更新助手。");
+                // The helper emits one JSON result. Do not wait forever on a pipe
+                // handle inherited by a descendant, or kill a live restore on timeout.
+                Task<string> resultLine = process.StandardOutput.ReadLineAsync();
+                if (process.WaitForExit(120000))
+                {
+                    exitCode = process.ExitCode;
+                    if (resultLine.Wait(2000)) reply = resultLine.Result;
+                }
             }
-            process.WaitForExit(120000);
-            try { exitCode = process.ExitCode; } catch (Exception) { }
             Log("recover exit=" + exitCode);
         }
         catch (Exception ex)
@@ -662,20 +669,19 @@ class Launcher
             return false;
         }
 
-        string statePath = Path.Combine(BaseDir, "data", "updates", "state.json");
-        string state = "";
-        try { if (File.Exists(statePath)) state = File.ReadAllText(statePath, Encoding.UTF8); }
-        catch (Exception) { }
         if (exitCode != 0)
         {
-            MessageBox.Show("恢复上次更新失败（" + exitCode + "）。\r\n日志：" + recoverLog,
+            MessageBox.Show("恢复上次更新失败或尚未完成（" + exitCode + "）。\r\n日志：" + recoverLog,
                 Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
-        if (LauncherCore.JsonBool(state, "recovered", false))
+        StartupDecision next = LauncherCore.AfterRecover(reply, BaseDir, UpdaterHome);
+        Log("recover outcome: " + next.Action + " " + next.Code);
+        if (next.Action == "handed-off") return false;
+        if (next.Action == "stop")
         {
-            MessageBox.Show("上次更新未完成，已恢复旧版本并重新启动。",
-                Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("无法确认本次恢复结果，已停止启动。请检查更新日志。\r\n日志：" + recoverLog,
+                Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
         if (!TryReacquireMutex())
@@ -683,6 +689,8 @@ class Launcher
             Log("recover completed but another instance owns the mutex");
             return false;
         }
+        if (next.Action == "notice-failed")
+            MessageBox.Show(next.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return true;
     }
 
@@ -695,7 +703,7 @@ class Launcher
 
     static bool TryReacquireMutex()
     {
-        if (appMutex == null) return true;
+        if (appMutex == null) return false;
         try
         {
             if (appMutex.WaitOne(0))
@@ -704,6 +712,7 @@ class Launcher
                 return true;
             }
         }
+        catch (AbandonedMutexException) { mutexHeld = true; return true; }
         catch (Exception) { }
         return false;
     }

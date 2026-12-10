@@ -627,6 +627,40 @@ public static class LauncherCore
         return decision;
     }
 
+    // This decision is about the helper invocation that just exited. The install
+    // state can already say recovered=true before it launches this very process.
+    public static StartupDecision AfterRecover(string json, string baseDir, string home)
+    {
+        var reply = ParseJsonObject(json);
+        var stop = new StartupDecision { Action = "stop", Code = "recover-result-invalid" };
+        object recovered;
+        if (!JsonBool(reply, "ok", false) || JsonString(reply, "command") != "recover"
+            || !reply.TryGetValue("recovered", out recovered) || !(recovered is bool)) return stop;
+        if ((bool)recovered)
+            return JsonLong(reply, "oldLaunchedPid", 0) > 0
+                ? new StartupDecision { Action = "handed-off", Code = "recover-relaunched" } : stop;
+
+        string reason = JsonString(reply, "reason");
+        if (reason != "no-journal" && reason != "journal-success" && reason != "journal-failed") return stop;
+        var next = DecideStartup(baseDir, home);
+        // A no-op must not ignore a live lock, an unresolved journal, or a rollback failure.
+        if (reason == "journal-failed" && next.Action == "notice-failed"
+            && next.Code != "rollback-failed" && next.Code != "recovery-failed")
+        {
+            string updates = Path.Combine(baseDir, "data", "updates");
+            var journal = ParseJsonObject(SafeRead(Path.Combine(updates, "journal.json")));
+            var state = ParseJsonObject(SafeRead(Path.Combine(updates, "state.json")));
+            if (JsonString(journal, "phase") != "failed" || JsonString(state, "phase") != "failed"
+                || next.Code.Length == 0 || next.Code != JsonString(journal, "code")
+                || next.Code != JsonString(state, "code") || JsonString(state, "version").Length == 0
+                || JsonString(state, "version") != JsonString(journal, "version")) return stop;
+            if (!JsonBool(state, "restored", false) || !JsonBool(state, "recovered", false))
+                next.Message = "上次更新未完成。" + NoticeSuffix(state);
+            return next;
+        }
+        return (reason != "journal-failed" && next.Action == "start") ? next : stop;
+    }
+
     private static string SafeRead(string path)
     {
         try

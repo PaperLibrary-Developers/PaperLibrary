@@ -8,10 +8,30 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).parent / "native_acceptance"))
-from native_update_rollback_case import ENDPOINT, MARKER, REPORTED, WRONG, check_result, make_candidate  # noqa: E402
+from native_update_rollback_case import (  # noqa: E402
+    ENDPOINT, MARKER, REPORTED, WRONG, check_result, make_candidate, rollback_notice_matches,
+)
 
 
 class RollbackFixture(unittest.TestCase):
+    def test_exact_notice_and_one_ok_for_confirmed_version_failure(self):
+        state = dict(code="health-version", phase="failed", restored=True, recovered=True, log=r"C:\fixture.log")
+        detailed = "上次更新未完成，已恢复旧版本。\r\n原因：health-version\r\n日志：C:\\fixture.log"
+        generic = "上次更新未完成，已恢复旧版本并重新启动。"
+        for text, buttons in ((detailed, ["&OK"]), (" " + generic, ["确定"])):
+            self.assertTrue(rollback_notice_matches(text, buttons, state))
+        for text, buttons, evidence in (
+            (detailed.replace("health-version", "health-http"), ["OK"], state),
+            (detailed.replace("fixture.log", "unexpected.log"), ["OK"], state),
+            (generic + "请删除文献库。", ["OK"], state),
+            (generic, ["OK", "Cancel"], state),
+            (generic, ["Cancel"], state),
+            (generic, ["OK"], dict(state, code="health-http")),
+            (generic, ["OK"], dict(state, restored=False)),
+        ):
+            with self.subTest(text=text, buttons=buttons, evidence=evidence):
+                self.assertFalse(rollback_notice_matches(text, buttons, evidence))
+
     def test_only_the_throwaway_package_reports_wrong_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

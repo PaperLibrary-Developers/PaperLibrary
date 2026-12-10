@@ -5,7 +5,8 @@ AppName={#Product}
 AppVersion={#ProductVersion}
 VersionInfoVersion={#ProductVersion}.0
 DefaultDirName={localappdata}\Programs\PaperLibrary
-DisableDirPage=yes
+DisableDirPage=no
+SetupMutex=PaperLibraryHELIX.Installer
 DefaultGroupName=PaperLibrary
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
@@ -37,6 +38,12 @@ ButtonOK=确定
 ButtonYes=是
 ButtonNo=否
 ClickNext=点击「下一步」继续。
+WizardSelectDir=选择安装位置
+SelectDirDesc=将 PaperLibrary 安装到哪里？
+SelectDirLabel3=程序将安装在以下文件夹，安装版文献库默认保存在其 program\data 下。
+SelectDirBrowseLabel=点击「浏览」可以更改位置，再点击「下一步」。
+BrowseDialogTitle=选择安装文件夹
+DiskSpaceMBLabel=安装程序至少需要 [mb] MB 可用空间；迁移已有文献库还需要额外空间。
 WizardSelectTasks=快捷方式
 SelectTasksDesc=选择打开 PaperLibrary 的方式
 SelectTasksLabel2=开始菜单中会添加 PaperLibrary，也可以选择创建桌面快捷方式。
@@ -89,6 +96,8 @@ Type: filesandordirs; Name: "{app}\program\launcher"
 Type: dirifempty; Name: "{app}\program"
 
 [Code]
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{C5BD0D99-1107-4A15-9395-4BC4FF0DE990}_is1';
 var LibraryPage: TInputDirWizardPage;
     ModePage: TInputOptionWizardPage;
 
@@ -112,13 +121,14 @@ begin
   Result := (PageID = LibraryPage.ID) and (ModePage.SelectedValueIndex = 0);
 end;
 
-function HasUnexpectedFiles(const Dir: String): Boolean;
+function HasUnexpectedFiles(const Dir, AllowedDir: String): Boolean;
 var F: TFindRec;
 begin
   Result := False;
   if FindFirst(AddBackslash(Dir) + '*', F) then try
     repeat
-      if (F.Name <> '.') and (F.Name <> '..') and (CompareText(F.Name, 'data') <> 0) then begin
+      if (F.Name <> '.') and (F.Name <> '..') and ((CompareText(F.Name, AllowedDir) <> 0) or
+         ((F.Attributes and $10) = 0) or ((F.Attributes and $400) <> 0)) then begin
         Result := True;
         Break;
       end;
@@ -133,34 +143,81 @@ begin
   Result := ExpandConstant('{app}\program\data');
 end;
 
+function RunLibraryHelper(const Params: String): Boolean;
+var TempPython: String;
+    Code: Integer;
+begin
+  ExtractTemporaryFile('migrate_library.py');
+  ExtractTemporaryFiles('{app}\program\runtime\portable\*');
+  TempPython := ExpandConstant('{tmp}\') + '{app}\program\runtime\portable\python.exe';
+  Result := Exec(TempPython, '-I -B "' + ExpandConstant('{tmp}\migrate_library.py') + '" ' + Params,
+    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+function Relocate(const NewRoot: String): String;
+var OldRoot, Uninstaller, Cmd, Icon: String;
+    Code: Integer;
+begin
+  Result := '原安装记录不完整。为保护文献库，本次安装已停止；请先检查原安装。';
+  if not RegQueryStringValue(HKCU, UninstallKey, 'Inno Setup: App Path', OldRoot) then Exit;
+  OldRoot := RemoveBackslashUnlessRoot(OldRoot);
+  if CompareText(OldRoot, NewRoot) = 0 then begin
+    Result := '此处已安装 PaperLibrary，请在应用内更新。如需原位重装，请先卸载，文献库将保留。';
+    Exit;
+  end;
+  if not RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', Cmd) then Exit;
+  if not RegQueryStringValue(HKCU, UninstallKey, 'DisplayIcon', Icon) then Exit;
+  Uninstaller := RemoveQuotes(Cmd);
+  { Never execute the registry value as a command line. Only a single quoted
+    file path is accepted; the helper checks its layout and filename. }
+  if (Cmd <> '"' + Uninstaller + '"') or (Pos('"', Uninstaller) <> 0) or
+     (Pos('"', OldRoot) <> 0) or (OldRoot = '') or
+     (CompareText(Icon, AddBackslash(OldRoot) + 'program\PaperLibrary.exe') <> 0) then Exit;
+  if ModePage.SelectedValueIndex = 1 then begin
+    Result := '更改安装路径时会带入原安装的文献库，不能同时导入便携版。请返回选择「使用安装版文献库」。';
+    Exit;
+  end;
+  Result := '未迁移。旧安装和文献库未改动；可返回选择其他位置，或取消安装。';
+  if WizardSilent then Exit;
+  if SuppressibleMsgBox('是否卸载旧位置的程序并安装到新位置？' + #13#10#13#10 +
+     '原位置：' + OldRoot + #13#10 + '新位置：' + NewRoot + #13#10#13#10 +
+     '请先关闭 PaperLibrary 和命令行服务。安装器会先复制并检查文献库，保留原数据作为备份。' +
+     '选择「否」不会更改旧安装。', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) <> IDYES then Exit;
+  Result := '未迁移。请关闭 PaperLibrary 后重试。';
+  if CheckForMutexes('PaperLibraryHELIX.WebViewHost') then Exit;
+  Result := '未卸载旧程序：请检查原安装及文献库、可用空间，并选择不含其他文件且与原位置不重叠的新文件夹。';
+  if not RunLibraryHelper('--relocate "' + OldRoot + '" "' + NewRoot + '" "' + Uninstaller +
+      '" "{#ProductVersion}"') then Exit;
+  Result := '未完成迁移。请检查原安装状态；请勿删除旧文献库或新位置的副本。';
+  if CheckForMutexes('PaperLibraryHELIX.WebViewHost') then Exit;
+  if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', ExpandConstant('{tmp}'),
+              SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then Exit;
+  if RegKeyExists(HKCU, UninstallKey) or FileExists(AddBackslash(OldRoot) + 'program\PaperLibrary.exe') then Exit;
+  Result := '';
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var Code: Integer;
-    TempPython: String;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\program\PaperLibrary.exe')) then
-    Result := '此处已安装 PaperLibrary，请在应用内更新。如需重新安装，请先卸载，文献库将保留。'
-  else if HasUnexpectedFiles(ExpandConstant('{app}\program')) then
-    Result := '安装目标包含其他文件。请使用空目录或仅保留安装版的 data 文件夹。'
-  else if ModePage.SelectedValueIndex = 1 then begin
-    if not FileExists(AddBackslash(LibraryPage.Values[0]) + 'library.db') then
-      Result := '请选择包含 library.db 的 data 文件夹。'
-    else if DirExists(TargetData) then
-      Result := '目标位置已有文献库，不能覆盖。请返回并选择「使用安装版文献库」。'
-    else try
-      { ssPostInstall is too late to fail the installation. Extract the existing
-        payload interpreter only for imports; no second runtime in the EXE. }
-      ExtractTemporaryFile('migrate_library.py');
-      ExtractTemporaryFiles('{app}\program\runtime\portable\*');
-      TempPython := ExpandConstant('{tmp}\') + '{app}\program\runtime\portable\python.exe';
-      if not ForceDirectories(ExtractFileDir(TargetData)) then
+  try
+    if RegKeyExists(HKCU, UninstallKey) then
+      Result := Relocate(ExpandConstant('{app}'))
+    else if FileExists(ExpandConstant('{app}\program\PaperLibrary.exe')) then
+      Result := '此处已安装 PaperLibrary，请在应用内更新。如需重新安装，请先卸载，文献库将保留。'
+    else if HasUnexpectedFiles(ExpandConstant('{app}'), 'program') or
+            HasUnexpectedFiles(ExpandConstant('{app}\program'), 'data') then
+      Result := '安装目标包含其他程序文件。请使用空目录或仅保留安装版的 data 文件夹。'
+    else if ModePage.SelectedValueIndex = 1 then begin
+      if not FileExists(AddBackslash(LibraryPage.Values[0]) + 'library.db') then
+        Result := '请选择包含 library.db 的 data 文件夹。'
+      else if DirExists(TargetData) then
+        Result := '目标位置已有文献库，不能覆盖。请返回并选择「使用安装版文献库」。'
+      else if not ForceDirectories(ExtractFileDir(TargetData)) then
         Result := '无法创建文献库目标目录。'
-      else if not Exec(TempPython,
-        '-I -B "' + ExpandConstant('{tmp}\migrate_library.py') + '" "' + LibraryPage.Values[0] + '" "' + TargetData + '"',
-        ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      else if not RunLibraryHelper('"' + LibraryPage.Values[0] + '" "' + TargetData + '"') then
         Result := '旧文献库复制失败，未安装。请关闭旧程序，检查文献库、可用空间及目录链接后重试。原库保留在原处。';
-    except
-      Result := '无法准备文献库导入，未安装：' + GetExceptionMessage;
     end;
+  except
+    Result := '未完成安装准备：' + GetExceptionMessage;
   end;
 end;
