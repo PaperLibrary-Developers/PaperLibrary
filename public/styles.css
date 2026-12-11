@@ -901,8 +901,9 @@ body.side-collapsed .main { margin-left: 0; }
 /* 搜索页空态（开始搜索 / 检索中 / 无结果）：
    右侧固定 248px 筛选栏会把 .search-main 的中心向左挤偏 132px，导致与上方居中的
    PaperLibrary 字标和搜索卡上下错位。宽屏时在左侧补出等宽镜像轨，使上下共享同一中轴；
+   901–1024px 下的抽屉侧栏不占结果区宽度，也可使用镜像轨；
    窄屏筛选栏折到下方或剩余宽度不足时自动退回常规布局。 */
-@media (min-width: 1100px) {
+@media (min-width: 1100px), (min-width: 901px) and (max-width: 1024px) {
   .search-columns:has(> .search-main .empty) {
     display: grid;
     grid-template-columns: 248px minmax(0, 1fr) 248px;
@@ -1764,9 +1765,9 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
   content: ''; width: 1.5px; height: 1.5px; border-radius: 50%;
   margin-top: 1px; background: currentColor;
 }
-/* 提示只在鼠标停在叹号上时展开（JS 挂 is-open），出现在菜单**右侧**、与菜单垂直居中 */
+/* 提示在菜单左侧展开，留在 PDF 面板内，避免被右侧阅读面板遮住。 */
 .reasoning-tip {
-  position: absolute; left: calc(100% + 8px); right: auto; top: -8px; z-index: 60;
+  position: absolute; right: calc(100% + 8px); top: -8px; z-index: 60;
   width: 186px; padding: 7px 9px; border-radius: var(--radius-sm);
   background: var(--surface); border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-2); color: var(--text);
@@ -1778,9 +1779,9 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 }
 .reasoning-tip b { font-weight: 700; }
 .reasoning-tip.is-open { visibility: visible; opacity: 1; transform: none; }
-/* 面板太窄时右边放不下（会顶出视口），退回菜单下方 */
+/* PDF 面板较窄时，提示放到菜单下方。 */
 @container (max-width: 560px) {
-  .reasoning-tip { left: auto; right: 0; top: calc(100% + 6px); transform: translateY(-3px); }
+  .reasoning-tip { right: 0; top: calc(100% + 6px); transform: translateY(-3px); }
 }
 
 
