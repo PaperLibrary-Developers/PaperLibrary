@@ -148,21 +148,21 @@ class Launcher
         form.ClientSize = new Size(1280, 820);
         form.StartPosition = FormStartPosition.CenterScreen;
         form.MinimumSize = new Size(900, 600);
-        form.BackColor = Color.FromArgb(243, 241, 234);
+        form.BackColor = Color.FromArgb(243, 246, 250);
         form.AutoScaleMode = AutoScaleMode.Dpi;
         try { form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
         catch (Exception) { }
 
         webView = new WebView2();
         webView.Dock = DockStyle.Fill;
-        try { webView.DefaultBackgroundColor = Color.FromArgb(243, 241, 234); }
+        try { webView.DefaultBackgroundColor = Color.FromArgb(243, 246, 250); }
         catch (Exception) { }
 
         loading = new Label();
         loading.Dock = DockStyle.Fill;
         loading.TextAlign = ContentAlignment.MiddleCenter;
         loading.Font = new Font("Microsoft YaHei UI", 12f);
-        loading.BackColor = Color.FromArgb(243, 241, 234);
+        loading.BackColor = Color.FromArgb(243, 246, 250);
         loading.Text = "正在启动文献库服务…";
 
         form.Controls.Add(webView);
@@ -228,6 +228,7 @@ class Launcher
             if (closing) return;
 
             CoreWebView2 core = webView.CoreWebView2;
+            // 保持桌面端默认 110% 缩放（与 f904210 约定一致，相当于 Ctrl + 滚轮放大一档）
             webView.ZoomFactor = 1.1;
             core.Settings.AreDevToolsEnabled = !string.IsNullOrEmpty(debugPort);
             core.Settings.AreDefaultContextMenusEnabled = true;
@@ -944,6 +945,14 @@ class Launcher
                 ReadEndNoteDrop(requestId, e);
             return;
         }
+        if (type == LauncherCore.AppearanceSyncType)
+        {
+            bool dark = LauncherCore.JsonString(payload, "theme") == "night";
+            bool glass = LauncherCore.JsonString(payload, "skin") != "classic";
+            if (form != null && !form.IsDisposed)
+                form.BeginInvoke(new Action(delegate { ApplyWindowTheme(dark, glass); }));
+            return;
+        }
         string error;
         InstallRequest request = LauncherCore.ParseInstallRequest(json, out error);
         if (request == null)
@@ -1267,6 +1276,35 @@ class Launcher
         }
         catch (Exception) { }
     }
+
+    static void ApplyWindowTheme(bool dark, bool glass)
+    {
+        try
+        {
+            if (form == null || form.IsDisposed) return;
+            Color bg = dark
+                ? (glass ? Color.FromArgb(15, 20, 28) : Color.FromArgb(20, 22, 26))
+                : (glass ? Color.FromArgb(243, 246, 250) : Color.FromArgb(243, 241, 234));
+            form.BackColor = bg;
+            if (webView != null && !webView.IsDisposed)
+            {
+                try { webView.DefaultBackgroundColor = bg; }
+                catch (Exception) { }
+            }
+            if (!form.IsHandleCreated) return;
+            int enabled = dark ? 1 : 0;
+            // DWMWA_USE_IMMERSIVE_DARK_MODE: Win10 20H1+/Win11 为 20，旧版 Win10 1903/1909 为 19
+            if (DwmSetWindowAttribute(form.Handle, 20, ref enabled, sizeof(int)) != 0)
+                DwmSetWindowAttribute(form.Handle, 19, ref enabled, sizeof(int));
+        }
+        catch (Exception ex)
+        {
+            Log("apply window theme failed: " + ex.Message);
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")]
     static extern IntPtr FindWindowNative(string className, string windowName);

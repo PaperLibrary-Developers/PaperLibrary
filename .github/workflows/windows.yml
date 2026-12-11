@@ -69,6 +69,32 @@ jobs:
           if (-not $zip) { throw "Verified application ZIP missing" }
           python -X utf8 -B test/native_acceptance/native_update_acceptance.py --zip $zip.FullName --scenario rollback --out (Join-Path $env:RUNNER_TEMP "native-rollback")
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Stage manual preview test package
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem (Join-Path $env:RUNNER_TEMP "paperlibrary-check") -Filter PaperLibrary-smoke.zip -Recurse | Select-Object -First 1
+          $setup = Join-Path $env:RUNNER_TEMP "setup-smoke/PaperLibrary-Setup.exe"
+          $preview = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP "preview-package")
+          $tag = (Get-Content version.json -Raw | ConvertFrom-Json).tag
+          $sha = (git rev-parse --short HEAD).Trim()
+          Copy-Item $zip.FullName (Join-Path $preview.FullName "PaperLibrary.$tag.preview-$sha.zip")
+          if (Test-Path $setup) {
+            Copy-Item $setup (Join-Path $preview.FullName "PaperLibrary-Setup.exe")
+          }
+          "PREVIEW_DIR=$($preview.FullName)" >> $env:GITHUB_ENV
+
+      - name: Upload manual preview test package
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: windows-preview-package
+          path: ${{ env.PREVIEW_DIR }}
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+
       - name: Write Windows verification summary
         if: ${{ !cancelled() }}
         continue-on-error: true
