@@ -1269,22 +1269,70 @@ html[data-skin="glass"] .fld-home-kid {
   border: 1px solid var(--glass-line);
 }
 
-/* Harmonized palette-aware Finder folder tints on Home cards */
+/* Harmonized palette-aware Finder folder families on Home cards */
 html[data-skin="glass"] .fld-home-card {
   --fld-tint-top: color-mix(in srgb, var(--accent) 76%, #ffffff);
   --fld-tint-bot: var(--accent);
 }
 html[data-skin="glass"] .fld-home-card:nth-child(3n+2) {
-  --fld-tint-top: #98a2e6;
-  --fld-tint-bot: #6c77c4;
+  --fld-tint-top: #8ea2e0;
+  --fld-tint-bot: #6277bc;
 }
 html[data-skin="glass"] .fld-home-card:nth-child(3n) {
-  --fld-tint-top: #7bb9e8;
-  --fld-tint-bot: #4789bf;
+  --fld-tint-top: #76b8df;
+  --fld-tint-bot: #4589b6;
+}
+html[data-skin="glass"][data-glass-palette="mist"] .fld-home-card:nth-child(3n+2) {
+  --fld-tint-top: #92a2dc;
+  --fld-tint-bot: #6577b8;
+}
+html[data-skin="glass"][data-glass-palette="mist"] .fld-home-card:nth-child(3n) {
+  --fld-tint-top: #7bc2cf;
+  --fld-tint-bot: #4992a2;
+}
+html[data-skin="glass"][data-glass-palette="wisteria"] .fld-home-card:nth-child(3n+2) {
+  --fld-tint-top: #d6a2cc;
+  --fld-tint-bot: #a46b99;
+}
+html[data-skin="glass"][data-glass-palette="wisteria"] .fld-home-card:nth-child(3n) {
+  --fld-tint-top: #96ace6;
+  --fld-tint-bot: #677ec0;
 }
 html[data-skin="glass"][data-glass-palette="mono"] .fld-home-card {
-  --fld-tint-top: #98989e;
-  --fld-tint-bot: #626268;
+  --fld-tint-top: #a2a2a8;
+  --fld-tint-bot: #66666d;
+}
+html[data-skin="glass"][data-glass-palette="mono"] .fld-home-card:nth-child(3n+2) {
+  --fld-tint-top: #b4b4ba;
+  --fld-tint-bot: #77777f;
+}
+html[data-skin="glass"][data-glass-palette="mono"] .fld-home-card:nth-child(3n) {
+  --fld-tint-top: #8f8f96;
+  --fld-tint-bot: #55555c;
+}
+html[data-skin="glass"][data-glass-palette="amber"] .fld-home-card:nth-child(3n+2) {
+  --fld-tint-top: #e2a782;
+  --fld-tint-bot: #b5734d;
+}
+html[data-skin="glass"][data-glass-palette="amber"] .fld-home-card:nth-child(3n) {
+  --fld-tint-top: #dbc68f;
+  --fld-tint-bot: #a68e55;
+}
+html[data-skin="glass"][data-glass-palette="rose"] .fld-home-card:nth-child(3n+2) {
+  --fld-tint-top: #cc9ebc;
+  --fld-tint-bot: #996788;
+}
+html[data-skin="glass"][data-glass-palette="rose"] .fld-home-card:nth-child(3n) {
+  --fld-tint-top: #e8b5a8;
+  --fld-tint-bot: #b97d70;
+}
+html[data-skin="glass"][data-glass-palette="olive"] .fld-home-card:nth-child(3n+2) {
+  --fld-tint-top: #92ba9f;
+  --fld-tint-bot: #5e886d;
+}
+html[data-skin="glass"][data-glass-palette="olive"] .fld-home-card:nth-child(3n) {
+  --fld-tint-top: #d1c592;
+  --fld-tint-bot: #9e9058;
 }
 html[data-skin="glass"] .fld-home-card:not(.fld-home-card--uncat, .fld-home-card--new) .fld-home-ico {
   background: transparent;
