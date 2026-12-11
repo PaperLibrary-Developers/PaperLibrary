@@ -228,8 +228,8 @@ class Launcher
             if (closing) return;
 
             CoreWebView2 core = webView.CoreWebView2;
-            // 保持 1.0 原生缩放：Windows 系统已按 125%/150% DPI 缩放，再叠加 1.1 会让 1px 玻璃细线发虚并压缩视口
-            webView.ZoomFactor = 1.0;
+            // 保持桌面端默认 110% 缩放（与 f904210 约定一致，相当于 Ctrl + 滚轮放大一档）
+            webView.ZoomFactor = 1.1;
             core.Settings.AreDevToolsEnabled = !string.IsNullOrEmpty(debugPort);
             core.Settings.AreDefaultContextMenusEnabled = true;
             core.Settings.IsStatusBarEnabled = false;
