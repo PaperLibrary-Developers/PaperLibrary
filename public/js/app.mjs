@@ -69,6 +69,18 @@ const { h, toast, debounce } = util
     button.setAttribute('aria-label', button.title)
   }
 
+  let lastHostAppearance = ''
+  function syncHostAppearance (theme, skin) {
+    const key = theme + ':' + skin
+    if (key === lastHostAppearance) return
+    const post = globalThis.chrome?.webview?.postMessage
+    if (typeof post !== 'function') return
+    lastHostAppearance = key
+    try {
+      post.call(globalThis.chrome.webview, { type: 'paperlibrary:appearance.sync', theme, skin })
+    } catch (err) { /* 普通浏览器或旧宿主忽略 */ }
+  }
+
   function syncAppearance () {
     const theme = state.prefs.theme === 'night' ? 'night' : 'paper'
     const skin = state.prefs.skin === 'glass' ? 'glass' : 'classic'
@@ -80,6 +92,7 @@ const { h, toast, debounce } = util
     if (root.dataset.skin !== skin) root.dataset.skin = skin
     const palette = glassPalette(state.prefs.glassPalette)
     if (root.dataset.glassPalette !== palette) root.dataset.glassPalette = palette
+    syncHostAppearance(theme, skin)
     const group = document.getElementById('appearance-palette')
     if (group) {
       group.hidden = group.disabled = skin !== 'glass'
