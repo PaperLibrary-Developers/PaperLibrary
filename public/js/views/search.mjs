@@ -6,6 +6,7 @@ import { api } from '../api.mjs'
 import { getState, patch } from '../state/store.mjs'
 import { go, refreshMeta, rememberTitles, savePrefs, scheduleRender, setView } from '../shell/app-api.mjs'
 import * as foldersUi from '../folders.mjs'
+import { svgIcon } from '../icons.mjs'
 
   const { h, toast, rich, typeLabel, authorsText, toPlainText } = util
   const { paperCard, paperRow } = components
@@ -290,12 +291,14 @@ import * as foldersUi from '../folders.mjs'
     const searchViewToggle = h('div.btn-group', { title: '切换卡片 / 紧凑视图' },
       h('button.btn.sm' + (getState().prefs.view === 'cards' ? '.primary' : ''), {
         type: 'button', 'aria-label': '卡片视图', 'data-view': 'cards',
+        html: svgIcon('grid', 15),
         onclick: () => { setView('cards') }
-      }, '▦'),
+      }),
       h('button.btn.sm' + (getState().prefs.view === 'rows' ? '.primary' : ''), {
         type: 'button', 'aria-label': '紧凑列表', 'data-view': 'rows',
+        html: svgIcon('rows', 15),
         onclick: () => { setView('rows') }
-      }, '☰')
+      })
     )
 
     function apply (options) {
@@ -1396,8 +1399,8 @@ import * as foldersUi from '../folders.mjs'
 
     /* ---------- 顶部两个 Tab：本地库 / 网络检索 ---------- */
 
-    const tabLocal = h('button.search-tab', { type: 'button' }, '🏠 本地库')
-    const tabWeb = h('button.search-tab', { type: 'button' }, '🌐 网络检索')
+    const tabLocal = h('button.search-tab', { type: 'button' }, h('span.btn-ico.is-svg', { html: svgIcon('local', 15) }), '本地库')
+    const tabWeb = h('button.search-tab', { type: 'button' }, h('span.btn-ico.is-svg', { html: svgIcon('web', 15) }), '网络检索')
     const tabBar = h('div', { id: 'search-tabs', role: 'group', 'aria-label': '搜索范围' }, tabLocal, tabWeb)
     /* 结果工具条：左边「← 返回全部文献」，右边条数 + 排序 + 视图切换。
        跟下面的结果列表用同一条细线分界，扫读时层级是「工具条 → 列表」，不再和卡片混在一起。 */

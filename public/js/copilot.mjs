@@ -22,6 +22,7 @@ import * as md from './markdown.mjs'
 import { api } from './api.mjs'
 import { go, lookupTitle } from './shell/app-api.mjs'
 import { getState, subscribe } from './state/store.mjs'
+import { svgIcon } from './icons.mjs'
 
 const { h, toast } = util
 
@@ -511,7 +512,7 @@ export function copilotSideEntry (options) {
       if (opts.onOpen) opts.onOpen()
     }
   },
-    h('span.nav-ico', '💬'),
+    h('span.nav-ico', { html: svgIcon('copilot', 17) }),
     h('span', '智能问答助手'),
     h('span.side-doc-badge', 'COPILOT')
   )

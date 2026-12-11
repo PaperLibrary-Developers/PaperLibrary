@@ -292,6 +292,10 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
   font-variant-emoji: emoji;
   opacity: .92;
 }
+.nav-ico svg, .btn-ico svg, .btn.icon svg, .search-wrap .ico svg { display: block; }
+.btn-ico.is-svg { width: 15px; height: 15px; font-size: 1em; opacity: .88; }
+html:not([data-skin="glass"]) .fld-svg-tahoe { display: none; }
+html[data-skin="glass"] .fld-svg-classic { display: none; }
 /* 侧栏图标列锁死 20px：加上 gap 8px 正好等于原来的 18+10，
    「分类文件夹」与各个导航项的标签文字仍然对齐在同一条竖线上 */
 .nav-ico { width: 20px; height: 20px; }

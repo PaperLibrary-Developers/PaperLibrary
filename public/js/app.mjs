@@ -3,6 +3,7 @@
       依赖方向是单向的：views/components → shell/app-api；app.mjs → shell/app-api + views（注册路由），
       所以不存在循环依赖。state 本体在 state/store.mjs。 */
 import * as util from './util.mjs'
+import { svgIcon } from './icons.mjs'
 import { glassPalette, isGlassPalette } from './state/glass-palette.mjs'
 import * as searchSyntax from './search.mjs'
 import { api } from './api.mjs'
@@ -63,7 +64,7 @@ const { h, toast, debounce } = util
   function syncThemeButton (button) {
     if (!button) return
     const night = state.prefs.theme === 'night'
-    button.textContent = night ? '☾' : '☀'
+    button.innerHTML = svgIcon(night ? 'moon' : 'sun', 16)
     button.title = night ? '切换到浅色（T）' : '切换到深色（T）'
     button.setAttribute('aria-label', button.title)
   }
@@ -357,12 +358,12 @@ const { h, toast, debounce } = util
     '<path d="M4.5 9h15l-7.5 9.2z" fill="currentColor"/>' +
     '</svg>'
 
-  /* 导航图标混着两类字形：彩色 emoji（🖼 🔬 📖）和文字符号（▤ ★ ⌕ ⇄ ⚙）。
-     符号是细线框，同样字号下墨迹比 emoji 小一截，所以打上 is-sym 让 CSS 单独提一档字号，
-     两类图标看起来才一样重——不这么做，Windows 上「搜索 ⌕」会明显比「图表 🖼」小一号。 */
+  /* 导航图标：统一使用 icons.mjs 中的单色线性 SVG（currentColor），保留未知字符的纯文本兜底 */
   const SYMBOL_ICONS = '▤★☆⌕⇄'
-  function icoSpan (ch) {
-    return h('span.nav-ico' + (SYMBOL_ICONS.includes(ch) ? '.is-sym' : ''), ch)
+  function icoSpan (icon) {
+    const markup = svgIcon(icon, 17)
+    if (markup) return h('span.nav-ico', { html: markup })
+    return h('span.nav-ico' + (SYMBOL_ICONS.includes(icon) ? '.is-sym' : ''), icon)
   }
 
   function navItem (label, hash, icon, count, active, countKey, onNavigate) {
@@ -437,9 +438,9 @@ const { h, toast, debounce } = util
     activeFolderTree = folderTree
     // 先用缓存画（可能为空），再异步拉一次真实目录树
     folderTree.reload().then(updateFolderHomeCount)
-    const folderHomeEl = navItem('主页', '#/', '🗂', null, activePath === '/', 'folders')
-    const totalEl = navItem('全部文献', '#/all', '▤', state.stats ? state.stats.total : null, activePath === '/all', 'total')
-    const starredEl = navItem('我的收藏', '#/starred', '★',
+    const folderHomeEl = navItem('主页', '#/', 'home', null, activePath === '/', 'folders')
+    const totalEl = navItem('全部文献', '#/all', 'library', state.stats ? state.stats.total : null, activePath === '/all', 'total')
+    const starredEl = navItem('我的收藏', '#/starred', 'star',
       state.stats && state.stats.starred ? state.stats.starred : null, activePath === '/starred', 'starred')
     const footStats = h('span', state.stats ? `共 ${state.stats.total} 条 · ${state.stats.tags} 个标签` : '读取中…')
     sidebarCountEls.foot = footStats
@@ -474,16 +475,16 @@ const { h, toast, debounce } = util
         )
       ),
       h('nav.nav', { 'aria-label': '主导航' }, folderHomeEl, totalEl, starredEl,
-        navItem('搜索', '#/search', '⌕', null, activePath === '/search', null, () => {
+        navItem('搜索', '#/search', 'search', null, activePath === '/search', null, () => {
           // 回到上次的搜索条件与结果（用户抱怨过：切去看一篇文献再回来，搜索就被清空了）
           const last = state.lastSearchParams
           go('search', last && Object.keys(last).length ? last : undefined)
         }),
-        navItem('年份时间线', '#/timeline', '⏱', null, activePath === '/timeline'),
+        navItem('年份时间线', '#/timeline', 'timeline', null, activePath === '/timeline'),
         // 合并后新增：PaperLibrary 的三项能力（图表画廊 / 横向对比 / 深度分析）
-        navItem('图表画廊', '#/figures', '🖼', null, activePath === '/figures'),
-        navItem('横向对比', '#/compare', '⇄', null, activePath === '/compare'),
-        navItem('深度分析', '#/deep', '🔬', null, activePath === '/deep')
+        navItem('图表画廊', '#/figures', 'figures', null, activePath === '/figures'),
+        navItem('横向对比', '#/compare', 'compare', null, activePath === '/compare'),
+        navItem('深度分析', '#/deep', 'deep', null, activePath === '/deep')
       ),
       // 分类文件夹：和导航同处左侧栏，但它是「树」，单独一块更好读。
       // 新建 / 管理两个入口放在这一块的表头，符合「整合到分类与导航区域」的要求。
@@ -517,7 +518,7 @@ const { h, toast, debounce } = util
       // 底部区块：文档入口 + 统计/提示。用 margin-top:auto 整体贴底，
       // 这样入口正好落在「共 N 条 · N 个标签」上方那一块，而不是挤在功能导航里
       h('div.side-bottom',
-        navItem('设置与备份', '#/settings', '⚙', null, activePath === '/settings'),
+        navItem('设置与备份', '#/settings', 'settings', null, activePath === '/settings'),
         // 智能问答助手：唯一的入口就是这一行（紧贴「使用文档」上方），点开在左下角弹对话框。
         // 对话不放在侧栏里：侧栏只有 222px，放不下 Markdown 回答的正文宽度。
         // 窄屏点它是「开抽屉再开面板」，所以顺手把抽屉收起来，别让遮罩挡住对话框。
@@ -531,7 +532,7 @@ const { h, toast, debounce } = util
             closeDrawer({ deferFocus: true })
           }
         },
-          icoSpan('📖'),
+          icoSpan('guide'),
           h('span', '使用文档')
         ),
         h('button.side-doc', {
@@ -540,7 +541,7 @@ const { h, toast, debounce } = util
             closeDrawer()
             openFeedback()
           }
-        }, icoSpan('✎'), h('span', '反馈')),
+        }, icoSpan('feedback'), h('span', '反馈')),
         h('div.side-foot',
           footStats,
           footMissing,
@@ -706,11 +707,15 @@ const { h, toast, debounce } = util
     }, ...buildSortOptions())
 
     const viewCards = h('button.btn.sm' + (state.prefs.view === 'cards' ? '.primary' : ''), {
-      type: 'button', 'aria-label': '卡片视图', 'data-view': 'cards', onclick: () => setView('cards')
-    }, '▦')
+      type: 'button', 'aria-label': '卡片视图', 'data-view': 'cards',
+      html: svgIcon('grid', 15),
+      onclick: () => setView('cards')
+    })
     const viewRows = h('button.btn.sm' + (state.prefs.view === 'rows' ? '.primary' : ''), {
-      type: 'button', 'aria-label': '紧凑列表', 'data-view': 'rows', onclick: () => setView('rows')
-    }, '☰')
+      type: 'button', 'aria-label': '紧凑列表', 'data-view': 'rows',
+      html: svgIcon('rows', 15),
+      onclick: () => setView('rows')
+    })
     const viewToggle = h('div.btn-group', { title: '切换卡片 / 紧凑视图' }, viewCards, viewRows)
 
     const themeBtn = h('button.btn.icon', { type: 'button', id: 'theme-toggle', onclick: toggleTheme })
@@ -721,7 +726,7 @@ const { h, toast, debounce } = util
     // 这些页面自己带搜索框（搜索页、图表画廊），顶栏那个「快速筛选书库」的输入框就别再占位置了
     const hideTopSearch = path => path === '/search' || path === '/figures'
     const searchWrap = h('div.search-wrap',
-      h('span.ico', '⌕'),
+      h('span.ico', { html: svgIcon('search', 15) }),
       search,
       suggest,
       h('span.search-hint', 'Ctrl K')
@@ -733,8 +738,9 @@ const { h, toast, debounce } = util
       // aria-expanded / aria-label / title 统一由 syncSidebar() 维护。
       h('button.btn.icon.side-toggle', {
         type: 'button', id: 'side-toggle', 'aria-controls': 'sidebar',
+        html: svgIcon('sidebar', 17),
         onclick: () => toggleSidebar()
-      }, '☰'),
+      }),
       searchWrap,
       h('div.toolbar',
         onList ? sort : null,
@@ -742,7 +748,7 @@ const { h, toast, debounce } = util
         // 「导入 PDF」按钮已去掉：拖 PDF 与 DOI 抓取现在都在 #/new 的万能导入区里
         h('button.btn.primary', {
           type: 'button', onclick: () => { go('#/new') }
-        }, '＋ 新增文献'),
+        }, h('span.btn-ico.is-svg', { html: svgIcon('plus', 15, 2.1) }), '新增文献'),
         themeBtn
       )
     )
