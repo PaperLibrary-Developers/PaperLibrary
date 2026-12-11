@@ -267,7 +267,7 @@ async function detailHandler (ctx) {
       return
     }
     const height = pdfMod.pdfPanel.getBoundingClientRect().height || pdfMod.pdfPanel.offsetHeight
-    if (height >= 160) readSide.style.height = Math.round(height) + 'px'
+    if (height >= 160) readSide.style.height = Math.max(460, Math.round(height)) + 'px'
   }
 
   /* ---------- 启动内置阅读器并对齐高度 ---------- */

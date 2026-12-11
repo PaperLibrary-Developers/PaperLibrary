@@ -207,7 +207,7 @@ export function buildPdfAndAttachments ({
   )
   const originalPdfActions = h('div.pdf-head-actions',
     pdfOk ? translateSplit : null,
-    paper.endnote ? null : h('button.btn.sm', { type: 'button', onclick: () => uploadInput.click() }, paper.pdfFile ? '更换文件' : '上传 PDF'),
+    paper.pdfFile && !paper.endnote ? h('button.btn.sm', { type: 'button', onclick: () => uploadInput.click() }, '更换文件') : null,
     paper.pdfFile && !paper.endnote ? h('button.btn.sm.danger', {
       type: 'button',
       onclick: async () => {

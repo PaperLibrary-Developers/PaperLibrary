@@ -91,10 +91,13 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       'aria-describedby': 'palette-help'
     }, h('legend', '玻璃色系'),
     h('div.palette-options', ...Object.entries(GLASS_PALETTES).map(([value, label]) =>
-      h('label.palette-option', h('input', {
-        type: 'radio', name: 'glass-palette', value, checked: glassPalette(state.prefs.glassPalette) === value,
-        onchange: ev => { if (ev.target.checked) savePrefs({ glassPalette: value }, { silent: true }) }
-      }), label))),
+      h('label.palette-option', { 'data-palette': value },
+        h('input', {
+          type: 'radio', name: 'glass-palette', value, checked: glassPalette(state.prefs.glassPalette) === value,
+          onchange: ev => { if (ev.target.checked) savePrefs({ glassPalette: value }, { silent: true }) }
+        }),
+        h('span.palette-swatch', { 'aria-hidden': 'true' }),
+        h('span', label)))),
     h('div.hint', { id: 'palette-help' }, '按钮、选中态和背景光晕一起换色，明暗模式不变。'))
 
     const prefPanel = h('div.form-grid',
@@ -103,12 +106,12 @@ import { settingsBackButton, settingsNavigation } from './settings-navigation.mj
       h('div.field', h('label', { for: 'appearance-skin' }, '界面样式'), skinSelect),
       h('div.field', h('label', { for: 'appearance-theme' }, '明暗模式'), themeSelect),
       paletteGroup,
-      h('div.field', h('label', '快捷键'),
-        h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', paddingTop: '5px' } },
-          h('span.kbd', 'Ctrl+K'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '搜索'),
-          h('span.kbd', 'N'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '新增'),
-          h('span.kbd', 'T'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '切换明暗'),
-          h('span.kbd', 'Ctrl+S'), h('span', { style: { fontSize: '12.5px', color: 'var(--muted)' } }, '保存表单')
+      h('div.field', { style: { gridColumn: '1 / -1' } }, h('label', '快捷键'),
+        h('div.kbd-list',
+          h('span.kbd-pair', h('span.kbd', 'Ctrl+K'), '搜索'),
+          h('span.kbd-pair', h('span.kbd', 'N'), '新增'),
+          h('span.kbd-pair', h('span.kbd', 'T'), '切换明暗'),
+          h('span.kbd-pair', h('span.kbd', 'Ctrl+S'), '保存表单')
         ))
     )
 

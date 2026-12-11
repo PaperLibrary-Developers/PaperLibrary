@@ -1107,15 +1107,15 @@ a.external-title:hover { color: var(--accent-text); }
 .pdf-head-actions[hidden] { display: none; }
 
 @container (max-width: 560px) {
-  /* 占满整行，改成等宽网格：4 个动作 2×2，3 个动作按 2+1 不留锯齿右边缘 */
-  .pdf-head-actions {
+  /* 仅当动作组有多个按钮时才改等宽网格：4 个动作 2×2，3 个动作 2+1；单按钮保持紧凑不拉满 */
+  .pdf-head-actions:has(> :nth-child(2)) {
     flex: 1 1 100%;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
     gap: 6px;
     justify-content: stretch;
   }
-  .pdf-head-actions > * { width: 100%; }
+  .pdf-head-actions:has(> :nth-child(2)) > * { width: 100%; }
   .pdf-head-actions[hidden] { display: none; }
 }
 
@@ -2277,7 +2277,7 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 
 /* PDF */
 .pdf-frame { width: 100%; height: min(78vh, 900px); border: 0; background: var(--surface-3); border-radius: 0 0 var(--radius) var(--radius); }
-.pdf-empty { padding: 26px 18px; text-align: center; color: var(--muted); display: grid; gap: 12px; justify-items: center; }
+.pdf-empty { min-height: 360px; padding: 32px 22px; text-align: center; color: var(--muted); display: grid; gap: 12px; justify-items: center; align-content: center; }
 
 /* ---------- 表单 ---------- */
 .form { display: grid; gap: 16px; }

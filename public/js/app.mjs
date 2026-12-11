@@ -625,7 +625,7 @@ const { h, toast, debounce } = util
       type: 'search',
       id: 'search-input',
       // 首页的搜索框只做「快速筛选」；想按年份/作者/期刊等组合条件，按回车去搜索页
-      placeholder: '快速筛选标题、作者、摘要…  支持 AND/OR/NOT；回车进入搜索页，#标签 可筛标签',
+      placeholder: '筛选标题、作者或 #标签…（回车深搜）',
       value: state.query.qRaw || state.query.q,
       autocomplete: 'off',
       role: 'combobox',
@@ -731,9 +731,10 @@ const { h, toast, debounce } = util
       suggest,
       h('span.search-hint', 'Ctrl K')
     )
-    searchWrap.hidden = hideTopSearch(activePath)
+    const minimalTopbar = hideTopSearch(activePath)
+    searchWrap.hidden = minimalTopbar
 
-    const bar = h('header.topbar', { id: 'topbar' },
+    const bar = h('header.topbar' + (minimalTopbar ? '.is-minimal' : ''), { id: 'topbar' },
       // 侧栏抽屉开关：任何尺寸都显示（窄屏开浮层抽屉，宽屏收起/展开停靠侧栏）。
       // aria-expanded / aria-label / title 统一由 syncSidebar() 维护。
       h('button.btn.icon.side-toggle', {
@@ -761,7 +762,9 @@ const { h, toast, debounce } = util
       // 同一类页面之间切换时（例如「文献详情 → 搜索」都算 plain），这里也要跟着改，
       // 否则从详情页进搜索页时顶栏搜索框还杵在那儿。
       const nowPath = parseHash().path
-      searchWrap.hidden = hideTopSearch(nowPath)
+      const hide = hideTopSearch(nowPath)
+      searchWrap.hidden = hide
+      bar.classList.toggle('is-minimal', hide)
       // 用户正在搜索框里打字时不要回写，否则光标会跳到末尾
       if (document.activeElement !== search) {
         const want = state.query.qRaw != null && state.query.qRaw !== '' ? state.query.qRaw : (state.query.q || '')

@@ -262,7 +262,7 @@ import { svgIcon } from '../icons.mjs'
     const input = h('input.input', {
       type: 'search',
       id: 'search-page-input',
-      placeholder: '搜索标题、作者、摘要、正文…（输入即搜，支持前缀 / 子串；AND / OR / NOT 与括号；#标签 可筛标签）',
+      placeholder: '搜索标题、作者、摘要或正文… 支持 AND / OR / NOT、#标签',
       value: state.q,
       autocomplete: 'off',
       // 输入即搜：防抖后只在结果区就地刷新，不重绘整页（重绘会把输入框连焦点一起换掉）
@@ -475,10 +475,8 @@ import { svgIcon } from '../icons.mjs'
               }, '· 布尔逻辑已生效')
             : null].filter(Boolean)
         : []))
-      // 结果区左侧的返回入口
-      tagRow.replaceChildren(
-        h('button.btn.sm.ghost', { type: 'button', onclick: () => go('#/') }, '← 返回全部文献')
-      )
+      // 顶部 .hero-head 已有统一返回入口，这里不再重复放第二个返回按钮
+      tagRow.replaceChildren()
 
       if (!showCount) {
         results.replaceChildren(h('div.empty',
