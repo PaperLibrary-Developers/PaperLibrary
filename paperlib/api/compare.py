@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from paperlib.adapters.llm import LLMError
 from paperlib.legacy import compare_engine
 from paperlib.domain import workstation
 
@@ -66,8 +67,8 @@ def run(ctx):
                 report = workstation.synthesis(ctx.services, papers, template, keys, body.get("generate") is True)
             except ValueError as exc:
                 return ctx.fail(400, str(exc))
-            except Exception:
-                return ctx.fail(502, "综合分析失败，请检查模型设置或稍后重试。")
+            except LLMError as exc:
+                return ctx.fail(502, "综合分析失败：" + str(exc))
             return ctx.json(200, {"ok": True, "report": report})
         targets = body.get("generateIds", ids)
         if not isinstance(targets, list) or any(pid not in ids for pid in targets):

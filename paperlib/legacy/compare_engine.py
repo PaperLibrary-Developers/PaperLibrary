@@ -169,24 +169,41 @@ def _sentences(text):
     return [re.sub(r"\s+", " ", s).strip() for s in parts if s and len(s.strip()) >= 12]
 
 
+PROMPT_CHARS = 12000
+
+
 def _paper_blob(paper, full_text="", figures=None, *, include_readings=False):
-    """离线抽取的素材：题录 + 摘要 + 正文节选 + 图注。"""
+    """本地素材保留笔记，提交给模型的素材按正文、图表各自的预算截取。"""
     chunks = []
     for key in ("title", "abstract", "keywords", "summary", "notes"):
+        if include_readings and key == "notes":
+            continue
         value = paper.get(key)
         if isinstance(value, list):
             value = "、".join(str(v) for v in value)
         if value:
             chunks.append(str(value))
+    metadata = "\n".join(chunks)
+    chunks = []
     for fig in (figures or [])[:20]:
         caption = str(fig.get("caption") or "").strip()
         if caption:
             chunks.append(caption)
         if include_readings and fig.get("saved_reading"):
             chunks.append("已有 AI 解读（辅助线索，核对正文）：" + fig["saved_reading"])
-    if full_text:
-        chunks.append(str(full_text)[:MAX_LOCAL_TEXT])
-    return "\n".join(chunks)
+    if not include_readings:
+        return "\n".join([metadata, *chunks, str(full_text or "")[:MAX_LOCAL_TEXT]])
+    # Never let generated interpretations displace the paper. Prioritize both
+    # introduction and conclusions; spare space goes to the source text first.
+    metadata = metadata[:2000]
+    figures_text = "\n".join(chunks)
+    text = str(full_text or "")
+    available = PROMPT_CHARS - len(metadata) - 2
+    budget = available - min(len(figures_text), 3000)
+    if len(text) > budget:
+        head = budget * 2 // 3
+        text = text[:head] + "\n…\n" + text[-(budget - head - 3):]
+    return "\n".join([metadata, text, figures_text[:available - len(text)]]).strip()
 
 
 def extract_local_values(blob, fields):
@@ -241,8 +258,10 @@ def _llm_usage(response):
             return int(usage.get(key) or 0)
         except (TypeError, ValueError):
             return 0
-    return {"prompt_tokens": _int("prompt_tokens") or _int("promptTokens"),
-            "completion_tokens": _int("completion_tokens") or _int("completionTokens")}
+    return {"prompt_tokens": (_int("prompt_tokens") or _int("promptTokens")
+                              or _int("input_tokens") or _int("promptTokenCount")),
+            "completion_tokens": (_int("completion_tokens") or _int("completionTokens")
+                                  or _int("output_tokens") or _int("candidatesTokenCount"))}
 
 
 def _parse_json_object(raw):
@@ -271,16 +290,16 @@ def build_llm_prompt(paper, fields, blob):
              "", "# 维度"]
     for field in fields:
         lines.append("- %s（%s）：%s" % (field["key"], field["label"], field.get("hint", "")))
-    lines += ["", "# 论文", blob[:12000]]
+    lines += ["", "# 论文", blob[:PROMPT_CHARS]]
     return "\n".join(lines)
 
 
-def llm_ready(llm):
+def llm_ready(llm, endpoint=None):
     """把 services.llm.ready() 归一成 bool（适配器可能返回 bool / dict / Readiness 对象）。"""
     if llm is None:
         return False
     try:
-        state = llm.ready()
+        state = llm.readiness(endpoint) if endpoint is not None else llm.ready()
     except Exception:  # noqa: BLE001 - ready() 未实现或抛错都算不可用
         return False
     if isinstance(state, bool):
@@ -290,10 +309,10 @@ def llm_ready(llm):
     return bool(getattr(state, "ready", False))
 
 
-def _extract_with_llm(services, paper, fields, blob):
+def _extract_with_llm(services, paper, fields, blob, *, endpoint=None):
     """返回 (values, usage)；失败/无 Key 返回 (None, 空用量)。"""
     llm = getattr(services, "llm", None)
-    if not llm_ready(llm):
+    if not llm_ready(llm, endpoint):
         return None, None
 
     messages = [
@@ -301,24 +320,32 @@ def _extract_with_llm(services, paper, fields, blob):
         {"role": "user", "content": build_llm_prompt(paper, fields, blob)},
     ]
     try:
-        response = llm.chat(messages, {"maxTokens": 1400, "temperature": 0.1, "json": True})
+        options = {"maxTokens": 6000, "timeoutMs": 180000}
+        response = llm.chat(messages, options, **({"endpoint": endpoint} if endpoint is not None else {}))
     except NotImplementedError:
         return None, None
     except Exception:  # noqa: BLE001 - 在线失败必须降级，不能 502
         return None, None
 
+    if isinstance(response, dict) and response.get("finish_reason") in ("length", "max_tokens"):
+        return None, None
     parsed = _parse_json_object(_llm_text(response))
     if not parsed:
         return None, None
     values = {}
+    explicit = 0
     for field in fields:
         value = parsed.get(field["key"])
         if isinstance(value, (list, tuple)):
             value = "；".join(str(v) for v in value)
         elif isinstance(value, dict):
             value = json.dumps(value, ensure_ascii=False)
-        text = str(value or "").strip()
+        text = str(value if value is not None else "").strip()
+        explicit += bool(text)
         values[field["key"]] = text[:MAX_CELL] if text else "未提及"
+    # Missing keys are not evidence that the model reviewed every field.
+    if explicit < len(fields) and all(v == "未提及" for v in values.values()):
+        return None, None
     return values, _llm_usage(response)
 
 

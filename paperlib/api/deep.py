@@ -9,12 +9,17 @@
 """
 from __future__ import annotations
 
+from concurrent.futures import Future
+from threading import Lock
+
 from paperlib.api.paper_scope import require_paper
-from paperlib.legacy import compare_engine, deep_analysis
+from paperlib.legacy import deep_analysis
 from paperlib.domain import workstation
 from paperlib.domain.figure_reading import with_saved_readings
 
 KIND = "deep"
+_pending = {}
+_pending_lock = Lock()
 
 
 def get_analysis(ctx):
@@ -48,28 +53,57 @@ def run_analysis(ctx):
         if cached:
             return ctx.json(200, {"ok": True, "analysis": cached, "saved": True})
 
+    # 同一库的同篇文献只有一个进行中的任务，强制重跑也复用尚未完成的请求。
+    key = (store.data_dir.resolve(), paper_id)
+    with _pending_lock:
+        future = _pending.get(key)
+        owner = future is None
+        if owner:
+            future = _pending[key] = Future()
+    if owner:
+        try:
+            future.set_result(_analyze(services, paper, force, body.get("workspace") is True))
+        except BaseException as exc:
+            future.set_exception(exc)
+            raise
+        finally:
+            with _pending_lock:
+                del _pending[key]
+    result = future.result()
+    if result is None:
+        return ctx.fail(404, "文献已被移除")
+    return ctx.json(200, result)
+
+
+def _analyze(services, paper, force, workspace):
+    store = services.db
+    paper_id = paper["id"]
+    # 首次查询和注册任务之间，另一轮分析可能已经保存并退出。
+    if not force:
+        cached = store.repo.get_analysis(paper_id, KIND)
+        if cached:
+            return {"ok": True, "analysis": cached, "saved": True}
+
     figures = store.repo.list_figures(paper_id) or []
     try:
         full_text = store.get_text(paper_id) or ""
     except Exception:  # noqa: BLE001
         full_text = ""
 
-    if body.get("workspace") is True and compare_engine.llm_ready(services.llm):
+    if workspace:
         full_text = workstation.model_text(store, paper, full_text)
     analysis = deep_analysis.run(services, paper, with_saved_readings(store, paper, figures), full_text)
-    # A transient model failure must not erase an earlier successful report.
-    if analysis["model"] == "local-heuristic":
-        previous = store.repo.get_analysis(paper_id, KIND)
-        if previous and previous.get("model") != "local-heuristic":
-            return ctx.json(200, {"ok": True, "analysis": previous, "saved": True,
-                                  "warning": "本次未获得模型分析，已保留原报告。"})
-    saved = True
     try:
         with store.paper_writes():
             if not store.find_paper(paper_id):
-                return ctx.fail(404, "文献已被移除")
+                return None
+            if analysis["model"] == deep_analysis.LOCAL_MODEL:
+                previous = store.repo.get_analysis(paper_id, KIND)
+                if previous and previous.get("model") != deep_analysis.LOCAL_MODEL:
+                    return {"ok": True, "analysis": previous, "saved": True,
+                            "warning": "本次未获得模型分析，已保留原报告。"}
             store.repo.save_analysis(paper_id, KIND, analysis)
     except Exception as exc:  # noqa: BLE001 - 落库失败仍返回结果（前端能看）
-        saved = False
         print("[deep] 分析结果落库失败：%s" % exc)
-    ctx.json(200, {"ok": True, "analysis": analysis, "saved": saved})
+        return {"ok": True, "analysis": analysis, "saved": False}
+    return {"ok": True, "analysis": analysis, "saved": True}
