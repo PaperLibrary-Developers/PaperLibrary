@@ -2,6 +2,7 @@
 import concurrent.futures
 import importlib.util
 import os
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -74,6 +75,79 @@ class FigureReadingTest(unittest.TestCase):
         self.assertEqual(submit(0)[0], 400)
         self.assertEqual(self.chat.call_count, 1)
 
+    def test_followup_idempotence_context_and_cost(self):
+        self.assertIsNone(self.get()["estimate"]["peakCny"])
+        self.endpoint.update(baseURL="https://api.deepseek.com/v1", model="deepseek-v4-pro")
+        self.assertFalse(self.get()["ready"])
+        self.endpoint.update(model="deepseek-flash")
+        preview = self.get()
+        self.assertGreater(preview["estimate"]["peakCny"], .03)
+        base = {k: preview[k] for k in ("revision", "target")}
+        def send(**opts):
+            return self.fx.json("POST", self.url, {**base, **opts})
+        self.assertEqual(send(question="why?", turn=0)[0], 400)
+        self.assertEqual(send(target="changed")[0], 400)
+        self.chat.assert_not_called()
+        self.chat.return_value = {"text": "first reading", "usage": {"prompt_tokens": 1500,
+                                  "prompt_cache_hit_tokens": 500, "completion_tokens": 100}}
+        reading = send()[1]["reading"]
+        self.assertEqual(reading["usage"]["peakCny"], .00282)
+        self.assertEqual(self.chat.call_args.args[1]["maxTokens"], preview["estimate"]["maxOutput"])
+        for n in range(6):
+            self.chat.return_value = {"text": f"answer-{n}"}
+            def submit(_):
+                return send(question=f"question-{n}", turn=n)
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                a, b = pool.map(submit, range(2))
+            self.assertEqual(a, b)
+            self.assertEqual(a[0], 200)
+            self.assertEqual(self.chat.call_count, n + 2)
+        prompt = self.chat.call_args.args[0][1]["content"][0]["text"]
+        self.assertIn("first reading", prompt)
+        self.assertIn("answer-4", prompt)
+        self.assertNotIn("answer-0", prompt)
+        self.assertEqual(send(question="stale", turn=0)[0], 400)
+        self.assertEqual(send(question=" ", turn=6)[0], 400)
+        self.assertEqual(send(question="x" * 601, turn=6)[0], 400)
+        self.assertEqual(self.chat.call_count, 7)
+        self.chat.return_value = {"text": "half", "finish_reason": "length"}
+        self.assertEqual(send(question="next", turn=6)[0], 400)
+        saved = self.get()["reading"]
+        self.assertEqual(len(saved["turns"]), 6)
+        self.assertEqual(saved["text"], "first reading")
+        self.assertEqual(with_saved_readings(self.store, self.paper, [self.store.repo.get_figure(
+            "reading-paper", self.id)])[0]["saved_reading"], "first reading")
+
+    def test_manual_crop_is_local_preserved_and_scoped_to_pdf(self):
+        url = "/api/papers/reading-paper/figures"
+        def crop(**opts):
+            return self.fx.json("POST", url + "/crop", {"page": 2, "rect": [.03, .04, .65, .13],
+                                                        "caption": "Fig. 3. Signal", **opts})
+        for opts in ({"page": 3}, {"page": True}, {"rect": [0, 0, 0, 0]}, {"rect": [0, 0, 1, 2]},
+                     {"rect": [1, 1, 0, 0]}, {"caption": "x" * 1001}):
+            self.assertEqual(crop(**opts)[0], 400)
+        status, reply = crop()
+        self.assertEqual(status, 200, reply)
+        f = reply["figure"]
+        self.assertTrue(f["hasImage"])
+        with Image.open(self.fx.data_dir / f["imagePath"]) as img:
+            self.assertGreater(img.width, img.height)
+            self.assertLess(img.convert("L").getextrema()[0], 100)
+        self.assertEqual(self.get()["reading"], None)
+        self.assertEqual(len(self.store.repo.list_figures("reading-paper")), 2)
+        def extract():
+            self.assertEqual(self.fx.json("POST", url + "/extract", {"force": True})[0], 200)
+            rows = self.fx.json("GET", url + "?workspace=1")[1]["figures"]
+            return [r for r in rows if r["figureType"] == "manual"]
+        items = extract()
+        self.assertEqual([r["imagePath"] for r in items], [f["imagePath"]])
+        self.assertEqual(items[0]["location"]["page"], 2)
+        with pymupdf.open() as doc:
+            doc.new_page()
+            doc.save(self.store.papers_dir / "sample.pdf")
+        self.assertEqual(extract(), [])
+        self.chat.assert_not_called()
+
     def test_failures_and_paper_scope(self):
         p = self.get()
         self.store.insert_paper({"id": "other", "title": "Other"})
@@ -118,6 +192,76 @@ class FigureReadingTest(unittest.TestCase):
             finally:
                 browser.close()
 
+    @unittest.skipUnless(os.environ.get("CHROMIUM_PATH") and importlib.util.find_spec("playwright"),
+                         "optional workstation browser test requires Chromium and Playwright")
+    def test_browser_crop_batch_and_followup(self):
+        from playwright.sync_api import sync_playwright, expect
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ["CHROMIUM_PATH"])
+            try:
+                page = browser.new_page(viewport={"width": 1360, "height": 900})
+                page.set_default_timeout(6500)
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                def click(name):
+                    page.get_by_role("button", name=name, exact=True).click()
+                page.goto(self.fx.base + "/#/workstation?ids=reading-paper")
+                click("查看原文")
+                expect(page.locator(".page[data-page-number='1'] canvas").first).to_be_visible()
+                click("框选存图")
+                box = page.locator(".page[data-page-number='1']").first.bounding_box()
+                page.mouse.move(box["x"] + 25, box["y"] + 45)
+                page.mouse.down()
+                page.mouse.move(box["x"] + 240, box["y"] + 135)
+                page.mouse.up()
+                page.get_by_label("选区图注").fill("Fig. 4. Example.")
+                click("保存到图表")
+                expect(page.locator(".rd-thumb[aria-pressed=true]")).to_contain_text("Fig. 4")
+                click("批量解读")
+                click("全选")
+                click("核对用量")
+                expect(page.get_by_text("开始解读 2 张")).to_be_visible()
+                self.chat.assert_not_called()
+                # Allow one in-flight request to finish, then resume only the remaining image.
+                started, release = threading.Event(), threading.Event()
+                def delayed(*args, **kwargs):
+                    started.set()
+                    release.wait(10)
+                    return {"text": "test result"}
+                self.chat.side_effect = delayed
+                try:
+                    click("开始解读 2 张")
+                    self.assertTrue(started.wait(5))
+                    click("停止后续解读")
+                    with page.expect_response(lambda r: r.url.endswith("/reading") and r.request.method == "POST"):
+                        release.set()
+                finally:
+                    release.set()
+                self.chat.side_effect = None
+                click("批量解读")
+                click("全选")
+                click("核对用量")
+                expect(page.get_by_text("开始解读 1 张")).to_be_visible()
+                self.assertEqual(self.chat.call_count, 1)
+                click("开始解读 1 张")
+                click("完成")
+                self.assertEqual(self.chat.call_count, 2)
+                click("批量解读")
+                click("全选")
+                click("核对用量")
+                expect(page.get_by_text("已保存 · 跳过")).to_have_count(2)
+                click("关闭")
+                self.chat.return_value = {"text": "second result"}
+                page.get_by_label("追问这张图").fill("why?")
+                click("发送追问")
+                expect(page.locator(".rd-answer").last).to_have_text("second result")
+                page.reload()
+                expect(page.locator(".rd-answer")).to_have_count(2)
+                self.assertEqual(self.chat.call_count, 3)
+                self.assertFalse(errors)
+            finally:
+                browser.close()
+
     def test_preview_has_no_paid_calls_and_each_column_is_cached_independently(self):
         for pid in ("b", "c"):
             self.store.insert_paper({"id": pid, "title": "Sample " + pid,
@@ -156,6 +300,13 @@ class FigureReadingTest(unittest.TestCase):
             {"text": "3.52 × 10", "flags": 0}, {"text": "6", "flags": 1}, {"text": " M", "flags": 0},
             {"text": "−1", "flags": 1}, {"text": " (5.0\x060.1)", "flags": 0}]}]}]}
         self.assertEqual(list(reading_blocks(page))[0][1], "3.52 × 10⁶ M⁻¹ (5.0�0.1)")
+
+    def test_deep_can_read_pdf_before_fulltext_is_indexed(self):
+        self.assertFalse(self.store.get_text(self.paper["id"]))
+        self.chat.return_value = {"text": '{"one_liner":"The signal rises."}'}
+        status, _ = self.fx.json("POST", "/api/papers/reading-paper/deep-analysis", {"workspace": True})
+        self.assertEqual(status, 200)
+        self.assertIn("reaching 3.14 units", self.chat.call_args.args[0][1]["content"])
 
     def test_failed_retry_preserves_saved_model_analysis(self):
         previous = {"model": "original", "fields": {"主要结果": "previous finding"}}

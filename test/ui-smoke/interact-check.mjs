@@ -40,6 +40,8 @@ try {
 
   /* ---------- 1. 图表画廊：点缩略图开大图 ---------- */
   await page.hash('/#/figures', 1600)
+  // A fresh browser profile may have an update notice that captures Escape.
+  if (await page.count('.notice-close')) await page.click('.notice-close', 400)
   const cards = await page.count('.fig-card')
   const imgs = await page.count('.fig-thumb img')
   if (cards > 0) {
@@ -48,7 +50,9 @@ try {
     const modal = await page.count('.fig-modal')
     const bigImg = await page.count('.fig-large-img')
     step('figures 点图开大图', modal > 0, '灯箱 ' + modal + ' 个，大图 ' + bigImg + ' 个')
-    await page.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+    for (const type of ['keyDown', 'keyUp']) {
+      await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    }
     await sleep(400)
     step('figures Esc 关闭大图', (await page.count('.fig-modal')) === 0, '')
   } else {

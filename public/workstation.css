@@ -210,3 +210,16 @@ body:has(.rd) { overflow:hidden }
 @media(max-width:800px) { .rd-caption { overflow:auto } .rd-analysis .rd-title .rd-line { gap:0 } }
 .rd-caution { color:var(--danger); font-size:12px; margin-top:4px }
 .rd-related { max-height:192px }
+
+.rd-batch { max-height:48dvh; overflow:auto; overscroll-behavior:contain }
+.rd-batch label { display:grid; grid-template-columns:auto 68px minmax(0,1fr); gap:12px; align-items:center; border-top:1px solid var(--hair); padding:10px 4px; cursor:pointer }
+.rd-batch input { accent-color:var(--accent) }
+.rd-batch img { width:68px; height:52px; background:white; object-fit:contain; border-radius:6px }
+.rd-batch strong { font-size:13px; font-weight:550; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.rd-batch .rd-muted { color:var(--tint); overflow-wrap:anywhere }
+.rd-question { padding:10px 12px; background:var(--surface); border-radius:10px; margin:14px 0 6px; white-space:pre-wrap }
+.rd-follow { display:grid; gap:9px; margin-top:14px }
+.rd-follow textarea,.rd-region textarea { width:100%; color:inherit; font:inherit; resize:vertical; padding:10px; border-radius:10px; background:var(--surface); border:1px solid var(--border) }
+.rd-outline .rd-outline-head .rd-link { padding:3px; font-size:12px }
+.rd-pdf-head strong { flex:1; min-width:0 }
+@media(max-width:560px) { .rd-pdf-head strong { display:none } .rd-pdf-head { flex-wrap:wrap } }

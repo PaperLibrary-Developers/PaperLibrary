@@ -3,9 +3,10 @@ import { api } from '../../api.mjs'
 import * as md from '../../markdown.mjs'
 import { btn, tool, busy, muted, icon, heading, setup, job, copy, problem } from './ui.mjs'
 import { reader } from './reader.mjs'
+import { batch, readingKey, requestReading, money } from './batch.mjs'
 
 const name = f => (f.caption || '').match(/^(?:fig(?:ure)?\.?|scheme|chart|table|图|表)\s*S?\d+(?:[.-]\d+)?[a-z]?/i)?.[0] || ('图像 ' + f.figIndex)
-const description = f => (f.caption || '').slice(name(f).length).replace(/^[\s.:：]+/, '')
+const description = f => f.caption?.startsWith(name(f)) ? f.caption.slice(name(f).length).replace(/^[\s.:：]+/, '') : f.caption
 const url = f => api.figureImageUrl(f.id)
 
 export function passage (item, open) {
@@ -32,17 +33,21 @@ export async function figures (ctx) {
   const paperBtn = btn('查看原文', () => pdf.open(paper, ctx.positions[paper.id] || active?.location), 'book', '.rd-light')
   center.append(heading(paper, paper.pdfExists ? paperBtn : null), actions, canvas, caption)
   body.append(h('div.rd-panes', center, aside))
-  outline.append(h('div.rd-line.rd-outline-head', h('h3', '图表目录'), count), rail)
+  const multi = btn('批量解读', () => batch(ctx, items, name, f => {
+    if (active === f) show(items.indexOf(f))
+  }), null, '.rd-link', { hidden: true })
+  outline.append(h('div.rd-line.rd-outline-head', h('h3', '图表目录', count), multi), rail)
   canvas.append(busy('查找图表'))
   let items = (await api.deskFigures(paper.id, signal)).figures
   let active, revision = 0
   if (signal.aborted) return
   function build () {
+    multi.hidden = !items.some(f => f.hasImage)
     count.textContent = String(items.length)
     rail.replaceChildren(...items.map((f, i) => h('button.rd-thumb', {
       type: 'button', title: f.caption || name(f), 'aria-label': name(f), onclick: () => show(i) },
     f.hasImage ? h('img', { src: url(f), loading: 'lazy', alt: '' }) : icon('figures'),
-    h('div', h('strong', name(f)), muted(description(f) || '无图注')))))
+    h('div', h('strong', name(f)), muted((f.figureType === 'manual' ? '手动裁图 · ' : '') + (description(f) || '无图注'))))))
     const initial = items.find(f => String(f.id) === ctx.figure) ||
       items.find(f => f.location?.page === ctx.positions[paper.id]?.page) ||
       items.find(f => f.hasImage && f.caption) || items[0]
@@ -108,14 +113,28 @@ export async function figures (ctx) {
       aside.replaceChildren(h('div.rd-ai', h('h3', icon('deep', 19), '图表解读'), read), evidence)
       for (const quote of data.evidence) evidence.append(passage(quote, loc => pdf.open(paper, loc)))
       if (!data.evidence.length) evidence.append(muted('没有找到直接引用此图号的原句。'))
-      function display (reading) {
-        read.replaceChildren(h('div.rd-line', muted('已保存 · ' + reading.model), tool('复制解读', () => copy(reading.text), 'copy')),
-          h('div.ws-answer.rd-answer', { html: md.render(reading.text) }))
+      const key = readingKey(paper.id, data)
+      const estimate = data.estimate.peakCny == null
+        ? '输出上限 ' + data.estimate.maxOutput + ' token，费用以服务商为准。'
+        : '按高峰价和输出上限粗估 ' + money(data.estimate.peakCny) + '，以账单为准。'
+      if (data.reading) {
+        const turn = data.reading.turns?.length || 0
+        const pending = key + ':' + turn
+        async function follow (question) {
+          await job(pending, () => api.readFigure(paper.id, f.id, data.revision,
+            { target: data.target, question, turn }))
+          if (signal.aborted || ticket !== revision) return
+          await load()
+          if (!signal.aborted && ticket === revision) aside.querySelector('textarea')?.scrollIntoView({ block: 'nearest' })
+        }
+        if (job(pending)) {
+          read.append(busy('正在回答追问'))
+          await follow()
+        } else conversation(read, data, estimate, follow)
+        return
       }
-      if (data.reading) return display(data.reading)
-      const key = 'fig:' + paper.id + ':' + data.revision
-      const status = muted(data.ready ? '将发送单张图、标题、图注和 ' + data.evidence.length + ' 条原句。结果保存在本地。' :
-        '可直接核对下方原句。选择支持图片输入的模型后，即可解读图中的数据和结论。')
+      const status = muted(data.ready ? '将发送单张图、标题、图注和 ' + data.evidence.length + ' 条原句。' + estimate :
+        data.reason + ' 可直接核对下方原句。')
       const run = btn('解读这张图', submit, 'deep', '.rd-solid')
       read.append(status, data.ready ? h('div.rd-line', run, muted(data.model)) : setup())
       if (job(key)) submit()
@@ -123,12 +142,41 @@ export async function figures (ctx) {
         run.disabled = true
         status.textContent = '正在解读，可切换到其他图表…'
         try {
-          const res = await job(key, () => api.readFigure(paper.id, f.id, data.revision))
-          if (!signal.aborted && ticket === revision) display(res.reading)
+          await requestReading(paper.id, f, data)
+          if (!signal.aborted && ticket === revision) await load()
         } catch (err) { status.textContent = err.message; run.disabled = false }
       }
     }
   }
   signal.addEventListener('abort', () => body.classList.remove('rd-focused'), { once: true })
   build()
+}
+
+function conversation (read, data, estimate, ask) {
+  const reading = data.reading
+  const turns = reading.turns || []
+  for (const item of [reading, ...turns]) {
+    if (item.question) read.append(h('p.rd-question', item.question))
+    const usage = item.usage
+    read.append(h('div.rd-line', muted('已保存 · ' + item.model), tool('复制解读', () => copy(item.text), 'copy')),
+      h('div.ws-answer.rd-answer', { html: md.render(item.text) }))
+    if (usage?.input || usage?.output) {
+      read.append(muted('输入 ' + usage.input + ' · 输出 ' + usage.output + ' token' +
+        (usage.peakCny == null ? '' : ' · 按高峰价约 ' + money(usage.peakCny))))
+    }
+  }
+  if (!data.ready) { read.append(muted(data.reason), setup()); return }
+  const input = h('textarea', { rows: 2, maxlength: 600, placeholder: '就这张图继续追问…', 'aria-label': '追问这张图' })
+  const status = muted('将再次发送此图、原文线索、首次解读和最近 4 轮问答。' + estimate)
+  const send = btn('发送追问', async () => {
+    const question = input.value.trim()
+    if (!question) { input.focus(); return }
+    input.disabled = send.disabled = true
+    status.textContent = '正在回答…'
+    try { await ask(question) } catch (err) {
+      status.textContent = err.message
+      input.disabled = send.disabled = false
+    }
+  }, 'deep', '.rd-solid')
+  read.append(h('div.rd-follow', input, status, h('div.rd-line', muted(data.model), send)))
 }

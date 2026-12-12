@@ -124,7 +124,9 @@ def create_services(config, store):
             with store.paper_writes():
                 latest = library.get(paper_id)
                 if latest and all(latest.get(key) == paper.get(key) for key in ("pdfFile", "pdfSha256")):
-                    store.repo.insert_figures(paper_id, result["figures"], replace=True)
+                    from paperlib.domain.figure_crop import preserve_crops
+                    rows = preserve_crops(store, latest, result["figures"])
+                    store.repo.insert_figures(paper_id, rows, replace=True)
             return store.repo.list_figures(paper_id)
 
     def extract_imported_pdf(paper):

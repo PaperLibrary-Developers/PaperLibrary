@@ -64,7 +64,8 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
       try { sessionStorage.setItem(storageKey, JSON.stringify({ ...values, title: papers.find(p => p.id === current)?.title })) } catch {}
     }
   }
-  function switchTo (id, mode = tab) {
+  function switchTo (id, mode = tab, figureId) {
+    if (figureId) selected[id] = figureId
     current = id
     tab = mode
     root.classList.remove('rd-open')

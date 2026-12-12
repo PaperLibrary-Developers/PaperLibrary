@@ -54,7 +54,7 @@ def run_analysis(ctx):
     except Exception:  # noqa: BLE001
         full_text = ""
 
-    if body.get("workspace") is True and full_text and compare_engine.llm_ready(services.llm):
+    if body.get("workspace") is True and compare_engine.llm_ready(services.llm):
         full_text = workstation.model_text(store, paper, full_text)
     analysis = deep_analysis.run(services, paper, with_saved_readings(store, paper, figures), full_text)
     # A transient model failure must not erase an earlier successful report.

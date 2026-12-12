@@ -18,7 +18,7 @@ import os
 
 from paperlib.api.paper_scope import require_paper
 from paperlib.assets import paper_pdf_reference
-from paperlib.domain import figure_reading
+from paperlib.domain import figure_crop, figure_reading
 from paperlib.legacy import figures as legacy_figures
 from paperlib.legacy import lexicon
 from paperlib.util import clamp_int
@@ -176,6 +176,22 @@ def paper_figures(ctx):
     ctx.json(200, {"ok": True, "paperId": paper["id"], "figures": items})
 
 
+def crop(ctx):
+    paper = require_paper(ctx)
+    if not paper:
+        return
+    try:
+        opts, error = _read_options(ctx)
+        if error:
+            return ctx.fail(400, error)
+        row = figure_crop.save_crop(ctx.services.db, paper, opts)
+        return ctx.json(200, {"ok": True, "figure": figure_item(row, ctx.services.db.data_dir)})
+    except FileNotFoundError:
+        return ctx.fail(404, "找不到原文 PDF。")
+    except ValueError as exc:
+        return ctx.fail(400, str(exc))
+
+
 def reading(ctx):
     paper = require_paper(ctx)
     if not paper:
@@ -188,7 +204,9 @@ def reading(ctx):
             opts, error = _read_options(ctx)
             if error:
                 return ctx.fail(400, error)
-            result = figure_reading.generate(ctx.services, paper, row, opts.get("revision"))
+            result = figure_reading.generate(ctx.services, paper, row, opts.get("revision"),
+                                             question=opts.get("question"), turn=opts.get("turn"),
+                                             target=opts.get("target"))
             return ctx.json(200, {"ok": True, "reading": result})
         return ctx.json(200, {"ok": True, **figure_reading.preview(ctx.services, paper, row)})
     except FileNotFoundError as exc:
