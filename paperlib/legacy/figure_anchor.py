@@ -5,9 +5,7 @@
 契约名：figure_anchor（extract_figure_identity / find_figure_mentions_in_paper /
         extract_offline_conclusion）
 
-保留待用：当前 10 条合并端点没有直接调用它（图表画廊用 figures.py 的提取结果）；
-下一版「图表详情里标出正文中讨论该图的段落」会接 find_figure_mentions_in_paper。
-不要因为暂时没接线就删掉——它是 PaperLibrary 图表闭环的一部分（功能回归表第 10 行）。
+工作站用 find_figure_mentions_in_paper 从 PDF 提取可回查页码的图号引用。
 
 与旧版的差异（去 Streamlit / 去直连 sqlite3 / 去在线依赖）：
   · 删除 summarize_figure_with_llm 与 save_figure_conclusion（在线调用归 services.llm，
@@ -17,6 +15,8 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
+from pathlib import Path
 
 try:  # PyMuPDF 发行版同时提供 pymupdf 与 fitz 两个入口
     import pymupdf as fitz
@@ -45,120 +45,162 @@ def normalize_academic_text(text: str) -> str:
     return text.replace("\ufb03", "ffi").replace("\ufb04", "ffl")
 
 
+_MARKERS = {
+    "Fig": r"(?:\bFig(?:ure)?s?\.?|图)",
+    "Scheme": r"\bSchemes?",
+    "Table": r"(?:\bTables?|(?<!代)表)",
+    "Chart": r"\bCharts?",
+}
+_PLURALS = {"Fig": r"\bFig(?:ure)?s\.?", "Scheme": r"\bSchemes",
+            "Table": r"\bTables", "Chart": r"\bCharts"}
+_MARKER = "(?:" + "|".join(_MARKERS.values()) + ")"
+_BASE = r"S?\d+(?:[.\-]\d+)?"
+_END = r"(?![a-z0-9]|[.\-]\d)"
+# Keep a single panel group even for an unqualified reference (group 1 == "").
+_PANEL = r"(?:\s*[(（](?=[a-z][)）]))?([a-z]?)(?:(?<=[a-z])[)）])?" + _END
+_LABEL = re.compile(r"(" + _MARKER + r")\s*\(?(" + _BASE + ")" + _PANEL, re.I)
+_CAPTION = re.compile(_MARKER + r"\s*\(?" + _BASE + _PANEL + r"\s*(?:[：:]|\.(?!\d))", re.I)
+
+
 def extract_figure_identity(caption: str, figure_type: str = "") -> dict:
-    """从图注/类型里识别图表身份：{'prefix','num','base_num','label','pattern'}；识别不出返回 {}。"""
+    """从图注/类型里识别图表身份，识别不出返回 {}。"""
     cap = normalize_academic_text(caption or "").strip()
     ftype = normalize_academic_text(figure_type or "").strip()
-    prefix, num = "Fig", ""
-
-    m = re.search(
-        r"\b(Figure|Fig\.?|FIG\.?|Scheme|Chart|Table)\s*\(?([S0-9]+(?:[\.\-][0-9]+)?[a-zA-Z]?)\b",
-        cap, re.IGNORECASE,
-    )
-    if m:
-        matched, num = m.group(1).strip(), m.group(2).strip()
-        low = matched.lower()
-        prefix = ("Scheme" if "scheme" in low else
-                  "Table" if "table" in low else
-                  "Chart" if "chart" in low else "Fig")
+    label = _LABEL.search(cap)
+    if label:
+        marker, base_num, panel = label.groups()
     else:
         # 省略 Figure 单词的图注，如 "1.3 Schematic diagram ..."
-        lead = re.search(r"^([S0-9]+(?:[\.\-][0-9]+)?[a-zA-Z]?)\s+[A-Z]", cap)
-        if lead:
-            num = lead.group(1).strip()
-            prefix = ("Scheme" if "scheme" in ftype.lower() else
-                      "Table" if "table" in ftype.lower() else "Fig")
-        else:
-            m_ft = re.search(r"([S0-9]+(?:[\.\-][0-9]+)?[a-zA-Z]?)", ftype)
-            if m_ft:
-                num = m_ft.group(1).strip()
-                prefix = ("Scheme" if "scheme" in ftype.lower() else
-                          "Table" if "table" in ftype.lower() else "Fig")
-
-    if not num:
-        return {}
-
-    base_num = re.sub(r"[a-zA-Z]$", "", num)  # 1a → 1
-    escaped = re.escape(base_num)
-    if prefix in ("Scheme", "Table", "Chart"):
-        pattern = re.compile(
-            r"\b" + prefix + r"\s*\(?" + escaped + r"(?![0-9])([a-zA-Z]?)\b", re.IGNORECASE)
-    else:
-        pattern = re.compile(
-            r"\b(?:Fig(?:ure)?s?\.?|FIGS?\.?)\s*\(?" + escaped + r"(?![0-9])([a-zA-Z]?)\b",
-            re.IGNORECASE)
-
+        lead = re.match(r"^(" + _BASE + ")" + _PANEL + r"\s+[A-Z]", cap)
+        fallback = lead or re.search("(" + _BASE + ")" + _PANEL, ftype, re.I)
+        if not fallback:
+            return {}
+        marker = ftype
+        base_num, panel = fallback.groups()
+    prefix = next((key for key, expr in _MARKERS.items() if re.search(expr, marker, re.I)), "Fig")
+    num = base_num + panel
+    # A bare number is only a list item following an explicit plural marker.
+    first = _BASE + r"(?:[a-z]|\s*\([a-z]\))?"
+    separator = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+|\s*–\s*)"
+    listed = _PLURALS[prefix] + r"\s*" + first + separator
+    pattern = re.compile("(?:" + _MARKERS[prefix] + r"\s*\(?|" + listed + ")"
+                         + re.escape(base_num) + _PANEL, re.I)
     return {"prefix": prefix, "num": num, "base_num": base_num,
             "label": prefix + ". " + num, "pattern": pattern}
 
 
+_ABBREVIATION = re.compile(
+    r"\b(?:figs?|eqs?|refs?|nos?|secs?|vols?|dr|prof|mr|mrs|ms|vs|ca|cf|e\.g|i\.e|et\s+al)\.(?=\s+\S)",
+    re.I,
+)
+
+
 def _split_sentences(text: str):
-    parts = re.split(r"([.。?!；;\n\r]{1,2})", text)
-    sentences = []
-    for i in range(0, len(parts) - 1, 2):
-        sentences.append(parts[i] + parts[i + 1])
-    if len(parts) % 2 == 1:
-        sentences.append(parts[-1])
-    return sentences
+    text = _ABBREVIATION.sub(lambda m: m[0][:-1] + "․", text)
+    parts = re.split(r"(\.(?=\s|$)|[。?!！？；;\n\r]{1,2})", text)
+    parts = [part.replace("․", ".") for part in parts]
+    return ["".join(parts[i:i + 2]) for i in range(0, len(parts), 2)]
+
+
+_SUPERSCRIPTS = str.maketrans("0123456789-−+", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻⁺")
+_MISSING = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
+
+
+def reading_blocks(page):
+    """Preserve explicit superscript digits. A missing glyph is never guessed."""
+    # Ask MuPDF for U+FFFD, not a CID that can look like a valid digit.
+    flags = fitz.TEXTFLAGS_DICT & ~(fitz.TEXT_PRESERVE_IMAGES | fitz.TEXT_CID_FOR_UNKNOWN_UNICODE)
+    for block in page.get_text("dict", flags=flags)["blocks"]:
+        if block["type"] != 0:
+            continue
+        lines = []
+        for line in block["lines"]:
+            spans = []
+            for span in line["spans"]:
+                value = _MISSING.sub("�", span["text"])
+                if span["flags"] & fitz.TEXT_FONT_SUPERSCRIPT:
+                    value = value.translate(_SUPERSCRIPTS)
+                spans.append(value)
+            lines.append("".join(spans).strip())
+        text = re.sub(r"(?<=[a-z])(?:-|\u00ad)\n(?=[a-z])", "", "\n".join(lines))
+        yield block["bbox"], normalize_academic_text(re.sub(r"\s+", " ", text)).strip()
+
+
+def _normalized_rect(page, bounds):
+    viewport = page.rect
+    if viewport.is_empty:
+        return None
+    box = (fitz.Rect(bounds) * page.rotation_matrix) & viewport
+    if box.is_empty:
+        return None
+    rect = tuple(round(v / d, 5) for v, d in zip(box, (viewport.width, viewport.height) * 2))
+    return rect if rect[0] < rect[2] and rect[1] < rect[3] else None
+
+
+@lru_cache(maxsize=8)
+def indexed_blocks(stamp):
+    """Cache immutable text and coordinates only, keyed by path, mtime_ns, size, ctime_ns."""
+    if not stamp:
+        return ()
+    rows = []
+    with fitz.open(stamp[0]) as doc:
+        for number, page in enumerate(doc, 1):
+            for bounds, text in reading_blocks(page):
+                rect = _normalized_rect(page, bounds)
+                if text and rect:
+                    rows.append((number, tuple(bounds), text, rect))
+    return tuple(rows)
 
 
 def find_figure_mentions_in_paper(pdf_path: str, caption: str, figure_type: str = "",
                                   max_mentions: int = MAX_MENTIONS) -> list:
-    """在全文中检索讨论该图表的段落：返回 [{'page','snippet','match'}, ...]。"""
-    import os
-
-    if not pdf_path or not os.path.isfile(pdf_path):
-        return []
+    """在全文中检索讨论该图表的段落：返回 [{'page','snippet','match','rect'}, ...]。"""
     ident = extract_figure_identity(caption, figure_type)
-    if not ident:
+    if not pdf_path or not ident or max_mentions <= 0:
+        return []
+    try:
+        path = Path(pdf_path).resolve()
+        st = path.stat()
+        blocks = indexed_blocks((str(path), st.st_mtime_ns, st.st_size, st.st_ctime_ns))
+    except (OSError, RuntimeError, ValueError, fitz.FileDataError):
         return []
 
     pattern = ident["pattern"]
+    panel = ident["num"][len(ident["base_num"]):].lower()
+    head = re.sub(r"\s+", " ", caption or "").strip()[:30].casefold()
     mentions = []
     seen = set()
+    doc = None
     try:
-        doc = fitz.open(pdf_path)
-    except Exception:  # noqa: BLE001
-        return []
-    try:
-        for page_idx in range(len(doc)):
-            text = doc[page_idx].get_text("text")
-            if not text:
+        for number, bounds, clean, rect in blocks:
+            if _CAPTION.match(clean):
                 continue
-            clean = normalize_academic_text(re.sub(r"[ \t]+", " ", text))
-            sentences = _split_sentences(clean)
-            for s_idx, sentence in enumerate(sentences):
-                stripped = sentence.strip()
-                if len(stripped) < 15:
+            for sentence in _split_sentences(clean):
+                ctx = sentence.strip()
+                if len(ctx) < 15 or (len(head) > 14 and head in ctx.casefold()):
                     continue
-                # 跳过图注自身（避免把图注当正文讨论）
-                if caption and len(caption) > 20 and caption[:30] in stripped:
+                match = next((m for m in pattern.finditer(ctx)
+                              if not panel or m.group(1).lower() == panel), None)
+                if not match or (number, ctx) in seen:
                     continue
-                match = pattern.search(stripped)
-                if not match:
-                    continue
-                ctx = stripped
-                if s_idx + 1 < len(sentences):
-                    nxt = sentences[s_idx + 1].strip()
-                    if 15 < len(nxt) < 300:
-                        ctx += " " + nxt
-                ctx = re.sub(r"(\w+)-\s+(\w+)", r"\1\2", ctx)  # 连字符折行
-                ctx = re.sub(r"\s+", " ", ctx).strip()
-                key = "%d:%s" % (page_idx + 1, ctx[:60])
-                if key in seen:
-                    continue
-                seen.add(key)
+                seen.add((number, ctx))
+                # Only open a PDF for precision highlighting when a block matched.
+                if doc is None:
+                    doc = fitz.open(path)
+                page = doc[number - 1]
+                hits = page.search_for(match.group(), clip=fitz.Rect(bounds) + (-1, -1, 1, 1))
+                highlight = _normalized_rect(page, hits[0]) if hits else None
                 mentions.append({
-                    "page": page_idx + 1,
+                    "page": number,
+                    "rect": list(highlight or rect),
                     "snippet": ctx[:SNIPPET_CHARS] + ("…" if len(ctx) > SNIPPET_CHARS else ""),
-                    "match": match.group(0),
+                    "match": match.group(),
                 })
                 if len(mentions) >= max_mentions:
-                    break
-            if len(mentions) >= max_mentions:
-                break
+                    return mentions
     finally:
-        doc.close()
+        if doc is not None:
+            doc.close()
     return mentions
 
 

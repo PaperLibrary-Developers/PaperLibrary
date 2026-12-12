@@ -185,19 +185,25 @@ export function createCaptureController (ctx) {
         ? canvas.width / view.width
         : canvas.width / Math.max(1, pageRect.width)
       const k = kDivToViewport * kViewportToCanvas
+      const x = Math.max(0, sel.left - pageRect.left)
+      const y = Math.max(0, sel.top - pageRect.top)
+      const right = Math.min(pageRect.width, sel.left + sel.width - pageRect.left)
+      const bottom = Math.min(pageRect.height, sel.top + sel.height - pageRect.top)
+      if (right <= x || bottom <= y) return null
       const cropped = cropCanvasRegion(
-        canvas,
-        (sel.left - pageRect.left) * k,
-        (sel.top - pageRect.top) * k,
-        sel.width * k,
-        sel.height * k,
+        canvas, x * k, y * k, (right - x) * k, (bottom - y) * k,
         o.format, o.quality
       )
       if (!cropped) return null
-      return {
-        dataUrl: cropped.dataUrl,
-        info: { page: target.pageNumber, width: cropped.width, height: cropped.height }
+      const info = { page: target.pageNumber, width: cropped.width, height: cropped.height }
+      if (options?.crop) {
+        // Save in the orientation of the original PDF, independent of viewer rotation.
+        let rect = [x / pageRect.width, y / pageRect.height, right / pageRect.width, bottom / pageRect.height]
+        const rotation = ((view?.rotation || 0) - (pdfPage.rotate || 0) + 360) % 360
+        for (let r = 0; r < rotation; r += 90) rect = [rect[1], 1 - rect[2], rect[3], 1 - rect[0]]
+        info.rect = rect
       }
+      return { dataUrl: cropped.dataUrl, info }
     } catch (err) {
       return null
     }
@@ -220,7 +226,9 @@ export function createCaptureController (ctx) {
     if (ui.regionHint) {
       ui.regionHint.textContent = state.regionSelect === 'translate'
         ? '拖框选中要重译的标题或段落（Esc 取消）'
-        : '按住鼠标拖一个框，把这一块发给模型识别（Esc 取消）'
+        : state.regionSelect === 'crop'
+          ? '拖框选中要另存的图表，仅在本机处理（Esc 取消）'
+          : '按住鼠标拖一个框，把这一块发给模型识别（Esc 取消）'
     }
   }
 
@@ -271,7 +279,7 @@ export function createCaptureController (ctx) {
       }
       const cb = opts.onRegionSelected
       if (typeof cb !== 'function') return
-      const shot = await captureClientRect(sel, null)
+      const shot = await captureClientRect(sel, mode === 'crop' ? { crop: true } : null)
       if (!shot || state.destroyed) return
       try { cb(shot.dataUrl, shot.info) } catch (err) {}
     } catch (err) {}

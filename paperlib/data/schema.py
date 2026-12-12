@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS figures (
   created_at     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS figures_paper ON figures(paper_id);
+CREATE INDEX IF NOT EXISTS figures_image_path ON figures(image_path);
 
 CREATE TABLE IF NOT EXISTS analysis (
   paper_id   TEXT NOT NULL,

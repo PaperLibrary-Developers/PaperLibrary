@@ -255,7 +255,7 @@ class LLMSettingsTests(AiTestBase):
         self.assertEqual(public["activeModel"], {"provider": "deepseek", "model": "deepseek-flash"})
         pro = public["providers"][0]["models"][1]
         self.assertEqual((pro["contextWindow"], pro["maxOutput"]), (1048576, 393216))
-        self.assertEqual(pro["inputTypes"], ["text", "image"])
+        self.assertEqual(pro["inputTypes"], ["text"])
         # 输出上限跟着当前模型走，不再是旧的 128000
         self.assertEqual(public["maxTokens"], 393216)
         self.assertTrue(public["reasoningAvailable"])

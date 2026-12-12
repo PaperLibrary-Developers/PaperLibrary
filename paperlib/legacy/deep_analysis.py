@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import json
 import re
+from copy import deepcopy
+from inspect import signature
 
 from paperlib.legacy import compare_engine
 from paperlib.legacy import deep_local, deep_prompt
@@ -148,6 +150,8 @@ def _llm_prompt(paper, figures, full_text):
                 line += " (%s)" % figure_type
             if caption:
                 line += " 图注: " + caption[:220]
+            if figure.get("saved_reading"):
+                line += "\n已有 AI 解读（辅助线索，核对正文）：" + figure["saved_reading"]
             parts.append(line)
 
     text = str(full_text or "").strip()
@@ -201,11 +205,20 @@ RETRY_NOTE = ("\n\n注意：上一次输出不是合法 JSON（多半是输出�
               "scores 里每条 reason 控制在 20 字以内。")
 
 
-def _call_llm(services, messages):
+def _accepts_endpoint(fn):
+    # 旧适配器不支持快照，不能捕获 chat 内部的 TypeError 后再付费调用一次。
+    try:
+        signature(fn).bind_partial(endpoint=None)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _call_llm(services, messages, kwargs):
     """调用大模型，返回 (text, error)：成功时 error 为 ""，失败时 text 为 ""、error 是原因。"""
     llm = getattr(services, "llm", None)
     try:
-        response = llm.chat(messages, {"maxTokens": MAX_OUTPUT_TOKENS, "temperature": 0.2})
+        response = llm.chat(messages, {"maxTokens": MAX_OUTPUT_TOKENS, "temperature": 0.2}, **kwargs)
     except NotImplementedError:
         return "", "模型适配器不支持 chat()"
     except Exception as exc:  # noqa: BLE001 - 在线失败必须降级，但原因要带回上层
@@ -229,14 +242,33 @@ def analyze_with_llm(services, paper, figures, full_text):
     结果里说明原因，避免把「调用失败」误报成「没配置大模型」。
     """
     llm = getattr(services, "llm", None)
-    if not compare_engine.llm_ready(llm):
+    config = getattr(llm, "request_config", None)
+    try:
+        endpoint = deepcopy(config()) if callable(config) else None
+        readiness = getattr(llm, "readiness", None)
+        if endpoint is not None and callable(readiness) and _accepts_endpoint(readiness):
+            state = readiness(endpoint=endpoint)
+            ready = state.get("ready") if isinstance(state, dict) else getattr(state, "ready", state)
+        else:
+            ready = compare_engine.llm_ready(llm)
+    except Exception:  # 与旧版 ready() 检查一致，配置不可用时走本地分析。
         return None, ""
+    if not ready:
+        return None, ""
+    kwargs = {}
+    if endpoint is not None and _accepts_endpoint(getattr(llm, "chat", None)):
+        kwargs["endpoint"] = endpoint
+    try:
+        source = endpoint if endpoint is not None else llm.settings
+        model = str((source or {}).get("model") or "llm")
+    except Exception:  # noqa: BLE001
+        model = "llm"
 
     messages = [
         {"role": "system", "content": deep_prompt.SYSTEM_PROMPT},
         {"role": "user", "content": _llm_prompt(paper, figures, full_text)},
     ]
-    text, error = _call_llm(services, messages)
+    text, error = _call_llm(services, messages, kwargs)
     parsed = _parse_json_object(text)
     if parsed is None:
         if not text:
@@ -246,7 +278,7 @@ def analyze_with_llm(services, paper, figures, full_text):
         retry = list(messages)
         retry[-1] = {"role": "user",
                      "content": messages[-1]["content"] + RETRY_NOTE}
-        text, retry_error = _call_llm(services, retry)
+        text, retry_error = _call_llm(services, retry, kwargs)
         parsed = _parse_json_object(text)
         if parsed is None:
             return None, retry_error or error or "模型输出不是合法 JSON（可能被截断）"
@@ -254,10 +286,6 @@ def analyze_with_llm(services, paper, figures, full_text):
     fields = _map_fields(parsed)
     scores, reasons = _map_scores(parsed)
     fields["评分理由"] = reasons
-    try:
-        model = str((llm.settings or {}).get("model") or "llm")
-    except Exception:  # noqa: BLE001
-        model = "llm"
     fields["分析模式"] = "大模型分析（model=%s）" % model
 
     one_line = (_as_text(parsed.get("one_liner"), 300) or fields.get("一句话概括")

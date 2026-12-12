@@ -20,8 +20,7 @@ import { settingsHandler } from './views/settings.mjs'
 import { timeline as timelineHandler } from './views/timeline.mjs'
 // 合并后新增的 3 个视图（图表画廊 / 横向对比 / 深度分析）
 import { figuresHandler } from './views/figures.mjs'
-import { compareHandler } from './views/compare.mjs'
-import { deepHandler } from './views/deep.mjs'
+import { workstationHandler } from './views/workstation.mjs'
 // 使用文档（新手手册）：纯静态页，放在侧栏最下方
 import { guideHandler } from './views/guide.mjs'
 // 全库智能问答助手（Copilot）：入口在侧栏「使用文档」上方，点开是左下角对话框
@@ -488,13 +487,13 @@ const { h, toast, debounce } = util
         )
       ),
       h('nav.nav', { 'aria-label': '主导航' }, folderHomeEl, totalEl, starredEl,
+        navItem('文献工作站', '#/workstation', 'grid', null, activePath === '/workstation'),
         navItem('搜索', '#/search', 'search', null, activePath === '/search', null, () => {
           // 回到上次的搜索条件与结果（用户抱怨过：切去看一篇文献再回来，搜索就被清空了）
           const last = state.lastSearchParams
           go('search', last && Object.keys(last).length ? last : undefined)
         }),
         navItem('年份时间线', '#/timeline', 'timeline', null, activePath === '/timeline'),
-        // 合并后新增：PaperLibrary 的三项能力（图表画廊 / 横向对比 / 深度分析）
         navItem('图表画廊', '#/figures', 'figures', null, activePath === '/figures'),
         navItem('横向对比', '#/compare', 'compare', null, activePath === '/compare'),
         navItem('深度分析', '#/deep', 'deep', null, activePath === '/deep')
@@ -794,7 +793,14 @@ const { h, toast, debounce } = util
 
   function bindShortcuts () {
     document.addEventListener('keydown', ev => {
-      if (document.querySelector('.endnote-dialog[open], .endnote-picker-lock[open]')) return
+      if (document.querySelector('.endnote-dialog[open], .endnote-picker-lock[open], .rd-dialog[open]')) return
+      if (document.querySelector('.rd') && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+        ev.preventDefault()
+        const search = document.querySelector('.rd-start .rd-search input')
+        if (search) search.focus()
+        else document.querySelector('.rd-add')?.click()
+        return
+      }
       const tag = (ev.target.tagName || '').toLowerCase()
       const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target.isContentEditable
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
@@ -854,9 +860,10 @@ const { h, toast, debounce } = util
     add('/settings', settingsHandler)
     // 合并后新增的 3 个视图：图表画廊、横向对比、单篇深度分析（/deep/:id 也走同一个处理器）
     add('/figures', figuresHandler)
-    add('/compare', compareHandler)
-    add('/deep', deepHandler)
-    add('/deep/:id', deepHandler)
+    add('/compare', workstationHandler)
+    add('/workstation', workstationHandler)
+    add('/deep', workstationHandler)
+    add('/deep/:id', workstationHandler)
     // 智能问答助手：每次进入都会拉一次概览（就绪状态 + 库藏统计）
     add('/copilot', copilotHandler)
     // 使用文档：静态页，不依赖任何接口，所以放在最后注册（不会被 :id 之类吃掉）

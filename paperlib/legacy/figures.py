@@ -78,22 +78,78 @@ def _page_context(page):
         return ""
 
 
-def _location(page, caption_bbox):
-    box = fitz.Rect(caption_bbox) * page.rotation_matrix
-    fraction = (box.y0 - page.rect.y0) / page.rect.height
-    return {"page": page.number + 1, "y": round(max(0, min(1, fraction)), 5)}
+def _location(page, caption_bbox, image_box=None, *, fallback_caption=False):
+    """Keep the caption scroll target. image_box is in rotated display coordinates."""
+    viewport = page.rect
+    location = {"page": page.number + 1}
+    if viewport.is_empty:
+        return location
+    caption = fitz.Rect(caption_bbox) * page.rotation_matrix
+    fraction = (caption.y0 - viewport.y0) / viewport.height
+    location["y"] = round(max(0, min(1, fraction)), 5)
+    box = image_box if image_box is not None else caption if fallback_caption else None
+    if box is not None:
+        box = box & viewport
+        if not box.is_empty:
+            rect = [round(v / d, 6) for v, d in zip(box, (viewport.width, viewport.height) * 2)]
+            if rect[0] < rect[2] and rect[1] < rect[3]:
+                location["rect"] = rect
+                if image_box is not None:
+                    location["image"] = True
+    return location
 
 
-def locate_legacy_caption(pdf_path, caption):
-    """兼容尚未储存位置的旧图表，按原文图注匹配整段。"""
+def _raster_box(page, xref, caption_bbox):
+    try:
+        rects = page.get_image_rects(xref)
+    except (RuntimeError, ValueError):
+        return None
+    # The same xref can also appear as a thumbnail elsewhere on this page.
+    eligible = (r for r in rects if min(r.width, r.height) >= MIN_BOX
+                and r.get_area() < 0.85 * page.rect.get_area())
+    best = max(eligible, key=lambda r: caption_matcher.compute_bbox_distance(r, caption_bbox), default=None)
+    return best * page.rotation_matrix if best is not None else None
+
+
+def _render_vector(page, cap, drawings):
+    table = re.match(r"^(?:Table\b|表)", cap["text"], re.IGNORECASE)
+    clip = _caption_clip(page, cap["bbox"], below=bool(table))
+    if clip is None or not any(clip.intersects(rect) for rect in drawings):
+        return None
+    # Text and drawings are unrotated. get_pixmap takes a display-space clip.
+    pix = page.get_pixmap(dpi=RENDER_DPI, clip=clip * page.rotation_matrix)
+    return None if _pixmap_is_blank(pix) else pix
+
+
+def _pixmap_box(pix):
+    # Include outward rounding to whole pixels performed by MuPDF.
+    return fitz.Rect(pix.irect) * (72 / RENDER_DPI)
+
+
+def locate_legacy_caption(pdf_path, caption, page_number=None):
+    """Resolve the original image on demand, including older page-only anchors."""
     if not caption:
         return None
     target = _clean_text(caption, caption_matcher.CAPTION_MAX_CHARS)
     with fitz.open(str(pdf_path)) as doc:
-        for page in doc:
-            for candidate in caption_matcher.extract_page_captions_with_boxes(page):
-                if candidate["text"] == target:
-                    return _location(page, candidate["bbox"])
+        pages = [doc[page_number - 1]] if isinstance(page_number, int) and 1 <= page_number <= len(doc) else doc
+        for page in pages:
+            captions = caption_matcher.extract_page_captions_with_boxes(page)
+            candidate = next((c for c in captions if c["text"] == target and c["is_head"]), None)
+            if not candidate:
+                continue
+            matches = caption_matcher.match_page_images_with_captions(page, [c for c in captions if c["is_head"]])
+            xref = next((key for key, text in matches.items() if text == target), None)
+            box = _raster_box(page, xref, candidate["bbox"]) if xref else None
+            if not xref:
+                try:
+                    drawings = [item["rect"] for item in page.get_drawings() if item.get("rect")]
+                    pix = _render_vector(page, candidate, drawings)
+                    if pix is not None:
+                        box = _pixmap_box(pix)
+                except (RuntimeError, ValueError):
+                    pass
+            return _location(page, candidate["bbox"], box, fallback_caption=True)
     return None
 
 
@@ -192,7 +248,7 @@ def extract_pdf_figures(pdf_path, paper_id, data_dir, options=None):
                     "figIndex": fig_index,
                     "imagePath": relative_image_path(paper_id, name),
                     "caption": _clean_text(caption, 600),
-                    "pdfLocation": _location(page, boxes[caption]),
+                    "pdfLocation": _location(page, boxes[caption], _raster_box(page, xref, boxes[caption])),
                     "contextText": context,
                     "figureType": "raster",
                     "aiDescription": "",
@@ -207,18 +263,12 @@ def extract_pdf_figures(pdf_path, paper_id, data_dir, options=None):
             for cap in pending:
                 if render_budget <= 0 or fig_index >= max_figures:
                     break
-                table = re.match(r"^(?:Table\b|表)", cap["text"], re.IGNORECASE)
-                clip = _caption_clip(page, cap["bbox"], below=bool(table))
-                if clip is None:
-                    continue
-                if not any(clip.intersects(rect) for rect in drawings):
-                    continue
                 try:
-                    pix = page.get_pixmap(dpi=RENDER_DPI, clip=clip)
+                    pix = _render_vector(page, cap, drawings)
                 except Exception:  # noqa: BLE001
                     skipped.append("第 %d 页矢量裁切失败" % (page_no + 1))
                     continue
-                if _pixmap_is_blank(pix):
+                if pix is None:
                     continue
                 fig_index += 1
                 rendered_count += 1
@@ -235,7 +285,7 @@ def extract_pdf_figures(pdf_path, paper_id, data_dir, options=None):
                     "figIndex": fig_index,
                     "imagePath": relative_image_path(paper_id, name),
                     "caption": _clean_text(cap["text"], 600),
-                    "pdfLocation": _location(page, cap["bbox"]),
+                    "pdfLocation": _location(page, cap["bbox"], _pixmap_box(pix)),
                     "contextText": context,
                     "figureType": "vector_render",
                     "aiDescription": "",
@@ -256,7 +306,7 @@ def extract_pdf_figures(pdf_path, paper_id, data_dir, options=None):
 
 def _caption_clip(page, cap_bbox, *, below=False):
     """图注上方或表注下方的版面区域。"""
-    rect = page.rect
+    rect = page.rect * page.derotation_matrix
     x0 = max(rect.x0 + 18, float(cap_bbox[0]) - 24)
     x1 = min(rect.x1 - 18, float(cap_bbox[2]) + 24)
     if below:

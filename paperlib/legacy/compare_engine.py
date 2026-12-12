@@ -73,6 +73,20 @@ TEMPLATES = [
         ],
     },
     {
+        "id": "recognition",
+        "name": "主客体识别",
+        "desc": "比较主体、客体、结合条件与实验证据",
+        "fields": [
+            {"key": "host", "label": "主体", "hint": "主体结构、取代基与电荷"},
+            {"key": "guest", "label": "客体", "hint": "具体客体及竞争物种"},
+            {"key": "medium", "label": "介质与条件", "hint": "溶剂、pH、温度与离子强度"},
+            {"key": "stoichiometry", "label": "结合比例", "hint": "主客体计量比与测定依据"},
+            {"key": "affinity", "label": "结合常数", "hint": "原始 Ka 或 Kd 数值、单位、条件和测定方法，不能用检出限代替"},
+            {"key": "characterization", "label": "表征证据", "hint": "谱学、量热或结构证据"},
+            {"key": "selectivity", "label": "选择性", "hint": "竞争实验、选择系数与对照"},
+        ],
+    },
+    {
         "id": "general",
         "name": "通用对比",
         "desc": "研究问题、方法、结论、贡献 —— 不限定领域时的兜底模板",
@@ -88,6 +102,11 @@ TEMPLATES = [
 
 # 每个维度的学术线索（离线抽取用；命中越多越优先，含数值额外加分）
 CUES = {
+    "host": [r"\bcucurbit|\bcyclodextrin|\bcalixarene|\bpillar\[|\bmacrocycl|\bhost molecule|\bcage\b|大环|主体|葫芦脲"],
+    "guest": [r"\bguest(?:s| molecule)?\b|\bencapsulat|客体|包结"],
+    "medium": [r"\baqueous\b|\bsolvent|\bbuffer\b|\bD2O\b|\bpH\s*[=~]?\s*\d|水溶液|缓冲液"],
+    "stoichiometry": [r"\b[12]\s*[:∶]\s*[12]\b|\bstoichiometr|\bJob[’']?s plot|计量比|结合比"],
+    "affinity": [r"\b(?:binding|association|dissociation|stability) constants?\b|\bK[ad]\s*[=≈]|结合常数|解离常数"],
     "substrate": [r"\bsubstrate", r"\bsubstrates\b", r"\bstarting material", r"\b底物", r"\b原料"],
     "reaction": [r"\bcoupling\b", r"\bhydro(?:genation|formylation|boration)\b", r"\bcycli[sz]ation\b",
                  r"\boxidation\b", r"\breduction\b", r"\bpolymeri[sz]ation\b", r"\bphotocatal", r"\b反应"],
@@ -150,22 +169,41 @@ def _sentences(text):
     return [re.sub(r"\s+", " ", s).strip() for s in parts if s and len(s.strip()) >= 12]
 
 
-def _paper_blob(paper, full_text="", figures=None):
-    """离线抽取的素材：题录 + 摘要 + 正文节选 + 图注。"""
+PROMPT_CHARS = 12000
+
+
+def _paper_blob(paper, full_text="", figures=None, *, include_readings=False):
+    """本地素材保留笔记，提交给模型的素材按正文、图表各自的预算截取。"""
     chunks = []
     for key in ("title", "abstract", "keywords", "summary", "notes"):
+        if include_readings and key == "notes":
+            continue
         value = paper.get(key)
         if isinstance(value, list):
             value = "、".join(str(v) for v in value)
         if value:
             chunks.append(str(value))
+    metadata = "\n".join(chunks)
+    chunks = []
     for fig in (figures or [])[:20]:
         caption = str(fig.get("caption") or "").strip()
         if caption:
             chunks.append(caption)
-    if full_text:
-        chunks.append(str(full_text)[:MAX_LOCAL_TEXT])
-    return "\n".join(chunks)
+        if include_readings and fig.get("saved_reading"):
+            chunks.append("已有 AI 解读（辅助线索，核对正文）：" + fig["saved_reading"])
+    if not include_readings:
+        return "\n".join([metadata, *chunks, str(full_text or "")[:MAX_LOCAL_TEXT]])
+    # Never let generated interpretations displace the paper. Prioritize both
+    # introduction and conclusions; spare space goes to the source text first.
+    metadata = metadata[:2000]
+    figures_text = "\n".join(chunks)
+    text = str(full_text or "")
+    available = PROMPT_CHARS - len(metadata) - 2
+    budget = available - min(len(figures_text), 3000)
+    if len(text) > budget:
+        head = budget * 2 // 3
+        text = text[:head] + "\n…\n" + text[-(budget - head - 3):]
+    return "\n".join([metadata, text, figures_text[:available - len(text)]]).strip()
 
 
 def extract_local_values(blob, fields):
@@ -220,8 +258,10 @@ def _llm_usage(response):
             return int(usage.get(key) or 0)
         except (TypeError, ValueError):
             return 0
-    return {"prompt_tokens": _int("prompt_tokens") or _int("promptTokens"),
-            "completion_tokens": _int("completion_tokens") or _int("completionTokens")}
+    return {"prompt_tokens": (_int("prompt_tokens") or _int("promptTokens")
+                              or _int("input_tokens") or _int("promptTokenCount")),
+            "completion_tokens": (_int("completion_tokens") or _int("completionTokens")
+                                  or _int("output_tokens") or _int("candidatesTokenCount"))}
 
 
 def _parse_json_object(raw):
@@ -245,21 +285,21 @@ def _parse_json_object(raw):
 
 def build_llm_prompt(paper, fields, blob):
     lines = ["请只依据下面这篇论文的内容，按 JSON 抽取以下维度。",
-             "规则：数值照抄原文（含单位）；原文没写就写「未提及」；不要编造。",
+             "规则：保留数值、上下标和单位。包含缺字符号 � 的数值不作推断，标记「需核对 PDF」。原文没写就写「未提及」。",
              "输出形如 {" + ", ".join('"%s": "..."' % f["key"] for f in fields) + "} 的 JSON 对象。",
              "", "# 维度"]
     for field in fields:
         lines.append("- %s（%s）：%s" % (field["key"], field["label"], field.get("hint", "")))
-    lines += ["", "# 论文", blob[:12000]]
+    lines += ["", "# 论文", blob[:PROMPT_CHARS]]
     return "\n".join(lines)
 
 
-def llm_ready(llm):
+def llm_ready(llm, endpoint=None):
     """把 services.llm.ready() 归一成 bool（适配器可能返回 bool / dict / Readiness 对象）。"""
     if llm is None:
         return False
     try:
-        state = llm.ready()
+        state = llm.readiness(endpoint) if endpoint is not None else llm.ready()
     except Exception:  # noqa: BLE001 - ready() 未实现或抛错都算不可用
         return False
     if isinstance(state, bool):
@@ -269,10 +309,10 @@ def llm_ready(llm):
     return bool(getattr(state, "ready", False))
 
 
-def _extract_with_llm(services, paper, fields, blob):
+def _extract_with_llm(services, paper, fields, blob, *, endpoint=None):
     """返回 (values, usage)；失败/无 Key 返回 (None, 空用量)。"""
     llm = getattr(services, "llm", None)
-    if not llm_ready(llm):
+    if not llm_ready(llm, endpoint):
         return None, None
 
     messages = [
@@ -280,24 +320,32 @@ def _extract_with_llm(services, paper, fields, blob):
         {"role": "user", "content": build_llm_prompt(paper, fields, blob)},
     ]
     try:
-        response = llm.chat(messages, {"maxTokens": 1400, "temperature": 0.1, "json": True})
+        options = {"maxTokens": 6000, "timeoutMs": 180000}
+        response = llm.chat(messages, options, **({"endpoint": endpoint} if endpoint is not None else {}))
     except NotImplementedError:
         return None, None
     except Exception:  # noqa: BLE001 - 在线失败必须降级，不能 502
         return None, None
 
+    if isinstance(response, dict) and response.get("finish_reason") in ("length", "max_tokens"):
+        return None, None
     parsed = _parse_json_object(_llm_text(response))
     if not parsed:
         return None, None
     values = {}
+    explicit = 0
     for field in fields:
         value = parsed.get(field["key"])
         if isinstance(value, (list, tuple)):
             value = "；".join(str(v) for v in value)
         elif isinstance(value, dict):
             value = json.dumps(value, ensure_ascii=False)
-        text = str(value or "").strip()
+        text = str(value if value is not None else "").strip()
+        explicit += bool(text)
         values[field["key"]] = text[:MAX_CELL] if text else "未提及"
+    # Missing keys are not evidence that the model reviewed every field.
+    if explicit < len(fields) and all(v == "未提及" for v in values.values()):
+        return None, None
     return values, _llm_usage(response)
 
 
@@ -347,10 +395,13 @@ def run(services, papers, template_id):
 
     for paper in papers:
         full_text, figures = _load_extra(paper.get("id"), services)
-        blob = _paper_blob(paper, full_text, figures)
+        if figures:
+            from paperlib.domain.figure_reading import with_saved_readings
+            figures = with_saved_readings(services.db, paper, figures)
+        blob = _paper_blob(paper, full_text, figures, include_readings=True)
         values, usage = _extract_with_llm(services, paper, fields, blob)
         if values is None:
-            values = extract_local_values(blob, fields)
+            values = extract_local_values(_paper_blob(paper, full_text, figures), fields)
         else:
             mode = "llm"
             if usage:

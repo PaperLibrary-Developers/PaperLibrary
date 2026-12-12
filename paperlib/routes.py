@@ -18,6 +18,7 @@ from paperlib.api import (
     folders,
     compare,
     deep,
+    desks,
     endnote,
     export_extra,
     figures,
@@ -105,8 +106,11 @@ ROUTES = [
     # ---------------- 图表（合并后新增） ----------------
     {"name": "figures-list", "methods": ("GET",), "pattern": "/api/figures", "handler": figures.list_figures},
     {"name": "figure-delete", "methods": ("DELETE",), "pattern": "/api/figures/:id", "handler": figures.delete_figure},
+    {"name": "figure-crop", "methods": ("POST",), "pattern": "/api/papers/:id/figures/crop", "handler": figures.crop},
+    {"name": "figure-reading", "methods": ("GET", "POST"), "pattern": "/api/papers/:id/figures/:figure/reading", "handler": figures.reading},
     {"name": "figure-image", "methods": ("GET", "HEAD"), "pattern": "/api/figures/:id/image", "handler": figures.figure_image},
     {"name": "compare-templates", "methods": ("GET",), "pattern": "/api/compare/templates", "handler": compare.templates},
+    {"name": "desk-projects", "methods": ("GET", "POST"), "pattern": "/api/workstation/projects", "handler": desks.projects},
     {"name": "compare-run", "methods": ("POST",), "pattern": "/api/compare", "handler": compare.run},
     {"name": "terms-search", "methods": ("GET",), "pattern": "/api/terms/search", "handler": terms.search_terms},
 

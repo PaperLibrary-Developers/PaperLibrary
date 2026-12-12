@@ -485,6 +485,14 @@ class EndpointTest(ServerCase):
                          ["aiConclusion", "aiDescription", "caption", "contextText", "figIndex",
                           "figureType", "hasImage", "id", "imagePath", "paperId"])
         self.assertTrue(figure["hasImage"])
+        _, raster = self.get_json("/api/papers/%s?figure=%d" % (self.paper_a["id"], figure["id"]))
+        self.assertTrue(raster["figureLocation"]["image"])
+        self.assertEqual(raster["figureLocation"]["page"], 1)
+        # PyMuPDF centers the 420×300 image within the 450×330 placement box.
+        left, top, right, bottom = raster["figureLocation"]["rect"]
+        self.assertAlmostEqual((top + bottom) / 2, 237 / 842, places=4)
+        self.assertAlmostEqual((right - left) * 595, 450, places=2)
+        self.assertAlmostEqual((bottom - top) * 842, 450 * 300 / 420, places=2)
         second = extracted["figures"][1]
         status, detail = self.get_json("/api/papers/%s?figure=%d" % (self.paper_a["id"], second["id"]))
         self.assertEqual(status, 200)

@@ -3,8 +3,8 @@
  * 新视图的「交互」冒烟（三个视图各一条真实操作链路）：
  *
  *   figures：#/figures → 缩略图网格出现 → 点第一张 → 大图灯箱打开（.fig-modal）→ Esc 关闭
- *   compare：#/compare?ids=<id1>,<id2> → 点「开始对比」→ 出 sections 表格；本地降级时出现「本地对比」提示
- *   deep   ：#/deep/<id> → 点「开始分析」（或直接读到缓存）→ fields 与五维评分条都渲染出来
+ *   compare：#/compare?ids=<id1>,<id2> → 预览表格并切换指标
+ *   deep   ：#/deep/<id> → 本地或已保存报告与五维评分
  *
  * 用法：
  *   node test/ui-smoke/interact-check.mjs --base http://127.0.0.1:4397 --ids <id1>,<id2>
@@ -40,6 +40,8 @@ try {
 
   /* ---------- 1. 图表画廊：点缩略图开大图 ---------- */
   await page.hash('/#/figures', 1600)
+  // A fresh browser profile may have an update notice that captures Escape.
+  if (await page.count('.notice-close')) await page.click('.notice-close', 400)
   const cards = await page.count('.fig-card')
   const imgs = await page.count('.fig-thumb img')
   if (cards > 0) {
@@ -48,7 +50,9 @@ try {
     const modal = await page.count('.fig-modal')
     const bigImg = await page.count('.fig-large-img')
     step('figures 点图开大图', modal > 0, '灯箱 ' + modal + ' 个，大图 ' + bigImg + ' 个')
-    await page.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+    for (const type of ['keyDown', 'keyUp']) {
+      await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    }
     await sleep(400)
     step('figures Esc 关闭大图', (await page.count('.fig-modal')) === 0, '')
   } else {
@@ -68,48 +72,30 @@ try {
   const figErrs = page.takeErrors()
   step('figures 无 JS 错误', figErrs.js.length === 0, figErrs.js.map(e => e.text).join(' | '))
 
-  /* ---------- 2. 横向对比：点「开始对比」拿 sections 表 ---------- */
+  /* ---------- 2. 横向对比：直接预览并切换指标 ---------- */
   if (IDS.length >= 2) {
     await page.hash('/#/compare?ids=' + IDS.slice(0, 3).join(','), 1600)
-    const chips = await page.count('.cmp-chip')
-    step('compare 从地址带入已选文献', chips >= 2, chips + ' 个已选标签')
-    const runBtn = await page.count('.panel .btn.primary')
-    step('compare 有可用的「开始对比」按钮', runBtn > 0, '')
-    if (runBtn > 0) {
-      await page.evaluate('(() => { const b = Array.from(document.querySelectorAll(".panel .btn.primary")).find(x => /开始对比/.test(x.textContent)); if (b) b.click() })()')
-      await sleep(4500)
-      const tableRows = await page.count('.cmp-table tbody tr')
-      const cols = await page.count('.cmp-table thead th')
-      const noteShown = await page.count('.cmp-note:not([hidden])')
-      step('compare 出 sections 表格', tableRows > 0, tableRows + ' 行 / ' + cols + ' 列')
-      step('compare 本地对比提示', true, noteShown > 0 ? '已显示（本地降级）' : '未显示（走了模型）')
-      const errText = await page.text('.cmp-error')
-      step('compare 没有渲染错误面板', !errText, errText)
-    }
+    const chips = await page.count('.rd-paper')
+    step('compare 从地址带入已选文献', chips >= 2, chips + ' 篇')
+    const tableRows = await page.count('.rd-table tbody tr')
+    const cols = await page.count('.rd-table thead th')
+    step('compare 无需调用模型即可预览', tableRows > 0 && cols === chips + 1, tableRows + ' 行 / ' + cols + ' 列')
+    await page.evaluate('document.querySelector(".rd-filter summary")?.click()')
+    await page.evaluate('document.querySelector(".rd-filter input")?.click()')
+    step('compare 选择指标', (await page.count('.rd-table tbody tr')) === tableRows - 1)
   } else {
     step('compare 需要 2-8 篇文献', true, '没有给 --ids，跳过（用 --ids a,b 复跑）')
   }
   const cmpErrs = page.takeErrors()
   step('compare 无 JS 错误', cmpErrs.js.length === 0, cmpErrs.js.map(e => e.text).join(' | '))
 
-  /* ---------- 3. 深度分析：跑一次，fields + 五维评分 ---------- */
+  /* ---------- 3. 深度分析：直接预览报告与五维评分 ---------- */
   if (IDS.length) {
     await page.hash('/#/deep/' + IDS[0], 1800)
-    let fields = await page.count('.deep-field')
-    let scores = await page.count('.deep-score')
-    let note = ''
-    if (!fields) {
-      await page.evaluate('(() => { const b = Array.from(document.querySelectorAll(".panel .btn.primary, .page-head .btn")).find(x => /开始分析|重新分析/.test(x.textContent)); if (b) b.click() })()')
-      await sleep(6000)
-      fields = await page.count('.deep-field')
-      scores = await page.count('.deep-score')
-    } else {
-      note = '（读到的是缓存结果）'
-    }
-    step('deep 渲染分析字段', fields > 0, fields + ' 个字段' + note)
-    step('deep 渲染五维评分条', scores > 0, scores + ' 条评分')
-    const errText = await page.text('.deep-error')
-    step('deep 没有渲染错误面板', !errText, errText)
+    const chapters = await page.count('.rd-chapter')
+    const scores = await page.count('.rd-score')
+    step('deep 研读报告', chapters === 5, chapters + ' 章')
+    step('deep 五维评分', scores === 5, scores + ' 项')
   } else {
     step('deep 需要一篇文献', true, '没有给 --ids，跳过')
   }

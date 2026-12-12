@@ -737,12 +737,18 @@ import { svgIcon, tahoeFolderSvg } from '../icons.mjs'
         onclick: opts.run
       }, label)
 
+      const overLimit = selected.size > 8
       selectionActions.replaceChildren(
+        h('button.btn.sm.primary', {
+          type: 'button', disabled: overLimit,
+          title: overLimit ? '工作站一次最多打开 8 篇文献' : '在文献工作站打开所选文献',
+          onclick: () => go('workstation', { ids: [...selected] })
+        }, h('span.btn-ico.is-svg', { html: svgIcon('grid', 14) }), overLimit ? '文献工作站（最多 8 篇）' : '文献工作站'),
         endnoteExportButton([...selected]),
         ...(selected.size >= 2 && selected.size <= 8
           ? [action('⇄ 横向对比', {
             title: '把选中的 2–8 篇文献带进横向对比',
-            run: () => go('compare', { ids: [...selected] })
+            run: () => go('workstation', { ids: [...selected], tab: 'compare' })
           })]
           : []),
         action('加标签', {

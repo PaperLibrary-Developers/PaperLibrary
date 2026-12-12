@@ -139,6 +139,10 @@ def now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+class RequestTooLargeError(ValueError):
+    """The JSON or binary request exceeded its endpoint's byte limit."""
+
+
 def read_body(handler, limit: int = 40 * 1024 * 1024) -> bytes:
     """读取原始请求体（上传接口用）；超限抛 ValueError（由 HTTP 层转 413/400）。"""
     length = handler.headers.get("Content-Length")
@@ -148,7 +152,8 @@ def read_body(handler, limit: int = 40 * 1024 * 1024) -> bytes:
         except ValueError:
             size = -1
         if size > limit:
-            raise ValueError("请求体过大（上限 %dMB）" % round(limit / 1024 / 1024))
+            handler.close_connection = True
+            raise RequestTooLargeError("请求体过大（上限 %dMB）" % round(limit / 1024 / 1024))
         if size == 0:
             return b""
         if size > 0:
@@ -162,7 +167,8 @@ def read_body(handler, limit: int = 40 * 1024 * 1024) -> bytes:
             break
         total += len(chunk)
         if total > limit:
-            raise ValueError("请求体过大（上限 %dMB）" % round(limit / 1024 / 1024))
+            handler.close_connection = True
+            raise RequestTooLargeError("请求体过大（上限 %dMB）" % round(limit / 1024 / 1024))
         chunks.append(chunk)
     return b"".join(chunks)
 

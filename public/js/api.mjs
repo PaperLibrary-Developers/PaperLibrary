@@ -416,13 +416,26 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     deleteFigure: id => request('DELETE', '/api/figures/' + encodeURIComponent(id)),
     /** 某篇文献的图表列表 */
     paperFigures: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/figures', { signal }),
-    /** 从该文献的 PDF 重新提取图表（force=true 覆盖已有记录） */
+    /** 在本地读取图表及正文锚点；只有 readFigure 会向模型发送图像。 */
+    deskFigures: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/figures?workspace=1', { signal }),
+    generateDeskAnalysis: (id, force) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/deep-analysis',
+      { body: { workspace: true, force } }),
+    deskAnalysis: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/deep-analysis?workspace=1', { signal }),
+    deskProjects: signal => request('GET', '/api/workstation/projects', { signal }),
+    changeProject: body => request('POST', '/api/workstation/projects', { body }),
+    deskSynthesis: (paperIds, template, fields, generate = false) => request('POST', '/api/compare',
+      { body: { paperIds, template, fields, workspace: true, synthesis: true, generate } }),
+    deskCompare: (paperIds, template, generate = false, signal, generateIds) => request('POST', '/api/compare',
+      { signal, body: { paperIds, template, workspace: true, generate, generateIds } }),
+    figureReading: (id, figure, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/figures/' + encodeURIComponent(figure) + '/reading', { signal }),
+    saveFigureCrop: (id, body) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/figures/crop', { body }),
+    readFigure: (id, figure, revision, options = {}) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/figures/' + encodeURIComponent(figure) + '/reading', { body: { revision, ...options } }),
     extractFigures: (id, options) => request('POST',
       '/api/papers/' + encodeURIComponent(id) + '/figures/extract',
       { body: { force: !!(options && options.force) } }),
 
     /** 横向对比模板（≥4 套；无 Key 时也能列出） */
-    compareTemplates: () => request('GET', '/api/compare/templates'),
+    compareTemplates: (workspace = false) => request('GET', '/api/compare/templates' + (workspace ? '?workspace=1' : '')),
     /** 横向对比：paperIds 2-8 条 + 模板 id */
     compareRun: (paperIds, template) => request('POST', '/api/compare',
       { body: { paperIds: paperIds || [], template: template || '' } }),

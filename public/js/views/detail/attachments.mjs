@@ -37,14 +37,7 @@ async function mountPdfViewer (host, options) {
   }
 }
 
-export function buildPdfAndAttachments ({
-  paper, pdfOk, figureLocation, signal, isStale, toast, confirm, isReadingOriginal, syncHeight, onRegionSelected,
-  onAttachmentsChange, loadAiSettings
-}) {
-  let activePdfViewer = null
-  let pdfTabController = null
-
-  /* ---------- PDF 批注（原文与每份 SI 分别写入） ---------- */
+export function annotationSession (paper, isStale, toast) {
   async function loadPdfAnnotations (tab, viewSignal) {
     /* tab.lang 只在原文标签页上有意义（'' 标签既能显示原文也能显示译文）；
        补充材料永远按原文存，所以一律传 'orig'。 */
@@ -97,6 +90,17 @@ export function buildPdfAndAttachments ({
       })
     pendingAnnotationSaves.set(key, saving)
   }
+  return { loadPdfAnnotations, savePdfAnnotations }
+}
+
+export function buildPdfAndAttachments ({
+  paper, pdfOk, figureLocation, signal, isStale, toast, confirm, isReadingOriginal, syncHeight, onRegionSelected,
+  onAttachmentsChange, loadAiSettings
+}) {
+  let activePdfViewer = null
+  let pdfTabController = null
+
+  const { loadPdfAnnotations, savePdfAnnotations } = annotationSession(paper, isStale, toast)
 
   /* ---------- PDF 面板与多标签页 ---------- */
   const uploadInput = h('input', {
@@ -949,6 +953,7 @@ export function buildPdfAndAttachments ({
     pdfPanel,
     morePanel,
     selectPdfTab,
+    getOriginalPage: () => activePdfTab === '' && translationMode !== 'trans' ? activePdfViewer?.getViewState?.()?.page : null,
     getActivePdfViewer: () => activePdfViewer,
     abortViewer
   }

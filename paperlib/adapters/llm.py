@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
 import socket
@@ -525,9 +526,9 @@ class LLM:
             raise ValueError("至少要保留一个模型服务商")
         return merged
 
-    def readiness(self):
+    def readiness(self, endpoint=None):
         """配置是否齐全（本地模型不需要密钥）。"""
-        endpoint = self.request_config()
+        endpoint = endpoint if endpoint is not None else self.request_config()
         base_url = endpoint["baseURL"]
         model = endpoint["model"]
         if not base_url or not model:
@@ -610,7 +611,44 @@ class LLM:
         endpoint["maxTokens"] = settings.get("maxTokens")
         return endpoint
 
-    def _anthropic_parts(self, messages):
+    @staticmethod
+    def _vision_parts(content, protocol, role="user"):
+        parts = []
+        text_type = "text"
+        if protocol == "openai-responses":
+            text_type = "output_text" if role == "assistant" else "input_text"
+        for part in content:
+            if not isinstance(part, dict):
+                raise ValueError("消息内容格式无效")
+            if part.get("type") == "text":
+                text = str(part.get("text") or "")
+                parts.append({"text": text} if protocol == "gemini" else
+                             {"type": text_type, "text": text})
+                continue
+            image = part.get("image_url")
+            url = image.get("url") if isinstance(image, dict) else None
+            if part.get("type") != "image_url" or not isinstance(url, str):
+                raise ValueError("识图需要本地图像数据")
+            head, sep, data = url.partition(";base64,")
+            if not sep or not data or not re.fullmatch(r"data:image/[a-zA-Z0-9.+-]+", head):
+                raise ValueError("识图需要本地图像数据")
+            if protocol == "openai-responses":
+                if role != "user":
+                    raise ValueError("仅用户消息可包含输入图片")
+                try:
+                    base64.b64decode(data, validate=True)
+                except ValueError:
+                    raise ValueError("识图需要有效的 Base64 图像数据") from None
+                parts.append({"type": "input_image", "image_url": url})
+                continue
+            mime = head[5:]
+            if protocol == "gemini":
+                parts.append({"inlineData": {"mimeType": mime, "data": data}})
+            else:
+                parts.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}})
+        return parts
+
+    def _anthropic_parts(self, messages, protocol="anthropic-messages"):
         """Anthropic 的 system 是顶层字段，且 messages 必须 user 开头、角色交替。"""
         system = []
         chat = []
@@ -626,8 +664,18 @@ class LLM:
                 continue
             if role not in ("user", "assistant"):
                 role = "user"
+            if isinstance(content, list):
+                content = self._vision_parts(content, protocol, role)
             if chat and chat[-1]["role"] == role:
-                chat[-1]["content"] = str(chat[-1]["content"]) + "\n\n" + str(content)
+                prior = chat[-1]["content"]
+                if isinstance(prior, list) or isinstance(content, list):
+                    def as_parts(value):
+                        if isinstance(value, list):
+                            return value
+                        return self._vision_parts([{"type": "text", "text": value}], protocol, role)
+                    chat[-1]["content"] = as_parts(prior) + as_parts(content)
+                else:
+                    chat[-1]["content"] = str(prior) + "\n\n" + str(content)
             else:
                 chat.append({"role": role, "content": content})
         while chat and chat[0]["role"] != "user":
@@ -649,11 +697,11 @@ class LLM:
                 system.append(str(content))
                 continue
             role = "model" if role == "assistant" else "user"
-            text = str(content)
+            parts = self._vision_parts(content, "gemini") if isinstance(content, list) else [{"text": str(content)}]
             if contents and contents[-1]["role"] == role:
-                contents[-1]["parts"].append({"text": text})
+                contents[-1]["parts"].extend(parts)
             else:
-                contents.append({"role": role, "parts": [{"text": text}]})
+                contents.append({"role": role, "parts": parts})
         while contents and contents[0]["role"] != "user":
             contents.pop(0)
         return "\n\n".join(system), contents
@@ -698,7 +746,7 @@ class LLM:
             if system:
                 payload["systemInstruction"] = {"parts": [{"text": system}]}
         elif protocol == "openai-responses":
-            instructions, chat = self._anthropic_parts(messages)
+            instructions, chat = self._anthropic_parts(messages, protocol)
             payload = {
                 "model": model,
                 "stream": bool(stream),
@@ -732,12 +780,33 @@ class LLM:
                     "thinkingBudget": int(_num(value, 8192))
                 }
             elif protocol == "anthropic-messages":
-                payload.update(self._reasoning_fields(protocol, value))
-                # Anthropic 开 thinking 时 temperature 必须是 1
-                payload["temperature"] = 1
+                thinking = self._reasoning_fields(protocol, value).get("thinking")
+                if thinking:
+                    # max_tokens 同时包含思考和正文。短请求为正文预留至多 4096，
+                    # 模型上限不足时缩小思考预算，连最低预算都放不下时仅回答。
+                    minimum = 1024
+                    budget = max(minimum, thinking["budget_tokens"])
+                    reserve = min(4096, max(1, int(max_tokens)))
+                    total = max(int(max_tokens), budget + reserve)
+                    limit = int(_num(endpoint.get("maxOutput")))
+                    if limit > 0:
+                        total = min(total, limit)
+                        reserve = min(reserve, limit // 2)
+                    payload["max_tokens"] = total
+                    # 避免极小上限下只剩几个 token 可用于作答。
+                    if total >= minimum + min(256, reserve):
+                        thinking["budget_tokens"] = min(budget, max(minimum, total - reserve))
+                        payload["thinking"] = thinking
+                        payload["temperature"] = 1
             else:
                 payload.update(self._reasoning_fields(protocol, value))
         return payload
+
+    def output_limit(self, endpoint, requested):
+        """Return the actual ceiling used for a call, including any thinking allowance."""
+        if endpoint.get("protocol") == "anthropic-messages":
+            return self._payload({"maxTokens": requested}, [], False, endpoint)["max_tokens"]
+        return requested
 
     def _reasoning_fields(self, protocol, value):
         """把一个推理档位翻译成该协议的请求字段。
@@ -990,7 +1059,10 @@ class LLM:
         # 不能拿来顶替；这里只用于给出可诊断的错误。
         if not body.strip() and (finish_reason == "length" or reasoning.strip()):
             raise LLMError(_empty_llm_message(finish_reason, reasoning))
-        return {"text": body, "usage": data.get("usage") if isinstance(data, dict) else None,
+        usage = data.get("usage") if isinstance(data, dict) else None
+        if endpoint["protocol"] == "gemini" and isinstance(data, dict):
+            usage = data.get("usageMetadata", usage)
+        return {"text": body, "usage": usage,
                 "finish_reason": finish_reason}
 
     def chat_stream(self, on_delta=None, options=None):

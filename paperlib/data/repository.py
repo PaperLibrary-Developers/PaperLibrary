@@ -380,6 +380,15 @@ class Repository:
         with self._lock:
             return int(self.conn.execute("SELECT COUNT(*) FROM figures").fetchone()[0])
 
+    def get_figure_by_id(self, figure_id):
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM figures WHERE id=?", (figure_id,)).fetchone()
+        return dict(row) if row else None
+
+    def figure_image_paths(self):
+        with self._lock:
+            return [row[0] for row in self.conn.execute("SELECT DISTINCT image_path FROM figures")]
+
     def get_figure(self, paper_id, figure_id):
         with self._lock:
             row = self.conn.execute(
@@ -392,6 +401,14 @@ class Repository:
             if replace:
                 self.conn.execute("DELETE FROM figures WHERE paper_id = ?", (paper_id,))
             for fig in figures:
+                # Only the re-extractor can restore a manual row's original primary key.
+                if replace and fig.get("_manualId") and fig.get("figureType") == "manual":
+                    self.conn.execute(
+                        "INSERT INTO figures(id,paper_id,fig_index,image_path,caption,figure_type,pdf_location,created_at)"
+                        " VALUES(?,?,?,?,?,'manual',?,?)",
+                        (fig["_manualId"], paper_id, fig["figIndex"], fig["imagePath"], fig["caption"],
+                         json.dumps(fig["pdfLocation"]), fig["createdAt"]))
+                    continue
                 self.conn.execute(
                     "INSERT INTO figures(paper_id,fig_index,image_path,caption,context_text,"
                     "ai_description,figure_type,ai_conclusion,pdf_location,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -401,6 +418,16 @@ class Repository:
                      fig.get("aiConclusion") or "", json.dumps(fig.get("pdfLocation") or {}),
                      fig.get("createdAt") or now_iso()),
                 )
+
+    def edit_crop(self, original, caption, location, image_path):
+        with self._lock, self.conn:
+            cur = self.conn.execute(
+                "UPDATE figures SET caption=?,pdf_location=?,image_path=? WHERE id=? AND paper_id=? "
+                "AND figure_type='manual' AND pdf_location=? AND image_path=?",
+                (caption, json.dumps(location), image_path, original["id"], original["paper_id"],
+                 original["pdf_location"], original["image_path"]))
+            if not cur.rowcount:
+                raise ValueError("图片已变化，请重新打开。")
 
     def delete_figure(self, figure_id):
         """删一条图表记录，返回被删的行（找不到返回 None）。"""
@@ -417,6 +444,23 @@ class Repository:
         return self.list_figures()
 
     # ------------------------------------------------------------------ 分析
+    def figure_readings(self, paper_id, *, include_text=False):
+        # The gallery only needs keys. For model context, never deserialize entire chat histories.
+        columns = ("kind, CASE WHEN json_valid(payload) THEN substr(json_extract(payload, '$.text'), 1, 1200) END"
+                   if include_text else "kind, NULL")
+        with self._lock:
+            rows = self.conn.execute(
+                f"SELECT {columns} FROM analysis WHERE paper_id=? AND kind GLOB 'figure-reading-v1:*'",
+                (paper_id,)).fetchall()
+        return {row[0]: row[1] for row in rows}
+
+    def trim_syntheses(self, paper_id, keep):
+        with self._lock, self.conn:
+            self.conn.execute(
+                "DELETE FROM analysis WHERE paper_id=? AND kind IN ("
+                "SELECT kind FROM analysis WHERE paper_id=? AND kind GLOB 'desk-synthesis-v2:*' "
+                "ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?)", (paper_id, paper_id, keep))
+
     def get_analysis(self, paper_id, kind):
         with self._lock:
             row = self.conn.execute(

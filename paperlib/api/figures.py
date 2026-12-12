@@ -15,11 +15,14 @@ from __future__ import annotations
 
 import os
 
+from paperlib.adapters.llm import LLMError
 from paperlib.api.paper_scope import require_paper
 from paperlib.assets import paper_pdf_reference
+from paperlib.domain import figure_crop, figure_reading
+from paperlib.domain.figure_files import cleanup_images
 from paperlib.legacy import figures as legacy_figures
 from paperlib.legacy import lexicon
-from paperlib.util import clamp_int
+from paperlib.util import RequestTooLargeError, clamp_int
 
 DEFAULT_PAGE_SIZE = 48
 MAX_PAGE_SIZE = 100
@@ -142,18 +145,17 @@ def figure_image(ctx):
     except (TypeError, ValueError):
         return ctx.fail(404, "图表不存在")
 
-    row = None
-    for candidate in store.repo.list_figures():
-        if _row_id(candidate) == figure_id:
-            row = candidate
-            break
+    if not 1 <= figure_id < 2 ** 63:
+        return ctx.fail(404, "图表不存在")
+    row = store.repo.get_figure_by_id(figure_id)
     if row is None:
         return ctx.fail(404, "图表不存在")
 
     abs_path = legacy_figures.resolve_image_path(store.data_dir, row.get("image_path"))
     if not abs_path:
         return ctx.fail(404, "图表文件不存在")
-    return ctx.send_file(abs_path, cache="public, max-age=86400")
+    cache = "no-cache" if row.get("figure_type") == "manual" else "public, max-age=86400"
+    return ctx.send_file(abs_path, cache=cache)
 
 
 def paper_figures(ctx):
@@ -162,30 +164,86 @@ def paper_figures(ctx):
         return
     data_dir = ctx.services.db.data_dir
     rows = ctx.services.db.repo.list_figures(paper.get("id")) or []
-    ctx.json(200, {
-        "ok": True,
-        "paperId": paper.get("id"),
-        "figures": [figure_item(row, data_dir) for row in rows],
-    })
+    items = [figure_item(row, data_dir) for row in rows]
+    if ctx.query("workspace") == "1":
+        statuses = figure_reading.statuses(ctx.services.db, paper, rows)
+        for item, row, status in zip(items, rows, statuses):
+            item["readingStatus"] = status
+            loc = figure_reading.load_location(row.get("pdf_location"))
+            if loc.get("page"):
+                item["location"] = loc
+    ctx.json(200, {"ok": True, "paperId": paper["id"], "figures": items})
+
+
+def crop(ctx):
+    paper = require_paper(ctx)
+    if not paper:
+        return
+    opts = _read_options(ctx)
+    if opts is None:
+        return
+    try:
+        if opts.get("action") == "delete":
+            return _delete(ctx, opts.get("id"), paper=paper, opts=opts)
+        row = figure_crop.save_crop(ctx.services.db, paper, opts)
+    except figure_crop.CropConflict as exc:
+        return ctx.fail(409, str(exc))
+    except FileNotFoundError:
+        return ctx.fail(404, "找不到原文 PDF。")
+    except ValueError as exc:
+        return ctx.fail(400, str(exc))
+    return ctx.json(200, {"ok": True, "figure": figure_item(row, ctx.services.db.data_dir)})
+
+
+def reading(ctx):
+    paper = require_paper(ctx)
+    if not paper:
+        return
+    raw = ctx.params["figure"]
+    if not (raw.isascii() and raw.isdecimal() and len(raw) <= 18 and int(raw) > 0):
+        return ctx.fail(404, "图表不存在")
+    row = ctx.services.db.repo.get_figure(paper["id"], int(raw))
+    if not row:
+        return ctx.fail(404, "这张图已不存在，请重新选择。")
+    opts = _read_options(ctx) if ctx.method == "POST" else None
+    if ctx.method == "POST" and opts is None:
+        return
+    try:
+        if opts is not None:
+            result = figure_reading.generate(ctx.services, paper, row, opts.get("revision"),
+                                             question=opts.get("question"), turn=opts.get("turn"),
+                                             target=opts.get("target"), refresh=opts.get("refresh"))
+            payload = {"reading": result}
+        else:
+            payload = figure_reading.preview(ctx.services, paper, row)
+    except FileNotFoundError as exc:
+        return ctx.fail(404, str(exc))
+    except ValueError as exc:
+        return ctx.fail(400, str(exc))
+    except LLMError as exc:
+        return ctx.fail(502, "解读失败：" + str(exc))
+    return ctx.json(200, {"ok": True, **payload})
 
 
 def _read_options(ctx):
-    body = ctx.read_json()
+    try:
+        body = ctx.read_json(limit=1024 * 1024)
+    except (ValueError, RecursionError) as exc:
+        ctx.fail(413 if isinstance(exc, RequestTooLargeError) else 400, str(exc))
+        return None
     if not isinstance(body, dict):
-        return None, "请求体必须是 JSON 对象"
-    return body, ""
+        ctx.fail(400, "请求体必须是 JSON 对象")
+        return None
+    return body
 
 
 def extract_figures(ctx):
     paper = require_paper(ctx)
     if not paper:
         return
-    try:
-        body, error = _read_options(ctx)
-    except ValueError as exc:
-        return ctx.fail(400, str(exc))
-    if error:
-        return ctx.fail(400, error)
+    body = _read_options(ctx)
+    if body is None:
+        return
 
     services = ctx.services
     store = services.db
@@ -194,7 +252,7 @@ def extract_figures(ctx):
     data_dir = store.data_dir
 
     existing = store.repo.list_figures(paper_id) or []
-    if existing and not force:
+    if not force and any(row.get("figure_type") != "manual" for row in existing):
         items = [figure_item(row, data_dir) for row in existing]
         return ctx.json(200, {"ok": True, "extracted": len(items), "figures": items})
 
@@ -220,27 +278,18 @@ def delete_figure(ctx):
         figure_id = int(str((ctx.params or {}).get("id") or "").strip())
     except (TypeError, ValueError):
         return ctx.fail(404, "图表不存在")
+    if not 1 <= figure_id < 2 ** 63:
+        return ctx.fail(404, "图表不存在")
+    return _delete(ctx, figure_id)
+
+
+def _delete(ctx, figure_id, *, paper=None, opts=None):
     store = ctx.services.db
-    row = store.repo.delete_figure(figure_id)
+    with store.paper_writes():
+        if paper is not None:
+            figure_crop.require_manual(store, paper, opts)
+        row = store.repo.delete_figure(figure_id)
     if row is None:
         return ctx.fail(404, "图表不存在")
-
-    # 图片文件只在没有任何其它图表记录引用时才删：既有记录可能共用同一张图，
-    # 也不能把从 PDF 重新提取时还要复用的原图误删。
-    image_path = str(row.get("image_path") or "")
-    abs_path = legacy_figures.resolve_image_path(store.data_dir, image_path)
-    if abs_path:
-        target = os.path.normcase(os.path.abspath(abs_path))
-        in_use = False
-        for other in store.repo.list_figures():
-            other_abs = legacy_figures.resolve_image_path(
-                store.data_dir, str(other.get("image_path") or ""))
-            if other_abs and os.path.normcase(os.path.abspath(other_abs)) == target:
-                in_use = True
-                break
-        if not in_use:
-            try:
-                os.unlink(abs_path)
-            except OSError:
-                pass  # 文件删不掉不影响记录已删除的结果
+    cleanup_images(store, row["paper_id"], [row], explicit=True)
     return ctx.json(200, {"ok": True, "deletedId": figure_id})

@@ -325,9 +325,9 @@ if (fs.existsSync(indexHtml)) {
   warn('没有找到 public/index.html')
 }
 
-/* ---------------- 三个新视图必须在 ---------------- */
+/* ---------------- 图表画廊及工作站各视图必须在 ---------------- */
 
-for (const view of ['figures', 'compare', 'deep']) {
+for (const view of ['figures', 'workstation', 'workstation/figures', 'workstation/compare', 'workstation/analysis']) {
   const p = path.join(PUBLIC, 'js', 'views', view + '.mjs')
   if (!fs.existsSync(p)) err('缺少新视图文件：public/js/views/' + view + '.mjs')
 }

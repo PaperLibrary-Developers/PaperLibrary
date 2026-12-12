@@ -1,0 +1,68 @@
+import random
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from paperlib.legacy import figures
+from paperlib.legacy.figures import fitz
+
+
+class FigureLocations(unittest.TestCase):
+    def test_rotation_and_legacy_lookup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "figures.pdf")
+            for angle in (0, 90, 180, 270):
+                with self.subTest(angle=angle):
+                    with fitz.open() as doc:
+                        page = doc.new_page(width=400, height=600)
+                        noise = random.Random(1).randbytes(120 * 120 * 3)
+                        pix = fitz.Pixmap(fitz.csRGB, 120, 120, noise, False)
+                        page.insert_image((-10, 80, 190, 280), pixmap=pix)
+                        page.insert_text((40, 300), "Fig. 1. Raster image shown above.")
+                        page.set_rotation(angle)
+                        page = doc.new_page(width=400, height=600)
+                        page.draw_rect((80, 330, 190, 440), color=(0, 0, 0), fill=(.2, .5, .9))
+                        page.insert_text((60, 480), "Fig. 2. Vector image shown above.")
+                        page.set_rotation(angle)
+                        doc.save(path)
+
+                    rows = figures.extract_pdf_figures(path, "test", folder)["figures"]
+                    self.assertEqual([r["figureType"] for r in rows], ["raster", "vector_render"])
+                    with fitz.open(path) as doc:
+                        for number, row in enumerate(rows, 1):
+                            location = row["pdfLocation"]
+                            self.assertTrue(location["image"])
+                            self.assertEqual(location["page"], number)
+                            self.assertEqual(location, figures.locate_legacy_caption(path, row["caption"]))
+                            page = doc[number - 1]
+                            width, height = page.rect.width, page.rect.height
+                            self.assertTrue(all(0 <= v <= 1 for v in location["rect"]))
+                            coords = [v * d for v, d in zip(location["rect"], (width, height) * 2)]
+                            original = fitz.Rect(coords) * page.derotation_matrix
+                            if number == 1:
+                                for actual, expected in zip(original, (0, 80, 190, 280)):
+                                    self.assertAlmostEqual(actual, expected, places=3)
+                            else:
+                                self.assertTrue(original.contains(fitz.Rect(80, 330, 190, 440)))
+                                self.assertLess(original.y1, 480)
+                                png = fitz.Pixmap(str(Path(folder, row["imagePath"])))
+                                scale = figures.RENDER_DPI / 72
+                                pixels = [round(v * scale) for v in coords]
+                                self.assertEqual(pixels[2] - pixels[0], png.width)
+                                self.assertEqual(pixels[3] - pixels[1], png.height)
+                                center = fitz.Point(135, 385) * page.rotation_matrix
+                                color = png.pixel(round(center.x * scale - pixels[0]),
+                                                  round(center.y * scale - pixels[1]))
+                                for value, expected in zip(color, (51, 127, 229)):
+                                    self.assertAlmostEqual(value, expected, delta=1)
+
+    def test_no_image_without_valid_box(self):
+        page = Mock(number=0, rect=fitz.Rect(), rotation_matrix=fitz.Matrix(1, 1))
+        caption = (10, 50, 90, 70)
+        self.assertEqual(figures._location(page, caption), {"page": 1})
+        page.rect = fitz.Rect(0, 0, 100, 100)
+        for box in (None, fitz.Rect(), fitz.Rect(-50, 10, -20, 70)):
+            self.assertEqual(figures._location(page, caption, box), {"page": 1, "y": .5})
+        self.assertEqual(figures._location(page, caption, fallback_caption=True),
+                         {"page": 1, "y": .5, "rect": [.1, .5, .9, .7]})

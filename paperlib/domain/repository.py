@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 
+from paperlib.domain.figure_files import cleanup_images
 from paperlib.util import (
     clean_title,
     now_iso,
@@ -272,6 +273,7 @@ class Repository:
 
     def remove(self, paper_id):
         with self.db.paper_writes():
+            figures = self.db.repo.list_figures(paper_id) if paper_id else []
             paper = self.db.remove_paper(paper_id)
             if not paper:
                 return False
@@ -284,7 +286,8 @@ class Repository:
                         os.unlink(abs_path)
                     except OSError:
                         pass
-            return True
+        cleanup_images(self.db, paper_id, figures)
+        return True
 
     def bulk(self, ids, patch):
         add = to_string_array(patch.get("tags"))
