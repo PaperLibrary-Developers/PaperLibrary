@@ -20,7 +20,7 @@ body:has(.rd) { overflow:hidden }
 .rd-btn:hover:not(:disabled),.rd-pick:hover,.rd-thumb:hover,.rd-result:hover { background:var(--surface-3); color:var(--tint) }
 .rd-btn:disabled,.rd-result:disabled { opacity:.48; cursor:default }
 .rd .rd-solid,.rd-dialog .rd-solid { background:var(--accent); color:var(--surface); box-shadow:0 2px 6px #12341f13 }
-.rd .rd-solid:hover:not(:disabled),.rd-dialog .rd-solid:hover:not(:disabled) { background:var(--accent); color:var(--surface); filter:brightness(.94) }
+:where(html:not([data-skin="glass"])) :is(.rd, .rd-dialog) .rd-solid:hover:not(:disabled) { background:var(--accent); color:var(--surface); filter:brightness(.94) }
 .rd .rd-light { border:1px solid var(--border); color:var(--tint); background:var(--surface); box-shadow:var(--shadow-1) }
 .rd .rd-link { padding:2px 4px; min-height:26px; color:var(--tint); font-size:12px }
 .rd-link svg { width:14px }
@@ -223,3 +223,122 @@ body:has(.rd) { overflow:hidden }
 .rd-outline .rd-outline-head .rd-link { padding:3px; font-size:12px }
 .rd-pdf-head strong { flex:1; min-width:0 }
 @media(max-width:560px) { .rd-pdf-head strong { display:none } .rd-pdf-head { flex-wrap:wrap } }
+
+/* The glass skin shares its surfaces and control states with liquid-glass.css.
+   Keep the workstation's original grid and control boxes in both skins. */
+html[data-skin="glass"] :is(.rd, .rd-dialog) {
+  --hair: var(--glass-line);
+  --wash: var(--glass-button-selection);
+}
+html[data-skin="glass"] .rd { background: transparent }
+html[data-skin="glass"] .rd-bar {
+  --glass-layer: var(--glass-frost);
+  border-radius: 26px;
+}
+html[data-skin="glass"] .rd-brand h1 { letter-spacing: -.022em }
+html[data-skin="glass"] .rd-brand i { background: var(--glass-line) }
+html[data-skin="glass"] .rd-tabs {
+  border-radius: 999px;
+  background: var(--glass-button-track);
+  box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 2px var(--glass-button-shadow);
+}
+html[data-skin="glass"] :is(.rd, .rd-dialog) .rd-btn:not(.rd-template, .rd-chapter-btn) {
+  border-radius: 999px;
+}
+html[data-skin="glass"] .rd-btn:is(.rd-tool:not(.rd-remove), .rd-solid, .rd-percent) {
+  /* Borderless controls get the same hairline without increasing their size. */
+  box-shadow: inset 0 0 0 1px var(--button-stroke), inset 0 1px 0 var(--button-rim), var(--button-depth);
+}
+html[data-skin="glass"] .rd-btn:is(.rd-link, .rd-remove, .rd-resume):hover:not(:disabled),
+html[data-skin="glass"] .rd-sidebar .rd-pick:hover { background: transparent }
+html[data-skin="glass"] .rd-light:not(.rd-add) { color: var(--text) }
+html[data-skin="glass"] .rd-sidebar :is(.rd-pick, .rd-thumb, .rd-template, .rd-chapter-btn) {
+  color: var(--glass-sidebar-text);
+  border-radius: 10px;
+}
+html[data-skin="glass"] .rd-sidebar .rd-paper.is-active .rd-pick {
+  color: var(--accent-text);
+  --glass-hover-strength: .36;
+}
+html[data-skin="glass"] .rd-sidebar :is(.rd-paper.is-active, .rd-thumb[aria-pressed="true"], .rd-btn[aria-pressed="true"]) {
+  outline: 1px solid color-mix(in srgb, var(--accent) 18%, var(--glass-hairline));
+  outline-offset: -1px;
+  --glass-hover-strength: .36;
+}
+html[data-skin="glass"] .rd-sidebar button:is(.rd-pick, .rd-thumb, .rd-btn):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+html[data-skin="glass"] .rd-letter {
+  color: var(--glass-on-accent);
+  background: var(--glass-button-coat), var(--accent);
+  border-radius: 50%;
+  box-shadow: inset 0 1px 0 var(--glass-button-tint-rim), var(--shadow-1);
+}
+html[data-skin="glass"] .rd-letter:not([data-color="0"]) {
+  color: var(--accent-text);
+  background: var(--glass-button-coat), var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 0 var(--glass-rim);
+}
+html[data-skin="glass"] :is(.rd-center .rd-title h2, .rd-table .rd-col-title, .rd-result strong) {
+  font-family: var(--font-serif);
+  font-weight: 600;
+}
+html[data-skin="glass"] :is(.rd-caption, .rd-passage) p {
+  font-family: var(--font-sans);
+  color: color-mix(in srgb, var(--text) 84%, var(--muted));
+}
+html[data-skin="glass"] .rd-passage mark { white-space: nowrap }
+html[data-skin="glass"] :is(.rd-canvas, .rd-thumb img, .rd-related button, .rd-batch img) {
+  border-color: var(--glass-line);
+  box-shadow: inset 0 1px 0 var(--glass-rim), var(--shadow-1);
+}
+html[data-skin="glass"] .rd-canvas { border-radius: 16px }
+html[data-skin="glass"] .rd-related button {
+  border-radius: 11px;
+  background: var(--glass-card);
+}
+html[data-skin="glass"] .rd-related button:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--glass-line));
+  background: var(--glass-button-selection);
+}
+html[data-skin="glass"] .rd-ai {
+  background: linear-gradient(158deg, var(--glass-sheen), transparent 58%), var(--glass-button-selection);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 var(--glass-rim), var(--shadow-1);
+}
+html[data-skin="glass"] :is(.rd-analysis-lead p, .rd-question) {
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 var(--glass-rim);
+}
+html[data-skin="glass"] .rd-pdf-head { background: var(--glass-reader-ambient), var(--glass-solid) }
+html[data-skin="glass"] .rd-table :is(th, td) { border-color: var(--glass-line) }
+html[data-skin="glass"] .rd-table td { background: transparent }
+html[data-skin="glass"] .rd-table tr:hover td { background: var(--glass-button-selection) }
+/* Sticky headers must mask the text that scrolls beneath them. */
+html[data-skin="glass"] .rd-table th {
+  background: linear-gradient(158deg, var(--glass-sheen), transparent 48%), var(--glass-solid);
+  box-shadow: inset 0 1px 0 var(--glass-rim), 0 1px 0 var(--glass-line);
+}
+html[data-skin="glass"] .rd-filter > div { border-radius: 16px }
+html[data-skin="glass"] :is(.rd-filter label, .rd-batch label, .rd-result) { border-radius: 10px }
+html[data-skin="glass"] :is(.rd-filter label, .rd-batch label):hover { background: var(--glass-button-selection) }
+html[data-skin="glass"] .rd-dialog { border-radius: 22px }
+html[data-skin="glass"] :is(.rd-region, .rd-follow) textarea {
+  border-color: var(--glass-line);
+  border-radius: 11px;
+  background-color: var(--glass-control);
+  box-shadow: inset 0 1px 0 var(--glass-rim);
+}
+html[data-skin="glass"] :is(.rd-region, .rd-follow) textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+html[data-skin="glass"] .rd-result[aria-pressed=true] .rd-check { color: var(--glass-on-accent) }
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html[data-skin="glass"] .rd-ai { background: var(--surface-2) }
+  html[data-skin="glass"] .rd-dialog::backdrop { backdrop-filter: none }
+  html[data-skin="glass"] .rd :is(.rd-thumb, .rd-btn)[aria-pressed=true]:not(:focus-visible),
+  html[data-skin="glass"] .rd .rd-paper.is-active { outline: 1px solid currentColor; outline-offset: -1px }
+}

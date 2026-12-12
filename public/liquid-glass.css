@@ -600,7 +600,8 @@ html[data-skin="glass"] .detail-title {
 }
 
 /* ---------- Floating Tahoe Liquid Glass chrome (overlays, menus, toolbar) ---------- */
-html[data-skin="glass"] :is(.topbar, .tag-suggest, .more-menu, .fld-panel, .lv-annot-pop, .lv-pdf-viewer .lv-pdf-toolbar, .cw-panel, .modal, .api-key-hint, .toast) {
+html[data-skin="glass"] :is(.topbar, .tag-suggest, .more-menu, .fld-panel, .lv-annot-pop, .lv-pdf-viewer .lv-pdf-toolbar, .cw-panel, .modal, .api-key-hint, .toast,
+  .rd-bar, .rd-dialog, .rd-filter > div) {
   background: linear-gradient(158deg, var(--glass-sheen), transparent 46%, color-mix(in srgb, var(--glass-sheen) 30%, transparent)),
     var(--glass-solid);
   border: 1px solid var(--glass-hairline);
@@ -608,7 +609,8 @@ html[data-skin="glass"] :is(.topbar, .tag-suggest, .more-menu, .fld-panel, .lv-a
 }
 
 @supports (backdrop-filter: blur(1px)) {
-  html[data-skin="glass"] :is(.topbar, .tag-suggest, .more-menu, .fld-panel, .lv-annot-pop, .lv-pdf-viewer .lv-pdf-toolbar, .cw-panel, .modal, .api-key-hint, .toast) {
+  html[data-skin="glass"] :is(.topbar, .tag-suggest, .more-menu, .fld-panel, .lv-annot-pop, .lv-pdf-viewer .lv-pdf-toolbar, .cw-panel, .modal, .api-key-hint, .toast,
+    .rd-bar, .rd-dialog, .rd-filter > div) {
     background-color: var(--glass-layer, var(--glass-dense));
     backdrop-filter: blur(26px) saturate(185%);
   }
@@ -616,10 +618,13 @@ html[data-skin="glass"] :is(.topbar, .tag-suggest, .more-menu, .fld-panel, .lv-a
 
 /* ---------- Floating macOS 26 Tahoe Sidebar ---------- */
 html[data-skin="glass"] .sidebar {
-  --muted: var(--glass-sidebar-text);
   inset: var(--glass-gap) auto var(--glass-gap) var(--glass-gap);
   width: calc(var(--sidebar-w) - var(--glass-gap));
   height: auto;
+}
+
+html[data-skin="glass"] :is(.sidebar, .rd-sidebar) {
+  --muted: var(--glass-sidebar-text);
   border-radius: 22px;
   background-color: var(--glass-solid);
   background-image:
@@ -641,7 +646,7 @@ html[data-skin="glass"] .sidebar-scroll::-webkit-scrollbar-thumb { background: t
 html[data-skin="glass"] .sidebar-scroll:hover::-webkit-scrollbar-thumb { background: var(--glass-line); }
 
 @supports (backdrop-filter: blur(1px)) {
-  html[data-skin="glass"] .sidebar {
+  html[data-skin="glass"] :is(.sidebar, .rd-sidebar) {
     background-color: var(--glass-sidebar-tint);
     backdrop-filter: blur(30px) saturate(190%);
   }
@@ -694,7 +699,8 @@ html[data-skin="glass"] .content {
   padding: 18px 20px 56px;
 }
 
-html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.side-copilot), .fld-row.active:not(.drop-before, .drop-after)) {
+html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.side-copilot), .fld-row.active:not(.drop-before, .drop-after)),
+html[data-skin="glass"] .rd-sidebar :is(.rd-paper.is-active, .rd-thumb[aria-pressed="true"], .rd-btn[aria-pressed="true"]) {
   background: linear-gradient(180deg,
     color-mix(in srgb, var(--accent) 12%, var(--glass-control)),
     color-mix(in srgb, var(--accent) 18%, var(--glass-button-quiet)));
@@ -705,7 +711,8 @@ html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.sid
     inset 0 1px 0 var(--glass-rim),
     0 2px 8px -2px color-mix(in srgb, var(--accent) 18%, transparent);
 }
-html[data-skin="glass"][data-theme="night"] .sidebar :is(.nav-item.active, .side-doc.active:not(.side-copilot), .fld-row.active:not(.drop-before, .drop-after)) {
+html[data-skin="glass"][data-theme="night"] .sidebar :is(.nav-item.active, .side-doc.active:not(.side-copilot), .fld-row.active:not(.drop-before, .drop-after)),
+html[data-skin="glass"][data-theme="night"] .rd-sidebar :is(.rd-paper.is-active, .rd-thumb[aria-pressed="true"], .rd-btn[aria-pressed="true"]) {
   background: linear-gradient(180deg,
     color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, .05)),
     color-mix(in srgb, var(--accent) 14%, rgba(255, 255, 255, .02)));
@@ -769,7 +776,7 @@ html[data-skin="glass"] .sidebar .nav-item.active .count {
   html[data-skin="glass"] .sidebar :is(.nav-item, .side-doc, .fld-row).active:not(.side-copilot) {
     --glass-hover-strength: .36;
   }
-  html[data-skin="glass"] :is(.btn.primary, .cw-send, .lv-annot-btn.primary, .notice-actions .btn.primary) {
+  html[data-skin="glass"] :is(.btn.primary, .cw-send, .lv-annot-btn.primary, .notice-actions .btn.primary, .rd-solid, .rd-add) {
     --glass-hover-strength: .26;
   }
   html[data-skin="glass"] :is(.lv-annot-note, .lv-annot-swatch, .lv-ink-dot) {
@@ -822,7 +829,7 @@ html[data-skin="glass"] .topbar :is(.search-wrap .input, .select) {
   border-radius: 999px;
 }
 
-html[data-skin="glass"] :is(.topbar .search-wrap .input, #search-page-input) {
+html[data-skin="glass"] :is(.topbar .search-wrap .input, #search-page-input, .rd-search) {
   color: var(--text);
   border-radius: 999px;
   border: 1px solid var(--glass-button-outline);
@@ -837,15 +844,17 @@ html[data-skin="glass"] .topbar .search-wrap .input {
   font-size: 13.5px;
   text-overflow: ellipsis;
 }
-html[data-skin="glass"] :is(.topbar .search-wrap .input, #search-page-input):hover {
+html[data-skin="glass"] :is(.topbar .search-wrap .input, #search-page-input, .rd-search:where(:not(:focus-within))):hover {
   border-color: color-mix(in srgb, var(--accent) 26%, var(--glass-button-outline));
 }
-html[data-skin="glass"] :is(.topbar .search-wrap .input, #search-page-input):focus {
+html[data-skin="glass"] :is(.topbar .search-wrap .input, #search-page-input):focus,
+html[data-skin="glass"] .rd-search:focus-within {
   background-color: var(--surface);
   border-color: var(--accent);
   box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 18%, transparent);
 }
-html[data-skin="glass"][data-theme="night"] :is(.topbar .search-wrap .input, #search-page-input):focus {
+html[data-skin="glass"][data-theme="night"] :is(.topbar .search-wrap .input, #search-page-input):focus,
+html[data-skin="glass"][data-theme="night"] .rd-search:focus-within {
   background-color: rgba(255, 255, 255, .11);
 }
 html[data-skin="glass"] :is(.topbar .search-wrap .input, #search-page-input)::placeholder {
@@ -884,7 +893,8 @@ html[data-skin="glass"] :is(
   .btn, .split-caret, .mu-select, .search-tab, .tag-chip, .side-close, .fld-x, .fld-field-value,
   .cw-send, .cw-ico-btn, .lv-pdf-group > .lv-pdf-btn, .lv-annot-btn,
   .lv-pdf-search-go, .lv-pdf-search-step, .lv-pdf-drawer-close, .pdf-lang-btn[aria-pressed="true"],
-  .seg-btn, .translate-split
+  .seg-btn, .translate-split,
+  .rd-light, .rd-solid, .rd-tool:where(:not(.rd-remove)), .rd-percent
 ):where(:not(#read-actions-summary .split > *, .translate-split > :is(.split-main, .split-caret))),
 html[data-skin="glass"] #read-actions-summary .split {
   --button-fill: var(--glass-button-fill);
@@ -907,7 +917,8 @@ html[data-skin="glass"] #read-actions-summary .split {
 html[data-skin="glass"] :is(
   .btn:where(:not(.split > *, .btn-group > *)), .topbar .select, .btn-group, .seg-btn,
   .side-close, .fld-x, .lv-pdf-group > .lv-pdf-btn, .lv-annot-btn,
-  .lv-pdf-toolbar :is(.lv-pdf-history, .lv-pdf-toolseg, .lv-pdf-seg)
+  .lv-pdf-toolbar :is(.lv-pdf-history, .lv-pdf-toolseg, .lv-pdf-seg),
+  .rd-light, .rd-solid, .rd-tool:where(:not(.rd-remove)), .rd-percent
 ) {
   backdrop-filter: var(--glass-button-blur);
 }
@@ -960,7 +971,7 @@ html[data-skin="glass"] :is(.btn.ghost, .cw-ico-btn) {
 /* Primary CTA: unmistakable solid-gloss Tahoe accent pill */
 html[data-skin="glass"] :is(
   .btn.primary, .tag-chip.active, .search-tab.active, .pdf-lang-btn[aria-pressed="true"],
-  .cw-send, .lv-annot-btn.primary, .notice-actions .btn.primary
+  .cw-send, .lv-annot-btn.primary, .notice-actions .btn.primary, .rd-solid, .rd-add
 ):where(:not(.btn-group > *)),
 html[data-skin="glass"] #read-actions-summary .split {
   --button-fill: var(--glass-button-tint);
@@ -1013,13 +1024,13 @@ html[data-skin="glass"] :is(.read-tabs, .pdf-lang-switch, .am-tabs) {
   box-shadow: inset 0 1px 2px rgba(15, 30, 50, .05);
 }
 
-html[data-skin="glass"] :is(.read-tab.active, .am-tab.on) {
+html[data-skin="glass"] :is(.read-tab.active, .am-tab.on, .rd-tabs [aria-pressed="true"]) {
   background-color: var(--surface);
   color: var(--accent-text);
   font-weight: 600;
   box-shadow: inset 0 1px 0 var(--glass-rim), 0 2px 6px -1px var(--glass-button-shadow);
 }
-html[data-skin="glass"][data-theme="night"] :is(.read-tab.active, .am-tab.on) {
+html[data-skin="glass"][data-theme="night"] :is(.read-tab.active, .am-tab.on, .rd-tabs [aria-pressed="true"]) {
   background-color: rgba(255, 255, 255, .13);
   color: var(--text);
 }
@@ -1062,12 +1073,13 @@ html[data-skin="glass"] :is(
   html[data-skin="glass"] :is(
     .btn, .split-caret, .mu-select, .search-tab, .tag-chip, .side-close, .fld-x, .fld-field-value, .cw-send, .cw-ico-btn,
     .lv-pdf-group > .lv-pdf-btn, .lv-annot-btn, .lv-pdf-search-go, .lv-pdf-search-step,
-    .lv-pdf-drawer-close, .pdf-lang-btn[aria-pressed="true"]
+    .lv-pdf-drawer-close, .pdf-lang-btn[aria-pressed="true"],
+    .rd-light, .rd-solid, .rd-tool:where(:not(.rd-remove)), .rd-percent
   ):hover:where(:not(:disabled, [aria-disabled="true"], .btn-group > *, #read-actions-summary .split > *, .translate-split > *)) {
     --button-face: color-mix(in srgb, var(--button-fill) 86%, var(--button-hover));
     --button-depth: 0 4px 12px -2px var(--glass-button-shadow);
   }
-  html[data-skin="glass"] :is(.btn.primary, .cw-send, .lv-annot-btn.primary, .notice-actions .btn.primary):hover:where(:not(:disabled, [aria-disabled="true"], .btn-group > *)) {
+  html[data-skin="glass"] :is(.btn.primary, .cw-send, .lv-annot-btn.primary, .notice-actions .btn.primary, .rd-solid, .rd-add):hover:where(:not(:disabled, [aria-disabled="true"], .btn-group > *)) {
     --button-face: var(--glass-button-tint-hover);
     --button-depth: 0 6px 16px -3px color-mix(in srgb, var(--accent) 42%, transparent);
     transform: translateY(-0.5px);
@@ -1083,7 +1095,8 @@ html[data-skin="glass"] :is(
 html[data-skin="glass"] :is(
   .btn, .split-caret, .mu-select, .search-tab, .tag-chip, .side-close, .fld-x, .fld-field-value, .cw-send, .cw-ico-btn,
   .lv-pdf-group > .lv-pdf-btn, .lv-annot-btn, .lv-pdf-search-go, .lv-pdf-search-step,
-  .lv-pdf-drawer-close, .pdf-lang-btn[aria-pressed="true"]
+  .lv-pdf-drawer-close, .pdf-lang-btn[aria-pressed="true"],
+  .rd-light, .rd-solid, .rd-tool:where(:not(.rd-remove)), .rd-percent
 ):active:where(:not(:disabled, [aria-disabled="true"], .btn-group > *, #read-actions-summary .split > *, .translate-split > *)) {
   transform: scale(.982);
 }
@@ -1154,14 +1167,14 @@ html[data-skin="glass"] .fld-panel .fld-row { border-radius: 10px; }
 }
 
 /* ---------- Harmonized Content Cards & Panels ---------- */
-html[data-skin="glass"] :is(.card, .panel, .rows, .fld-crumbs, .settings-pane) {
+html[data-skin="glass"] :is(.card, .panel, .rows, .fld-crumbs, .settings-pane, .rd-center, .rd-inspect, .rd-comparison, .rd-welcome) {
   background-color: var(--glass-card);
   border-color: var(--glass-line);
   border-radius: 18px;
   box-shadow: inset 0 1px 0 var(--glass-rim), var(--shadow-1);
 }
 @supports (backdrop-filter: blur(1px)) {
-  html[data-skin="glass"] :is(.card, .panel, .rows, .fld-crumbs, .settings-pane) {
+  html[data-skin="glass"] :is(.card, .panel, .rows, .fld-crumbs, .settings-pane, .rd-center, .rd-inspect, .rd-comparison, .rd-welcome) {
     backdrop-filter: blur(16px) saturate(145%);
   }
 }
@@ -1542,18 +1555,20 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
     --glass-hover-edge: transparent;
   }
 
-  html[data-skin="glass"] :is(.sidebar, .topbar, .hero-search, .tag-suggest, .more-menu, .fld-panel, .lv-annot-pop, .lv-pdf-viewer .lv-pdf-toolbar, .card, .panel, .fld-home-card, .settings-pane),
+  html[data-skin="glass"] :is(.sidebar, .topbar, .hero-search, .tag-suggest, .more-menu, .fld-panel, .lv-annot-pop, .lv-pdf-viewer .lv-pdf-toolbar, .card, .panel, .fld-home-card, .settings-pane,
+    .rd-bar, .rd-sidebar, .rd-center, .rd-inspect, .rd-comparison, .rd-welcome, .rd-dialog, .rd-filter > div),
   html[data-skin="glass"] .topbar.is-minimal :is(.side-toggle, .toolbar) {
     background: var(--glass-solid);
     backdrop-filter: none;
   }
 
-  html[data-skin="glass"] .sidebar {
+  html[data-skin="glass"] :is(.sidebar, .rd-sidebar) {
     border-color: var(--glass-line);
     box-shadow: var(--shadow-2);
   }
 
-  html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.side-copilot), .fld-row.active:not(.drop-before, .drop-after)) {
+  html[data-skin="glass"] .sidebar :is(.nav-item.active, .side-doc.active:not(.side-copilot), .fld-row.active:not(.drop-before, .drop-after)),
+  html[data-skin="glass"] .rd-sidebar :is(.rd-paper.is-active, .rd-thumb[aria-pressed="true"], .rd-btn[aria-pressed="true"]) {
     background: var(--accent-soft);
   }
 
@@ -1564,7 +1579,7 @@ html[data-skin="glass"] .lv-annot-pop { border-radius: 18px; }
 
 @media (prefers-reduced-motion: reduce) {
   html[data-skin="glass"] :is(button, a.btn, [role="button"], .fld-home-enter, .card) { transition: none; }
-  html[data-skin="glass"] :is(.btn, .lv-pdf-btn, .fld-home-card, .fld-home-enter, .card):is(:hover, :active) {
+  html[data-skin="glass"] :is(.btn, .lv-pdf-btn, .fld-home-card, .fld-home-enter, .card, .rd-btn):is(:hover, :active) {
     transform: none;
   }
 }
