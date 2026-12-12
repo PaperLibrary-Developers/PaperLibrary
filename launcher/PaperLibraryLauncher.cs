@@ -53,7 +53,8 @@ class Launcher
         bool createdNew;
         appMutex = new Mutex(true, MutexName, out createdNew);
         mutexHeld = createdNew;
-        if (!createdNew)
+        // Recovery can leave an open handle with no owner: test ownership.
+        if (!createdNew && !TryReacquireMutex())
         {
             Log("second instance detected; focusing existing window");
             FocusExisting();
@@ -147,21 +148,21 @@ class Launcher
         form.ClientSize = new Size(1280, 820);
         form.StartPosition = FormStartPosition.CenterScreen;
         form.MinimumSize = new Size(900, 600);
-        form.BackColor = Color.FromArgb(243, 241, 234);
+        form.BackColor = Color.FromArgb(243, 246, 250);
         form.AutoScaleMode = AutoScaleMode.Dpi;
         try { form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
         catch (Exception) { }
 
         webView = new WebView2();
         webView.Dock = DockStyle.Fill;
-        try { webView.DefaultBackgroundColor = Color.FromArgb(243, 241, 234); }
+        try { webView.DefaultBackgroundColor = Color.FromArgb(243, 246, 250); }
         catch (Exception) { }
 
         loading = new Label();
         loading.Dock = DockStyle.Fill;
         loading.TextAlign = ContentAlignment.MiddleCenter;
         loading.Font = new Font("Microsoft YaHei UI", 12f);
-        loading.BackColor = Color.FromArgb(243, 241, 234);
+        loading.BackColor = Color.FromArgb(243, 246, 250);
         loading.Text = "正在启动文献库服务…";
 
         form.Controls.Add(webView);
@@ -227,6 +228,7 @@ class Launcher
             if (closing) return;
 
             CoreWebView2 core = webView.CoreWebView2;
+            // 保持桌面端默认 110% 缩放（与 f904210 约定一致，相当于 Ctrl + 滚轮放大一档）
             webView.ZoomFactor = 1.1;
             core.Settings.AreDevToolsEnabled = !string.IsNullOrEmpty(debugPort);
             core.Settings.AreDefaultContextMenusEnabled = true;
@@ -636,6 +638,7 @@ class Launcher
         ReleaseMutexForRecovery();
         Log("running recover: " + helper);
         int exitCode = -1;
+        string reply = "";
         try
         {
             ProcessStartInfo info = new ProcessStartInfo(helper,
@@ -643,15 +646,20 @@ class Launcher
                 + " --log " + LauncherCore.QuoteArgument(recoverLog));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
-            Process process = Process.Start(info);
-            if (process == null)
+            info.RedirectStandardOutput = true;
+            info.StandardOutputEncoding = Encoding.UTF8;
+            using (Process process = Process.Start(info))
             {
-                MessageBox.Show("无法启动更新助手进行恢复。\r\n日志：" + recoverLog,
-                    Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
+                if (process == null) throw new InvalidOperationException("未能启动更新助手。");
+                // The helper emits one JSON result. Do not wait forever on a pipe
+                // handle inherited by a descendant, or kill a live restore on timeout.
+                Task<string> resultLine = process.StandardOutput.ReadLineAsync();
+                if (process.WaitForExit(120000))
+                {
+                    exitCode = process.ExitCode;
+                    if (resultLine.Wait(2000)) reply = resultLine.Result;
+                }
             }
-            process.WaitForExit(120000);
-            try { exitCode = process.ExitCode; } catch (Exception) { }
             Log("recover exit=" + exitCode);
         }
         catch (Exception ex)
@@ -662,20 +670,19 @@ class Launcher
             return false;
         }
 
-        string statePath = Path.Combine(BaseDir, "data", "updates", "state.json");
-        string state = "";
-        try { if (File.Exists(statePath)) state = File.ReadAllText(statePath, Encoding.UTF8); }
-        catch (Exception) { }
         if (exitCode != 0)
         {
-            MessageBox.Show("恢复上次更新失败（" + exitCode + "）。\r\n日志：" + recoverLog,
+            MessageBox.Show("恢复上次更新失败或尚未完成（" + exitCode + "）。\r\n日志：" + recoverLog,
                 Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
-        if (LauncherCore.JsonBool(state, "recovered", false))
+        StartupDecision next = LauncherCore.AfterRecover(reply, BaseDir, UpdaterHome);
+        Log("recover outcome: " + next.Action + " " + next.Code);
+        if (next.Action == "handed-off") return false;
+        if (next.Action == "stop")
         {
-            MessageBox.Show("上次更新未完成，已恢复旧版本并重新启动。",
-                Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("无法确认本次恢复结果，已停止启动。请检查更新日志。\r\n日志：" + recoverLog,
+                Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
         if (!TryReacquireMutex())
@@ -683,6 +690,8 @@ class Launcher
             Log("recover completed but another instance owns the mutex");
             return false;
         }
+        if (next.Action == "notice-failed")
+            MessageBox.Show(next.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return true;
     }
 
@@ -695,7 +704,7 @@ class Launcher
 
     static bool TryReacquireMutex()
     {
-        if (appMutex == null) return true;
+        if (appMutex == null) return false;
         try
         {
             if (appMutex.WaitOne(0))
@@ -704,6 +713,7 @@ class Launcher
                 return true;
             }
         }
+        catch (AbandonedMutexException) { mutexHeld = true; return true; }
         catch (Exception) { }
         return false;
     }
@@ -933,6 +943,14 @@ class Launcher
             string requestId = LauncherCore.JsonString(payload, "requestId");
             if (payload.Count == 2 && LauncherCore.IsValidRequestId(requestId))
                 ReadEndNoteDrop(requestId, e);
+            return;
+        }
+        if (type == LauncherCore.AppearanceSyncType)
+        {
+            bool dark = LauncherCore.JsonString(payload, "theme") == "night";
+            bool glass = LauncherCore.JsonString(payload, "skin") != "classic";
+            if (form != null && !form.IsDisposed)
+                form.BeginInvoke(new Action(delegate { ApplyWindowTheme(dark, glass); }));
             return;
         }
         string error;
@@ -1258,6 +1276,35 @@ class Launcher
         }
         catch (Exception) { }
     }
+
+    static void ApplyWindowTheme(bool dark, bool glass)
+    {
+        try
+        {
+            if (form == null || form.IsDisposed) return;
+            Color bg = dark
+                ? (glass ? Color.FromArgb(15, 20, 28) : Color.FromArgb(20, 22, 26))
+                : (glass ? Color.FromArgb(243, 246, 250) : Color.FromArgb(243, 241, 234));
+            form.BackColor = bg;
+            if (webView != null && !webView.IsDisposed)
+            {
+                try { webView.DefaultBackgroundColor = bg; }
+                catch (Exception) { }
+            }
+            if (!form.IsHandleCreated) return;
+            int enabled = dark ? 1 : 0;
+            // DWMWA_USE_IMMERSIVE_DARK_MODE: Win10 20H1+/Win11 为 20，旧版 Win10 1903/1909 为 19
+            if (DwmSetWindowAttribute(form.Handle, 20, ref enabled, sizeof(int)) != 0)
+                DwmSetWindowAttribute(form.Handle, 19, ref enabled, sizeof(int));
+        }
+        catch (Exception ex)
+        {
+            Log("apply window theme failed: " + ex.Message);
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")]
     static extern IntPtr FindWindowNative(string className, string windowName);

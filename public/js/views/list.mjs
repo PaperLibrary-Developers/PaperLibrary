@@ -6,6 +6,7 @@ import { getState } from '../state/store.mjs'
 import { applyQueryFromUrl, effectiveQuery, filterByTag, go, queryToParams, refreshMeta, rememberTitles, setHash } from '../shell/app-api.mjs'
 import * as foldersUi from '../folders.mjs'
 import { collectionHeader, endnoteExportButton, refreshCollections } from '../endnote.mjs'
+import { svgIcon, tahoeFolderSvg } from '../icons.mjs'
 
   const { h, toast, confirmDialog } = util
   const { paperCard, paperRow } = components
@@ -18,13 +19,18 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
 
   /** 大号文件夹 / 未分类 SVG 图标（用于文件夹主页卡片） */
   function bigFolderSvg (kind) {
+    if (kind === 'folder') {
+      const classic =
+        '<svg class="fld-svg-classic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" ' +
+        'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M3 6.5A2.2 2.2 0 0 1 5.2 4.3h4.2l2.1 2.5h7.3A2.2 2.2 0 0 1 21 9v8.8a2.2 2.2 0 0 1-2.2 2.2H5.2A2.2 2.2 0 0 1 3 17.8z"/></svg>'
+      return h('span.fld-home-ico-svg', { html: classic + tahoeFolderSvg() })
+    }
     const body = kind === 'stack'
       ? '<rect x="4.5" y="4" width="15" height="4" rx="1.4"/>' +
         '<rect x="3.5" y="10" width="17" height="4" rx="1.4"/>' +
         '<rect x="2.5" y="16" width="19" height="4.5" rx="1.4"/>'
-      : kind === 'plus'
-        ? '<path d="M12 5v14M5 12h14"/>'
-        : '<path d="M3 6.5A2.2 2.2 0 0 1 5.2 4.3h4.2l2.1 2.5h7.3A2.2 2.2 0 0 1 21 9v8.8a2.2 2.2 0 0 1-2.2 2.2H5.2A2.2 2.2 0 0 1 3 17.8z"/>'
+      : '<path d="M12 5v14M5 12h14"/>'
     return h('span.fld-home-ico-svg', {
       html: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" ' +
         'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>'
@@ -148,11 +154,11 @@ import { collectionHeader, endnoteExportButton, refreshCollections } from '../en
           h('button.btn.sm', {
             type: 'button',
             onclick: async () => { await promptCreateFolder('') }
-          }, '＋ 新建文件夹'),
+          }, h('span.btn-ico.is-svg', { html: svgIcon('plus', 14, 2) }), '新建文件夹'),
           h('button.btn.sm', {
             type: 'button',
             onclick: () => foldersUi.openFolderManager()
-          }, '⚙ 管理文件夹')
+          }, h('span.btn-ico.is-svg', { html: svgIcon('settings', 14, 1.75) }), '管理文件夹')
         )
       )
 

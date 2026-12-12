@@ -37,9 +37,9 @@
   --radius: 12px;
   --radius-sm: 8px;
   --sidebar-w: 250px;
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Source Han Sans SC", "Noto Sans CJK SC", sans-serif;
-  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", Georgia, serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Source Han Sans SC", "Noto Sans CJK SC", sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "Microsoft YaHei UI", serif;
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
   /* 图标专用：PL Emoji 是下面的 @font-face（size-adjust 过的一层），其余是系统 emoji 兜底 */
   --font-emoji: "PL Emoji", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Segoe UI Symbol", sans-serif;
 }
@@ -292,6 +292,10 @@ body.side-collapsed .sidebar { transform: translateX(-100%); }
   font-variant-emoji: emoji;
   opacity: .92;
 }
+.nav-ico svg, .btn-ico svg, .btn.icon svg, .search-wrap .ico svg { display: block; }
+.btn-ico.is-svg { width: 15px; height: 15px; font-size: 1em; opacity: .88; }
+html:not([data-skin="glass"]) .fld-svg-tahoe { display: none; }
+html[data-skin="glass"] .fld-svg-classic { display: none; }
 /* 侧栏图标列锁死 20px：加上 gap 8px 正好等于原来的 18+10，
    「分类文件夹」与各个导航项的标签文字仍然对齐在同一条竖线上 */
 .nav-ico { width: 20px; height: 20px; }
@@ -894,12 +898,56 @@ body.side-collapsed .main { margin-left: 0; }
    flex-wrap + min-width 兜住中档宽度，避免结果列被挤成一条。 */
 .search-columns { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 .search-main { flex: 1 1 380px; min-width: 260px; }
+/* 搜索页空态（开始搜索 / 检索中 / 无结果）：
+   右侧固定 248px 筛选栏会把 .search-main 的中心向左挤偏 132px，导致与上方居中的
+   PaperLibrary 字标和搜索卡上下错位。宽屏时在左侧补出等宽镜像轨，使上下共享同一中轴；
+   901–1024px 下的抽屉侧栏不占结果区宽度，也可使用镜像轨；
+   窄屏筛选栏折到下方或剩余宽度不足时自动退回常规布局。 */
+@media (min-width: 1100px), (min-width: 901px) and (max-width: 1024px) {
+  .search-columns:has(> .search-main .empty) {
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr) 248px;
+    gap: 16px;
+    align-items: start;
+  }
+  .search-columns:has(> .search-main .empty) > .search-main {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .search-columns:has(> .search-main .empty) > #facet-panel,
+  .search-columns:has(> .search-main .empty) > #web-facet-panel {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .search-columns:has(> .search-main .empty) .empty { padding-inline: 10px; }
+  .search-columns:has(> .search-main .empty) .empty p { text-wrap: balance; }
+}
+@media (min-width: 901px) and (max-width: 1099px) {
+  body.side-collapsed .search-columns:has(> .search-main .empty) {
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr) 248px;
+    gap: 16px;
+    align-items: start;
+  }
+  body.side-collapsed .search-columns:has(> .search-main .empty) > .search-main {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+  body.side-collapsed .search-columns:has(> .search-main .empty) > #facet-panel,
+  body.side-collapsed .search-columns:has(> .search-main .empty) > #web-facet-panel {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  body.side-collapsed .search-columns:has(> .search-main .empty) .empty { padding-inline: 10px; }
+  body.side-collapsed .search-columns:has(> .search-main .empty) .empty p { text-wrap: balance; }
+}
 
-/* 结果工具条：条数 / 缓存状态 / 排序 / 视图切换，一条下边线压住列表 */
+/* 结果工具条：条数 / 缓存状态 / 排序 / 视图切换（不加贯通底线，与结果区保持自然留白） */
 .search-toolbar {
   display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
-  padding: 2px 0 10px; margin-bottom: 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 2px 0 6px; margin-bottom: 10px;
 }
 .search-toolbar .grow { flex: 1 1 auto; }
 .search-toolbar .count-num { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -1103,15 +1151,15 @@ a.external-title:hover { color: var(--accent-text); }
 .pdf-head-actions[hidden] { display: none; }
 
 @container (max-width: 560px) {
-  /* 占满整行，改成等宽网格：4 个动作 2×2，3 个动作按 2+1 不留锯齿右边缘 */
-  .pdf-head-actions {
+  /* 仅当动作组有多个按钮时才改等宽网格：4 个动作 2×2，3 个动作 2+1；单按钮保持紧凑不拉满 */
+  .pdf-head-actions:has(> :nth-child(2)) {
     flex: 1 1 100%;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
     gap: 6px;
     justify-content: stretch;
   }
-  .pdf-head-actions > * { width: 100%; }
+  .pdf-head-actions:has(> :nth-child(2)) > * { width: 100%; }
   .pdf-head-actions[hidden] { display: none; }
 }
 
@@ -1717,9 +1765,9 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
   content: ''; width: 1.5px; height: 1.5px; border-radius: 50%;
   margin-top: 1px; background: currentColor;
 }
-/* 提示只在鼠标停在叹号上时展开（JS 挂 is-open），出现在菜单**右侧**、与菜单垂直居中 */
+/* 提示在菜单左侧展开，留在 PDF 面板内，避免被右侧阅读面板遮住。 */
 .reasoning-tip {
-  position: absolute; left: calc(100% + 8px); right: auto; top: -8px; z-index: 60;
+  position: absolute; right: calc(100% + 8px); top: -8px; z-index: 60;
   width: 186px; padding: 7px 9px; border-radius: var(--radius-sm);
   background: var(--surface); border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-2); color: var(--text);
@@ -1731,9 +1779,9 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 }
 .reasoning-tip b { font-weight: 700; }
 .reasoning-tip.is-open { visibility: visible; opacity: 1; transform: none; }
-/* 面板太窄时右边放不下（会顶出视口），退回菜单下方 */
+/* PDF 面板较窄时，提示放到菜单下方。 */
 @container (max-width: 560px) {
-  .reasoning-tip { left: auto; right: 0; top: calc(100% + 6px); transform: translateY(-3px); }
+  .reasoning-tip { right: 0; top: calc(100% + 6px); transform: translateY(-3px); }
 }
 
 
@@ -2273,7 +2321,7 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 
 /* PDF */
 .pdf-frame { width: 100%; height: min(78vh, 900px); border: 0; background: var(--surface-3); border-radius: 0 0 var(--radius) var(--radius); }
-.pdf-empty { padding: 26px 18px; text-align: center; color: var(--muted); display: grid; gap: 12px; justify-items: center; }
+.pdf-empty { min-height: 360px; padding: 32px 22px; text-align: center; color: var(--muted); display: grid; gap: 12px; justify-items: center; align-content: center; }
 
 /* ---------- 表单 ---------- */
 .form { display: grid; gap: 16px; }

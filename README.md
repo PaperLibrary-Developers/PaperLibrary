@@ -1,5 +1,33 @@
 # PaperLibrary HELIX · 本地文献库
 
+![Release](https://img.shields.io/github/v/release/PaperLibrary-Developers/PaperLibrary)
+![Downloads](https://img.shields.io/github/downloads/PaperLibrary-Developers/PaperLibrary/total)
+![License](https://img.shields.io/github/license/PaperLibrary-Developers/PaperLibrary)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
+
+## English
+
+**PaperLibrary HELIX** is a local-first, open-source literature manager for Windows
+(AGPL-3.0). It turns scattered research PDFs into a searchable personal library —
+without accounts and without the cloud: your PDFs, notes and annotations never
+leave your own machine.
+
+- **Import** — drag in a PDF and get a verifiable metadata card (title, authors,
+  year, journal, DOI, abstract); batch import, DOI lookup and duplicate detection
+- **Organize** — folders mirror your disk layout, plus tags, favorites and ratings
+- **Search** — metadata and full-text search with field filters and boolean queries
+- **Read** — built-in PDF reader with highlighting, sticky notes and annotations
+- **Understand** — optional LLM features (bring your own API key): structured
+  summaries, per-paper chat, figure gallery, and side-by-side comparison of 2–8 papers
+- **Cite** — one-click export in GB/T 7714, APA 7, MLA 9, BibTeX and Markdown
+
+**Download:** [latest Windows installer](https://github.com/PaperLibrary-Developers/PaperLibrary/releases/latest/download/PaperLibrary-Setup.exe)
+· [all releases](https://github.com/PaperLibrary-Developers/PaperLibrary/releases)
+(Windows 10 1809+ / Windows 11, 64-bit; requires the Microsoft Edge WebView2 runtime)
+
+Actively maintained by a solo maintainer: 22 releases in the first five weeks,
+950+ automated tests, and a fully automated, signed release pipeline.
+
 PaperLibrary HELIX 是一个**跑在自己电脑上的文献管理工具**：把散落在文件夹里的 PDF 收进来，自动识别题录，并按磁盘目录自动分类；支持题录与全文检索、内嵌阅读、AI 中文总结、图表提取、多篇横向对比，以及 GB/T 7714、APA、BibTeX 等格式的引用导出。
 
 它不注册账号、不上传云端，所有数据只放在程序目录的 `data/` 里；**不联网也能完成入库、检索、阅读、标注和导出**。联网与大模型是可选项：配好 API Key 才有 AI 总结、对话与联网检索。

@@ -6,6 +6,7 @@ import { getState } from '../../state/store.mjs'
 import { filterByTag, go, refreshMeta, render } from '../../shell/app-api.mjs'
 import * as foldersUi from '../../folders.mjs'
 import { endnoteExportButton } from '../../endnote.mjs'
+import { svgIcon } from '../../icons.mjs'
 
 const { h, typeLabel, authorsText, relTime, formatDate } = util
 const { starsNode, folderGlyph } = components
@@ -210,7 +211,7 @@ export function buildDetailHeaderAndMeta ({
       type: 'button',
       title: '看这篇的图表；也可以从图库进入跨文献的图表画廊',
       onclick: () => go('figures', { paperId: paper.id })
-    }, h('span', '🖼'), label)
+    }, h('span.btn-ico.is-svg', { html: svgIcon('figures', 14) }), label)
 
     const wrap = h('div.split', main, caret, menu)
     const unit = h('span.split-unit', wrap, status)
@@ -340,7 +341,8 @@ export function buildDetailHeaderAndMeta ({
     h('div.detail-authors', { text: authorsText(paper.authors, 20) }),
     links.length ? h('div', { style: { display: 'flex', gap: '14px', flexWrap: 'wrap', fontSize: '13.5px' } }, links) : null,
     h('div.detail-actions',
-      h('button.btn.sm.primary', { type: 'button', onclick: openCiteDialog, title: '查看并复制各种引用格式' }, '" 引用'),
+      h('button.btn.sm.primary', { type: 'button', onclick: openCiteDialog, title: '查看并复制各种引用格式' },
+        h('span.btn-ico.is-svg', { html: svgIcon('quote', 14) }), '引用'),
       endnoteExportButton([paper.id]),
       originalName ? h('button.btn.sm', {
         type: 'button',
@@ -351,19 +353,20 @@ export function buildDetailHeaderAndMeta ({
             panel.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' })
           }
         }
-      }, '📄 查看 PDF') : null,
-      h('button.btn.sm', { type: 'button', onclick: () => onWorkstation('figures') }, '◫ 文献工作站'),
+      }, h('span.btn-ico.is-svg', { html: svgIcon('pdf', 14) }), '查看 PDF') : null,
+      h('button.btn.sm', { type: 'button', onclick: () => onWorkstation('figures') },
+        h('span.btn-ico.is-svg', { html: svgIcon('grid', 14) }), '文献工作站'),
       buildFigureButton(),
       h('button.btn.sm', {
         type: 'button',
         title: '把这篇带进横向对比，再挑其它文献一起比',
         onclick: () => onWorkstation('compare')
-      }, '⇄ 对比'),
+      }, h('span.btn-ico.is-svg', { html: svgIcon('compare', 14) }), '对比'),
       h('button.btn.sm', {
         type: 'button',
         title: '22 字段深度分析 + 五维评分（结果存本地）',
         onclick: () => onWorkstation('deep')
-      }, '🔬 深度分析')
+      }, h('span.btn-ico.is-svg', { html: svgIcon('deep', 14) }), '深度分析')
     )
   )
 

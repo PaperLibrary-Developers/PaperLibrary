@@ -218,7 +218,10 @@ def build_html(zh):
 def _molarity_quantities(text):
     """Compare recognized values without changing the source or displayed unit."""
     html = re.sub(r"<sup>([+−-]?[0-9]+)</sup>", r"^\1", build_html(text))
-    plain = normalize("NFKC", unescape(re.sub(r"<[^>]+>", "", html))).replace("−", "-")
+    plain = unescape(re.sub(r"<[^>]+>", "", html))
+    # Keep the exponent boundary before NFKC turns e.g. "× 10²" into "× 102".
+    plain = re.sub(r"([×x·]\s*10\s*)([⁺⁻+−-]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)", r"\1^\2", plain)
+    plain = normalize("NFKC", plain).replace("−", "-")
 
     def value(raw):
         raw = raw.replace(",", "")

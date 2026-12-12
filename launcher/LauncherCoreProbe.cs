@@ -48,9 +48,10 @@ public static class LauncherCoreProbe
             Console.WriteLine(PrecheckJson(result));
             return result.Ok ? 0 : 3;
         }
-        if (command == "startup" && args.Length >= 3)
+        if ((command == "startup" && args.Length >= 3) || (command == "after-recover" && args.Length >= 4))
         {
-            StartupDecision decision = LauncherCore.DecideStartup(args[1], args[2]);
+            StartupDecision decision = command == "after-recover"
+                ? LauncherCore.AfterRecover(args[3], args[1], args[2]) : LauncherCore.DecideStartup(args[1], args[2]);
             Console.WriteLine("{\"action\":\"" + LauncherCore.Escape(decision.Action)
                 + "\",\"code\":\"" + LauncherCore.Escape(decision.Code)
                 + "\",\"message\":\"" + LauncherCore.Escape(decision.Message)

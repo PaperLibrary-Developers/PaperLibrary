@@ -217,7 +217,7 @@ def run(src, scenario, out):
             require(pid > 0 and pid != proc.pid, 'no distinct replacement launcher PID')
             owned_launcher(pid, app)
             if scenario == 'rollback':
-                rollback.dismiss_rollback_notice(app, pid)
+                rollback.dismiss_rollback_notice(app, pid, state)
             backend_after = verify_home(app, env, final_version)
             require(backend_after != backend_before, 'service did not actually restart')
             evidence = dict(scenario=scenario, startedLauncherPid=proc.pid, finalLauncherPid=pid,

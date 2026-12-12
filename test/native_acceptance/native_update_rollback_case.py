@@ -77,7 +77,21 @@ def check_result(app: Path, state: dict, journal: dict, old_version: str, new_ve
     return restored
 
 
-def dismiss_rollback_notice(app: Path, pid: int):
+def rollback_notice_matches(content: str, button_labels, state: dict):
+    """Match only the two launcher notices for this previously verified transaction."""
+    if (state.get("code") != "health-version" or state.get("phase") != "failed"
+            or state.get("restored") is not True or state.get("recovered") is not True):
+        return False
+    if len(button_labels) != 1 or button_labels[0].strip().replace("&", "").casefold() not in ("ok", "确定"):
+        return False
+    # LauncherCore.NoticeSuffix uses the persisted reason and optional log path.
+    detailed = "上次更新未完成，已恢复旧版本。\n原因：health-version"
+    if state.get("log"):
+        detailed += "\n日志：" + state["log"]
+    return content.strip().replace("\r\n", "\n") in (detailed, "上次更新未完成，已恢复旧版本并重新启动。")
+
+
+def dismiss_rollback_notice(app: Path, pid: int, state: dict):
     """Press OK only on the *restored* test launcher's specific rollback warning."""
     require(os.name == "nt" and pid > 0, "Windows test process required")
     k32, u32 = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("user32", use_last_error=True)
@@ -158,11 +172,8 @@ def dismiss_rollback_notice(app: Path, pid: int):
                 # The real Windows CI dialog uses an OK-labelled child but
                 # GetDlgItem(IDOK) did not resolve it. Match its sole button
                 # by text and ownership, then send the native button click.
-                buttons = [child for child in child_windows
-                           if matches_class(child, "Button")
-                           and label(child).strip().replace("&", "").casefold() in ("ok", "确定")]
-                if ("已恢复旧版本" in content.replace("\r", "").replace("\n", "")
-                        and "health-version" in content and len(buttons) == 1):
+                buttons = [child for child in child_windows if matches_class(child, "Button")]
+                if rollback_notice_matches(content, [label(button) for button in buttons], state):
                     require(post(buttons[0], 0x00F5, 0, 0), "cannot acknowledge rollback notice")
                     print("Acknowledged verified rollback dialog", flush=True)
                     return
