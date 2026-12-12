@@ -60,12 +60,12 @@ DEFAULT_DEEPSEEK_MODEL = {
     "inputTypes": ["text", "image"],
     "reasoning": DEFAULT_DEEPSEEK_REASONING,
 }
-# 出厂带两个模型：flash（快、便宜，默认选中）与 pro（更强）。参数同 flash，
+# 出厂带两个模型：flash（快、便宜，默认选中）与 pro（更强）。pro 仅支持文本输入，
 # 显式的 name 让列表里两个条目不会因为 id 不同却同名而看起来像重复。
 DEFAULT_DEEPSEEK_PRO_MODEL = {
     "id": "deepseek-v4-pro", "name": "deepseek-v4-pro",
     "contextWindow": 1048576, "maxOutput": 393216,
-    "inputTypes": ["text", "image"],
+    "inputTypes": ["text"],
     "reasoning": DEFAULT_DEEPSEEK_REASONING,
 }
 DEFAULT_DEEPSEEK_MODELS = [DEFAULT_DEEPSEEK_MODEL, DEFAULT_DEEPSEEK_PRO_MODEL]
