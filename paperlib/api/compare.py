@@ -58,7 +58,21 @@ def run(ctx):
 
     template = str(body.get("template") or "").strip() or "general"
     if body.get("workspace") is True:
-        result = workstation.comparison(ctx.services, papers, template, body.get("generate") is True)
+        if body.get("synthesis") is True:
+            keys = body.get("fields")
+            if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+                return ctx.fail(400, "对比指标无效。")
+            try:
+                report = workstation.synthesis(ctx.services, papers, template, keys, body.get("generate") is True)
+            except ValueError as exc:
+                return ctx.fail(400, str(exc))
+            except Exception:
+                return ctx.fail(502, "综合分析失败，请检查模型设置或稍后重试。")
+            return ctx.json(200, {"ok": True, "report": report})
+        targets = body.get("generateIds", ids)
+        if not isinstance(targets, list) or any(pid not in ids for pid in targets):
+            return ctx.fail(400, "请选择要提取的文献。")
+        result = workstation.comparison(ctx.services, papers, template, body.get("generate") is True, targets)
         return ctx.json(200, {"ok": True, "result": result})
     result = compare_engine.run(ctx.services, papers, template)
     ctx.json(200, {"ok": True, "result": result})

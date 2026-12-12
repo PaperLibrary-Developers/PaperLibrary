@@ -323,6 +323,33 @@ class FigureReadingTest(unittest.TestCase):
         self.assertEqual(compare(["c", "b"], True), ["cached", "failed"])
         self.assertEqual(compare(["c", "b"]), ["cached", "local"])
 
+    def test_generate_only_visible_columns(self):
+        self.store.insert_paper({"id": "hidden", "title": "hidden-title"})
+        self.chat.return_value = {"text": '{"method":"synthetic"}'}
+        code, payload = self.fx.json("POST", "/api/compare", {"workspace": True, "generate": True,
+            "paperIds": ["reading-paper", "hidden"], "generateIds": ["reading-paper"]})
+        self.assertEqual(code, 200)
+        self.assertEqual([c["mode"] for c in payload["result"]["columns"]], ["generated", "local"])
+        self.assertEqual(self.chat.call_count, 1)
+
+    def test_summary_of_visible_cells_is_opt_in_and_cached(self):
+        self.store.insert_paper({"id": "b", "title": "Second", "notes": "personal",
+                                 "summary": "We report a change in the signal."})
+        body = {"workspace": True, "paperIds": ["b", "reading-paper"], "synthesis": True,
+                "template": "general", "fields": ["question"]}
+        def run(**params):
+            return self.fx.json("POST", "/api/compare", {**body, **params})
+        self.assertIsNone(run()[1]["report"])
+        self.assertEqual(run(fields=[])[0], 400)
+        self.chat.assert_not_called()
+        self.assertEqual(run(generate=True)[1]["report"]["text"], "test result")
+        prompt = self.chat.call_args.args[0][1]["content"]
+        self.assertNotIn("personal", prompt)
+        self.assertNotIn("主要结论", prompt)
+        self.assertIsNotNone(run(generate=True)[1]["report"])
+        self.assertEqual(self.chat.call_count, 1)
+        self.assertIsNone(run(fields=["findings"])[1]["report"])
+
     def test_workspace_preserves_superscripts_and_reports_unmapped_glyphs(self):
         from paperlib.legacy.figure_anchor import reading_blocks
         page = unittest.mock.Mock()

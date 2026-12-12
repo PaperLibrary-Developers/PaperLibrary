@@ -69,7 +69,8 @@ export function layout (root, sidebar, body, save, signal) {
     prefs = config
     root.dataset.mode = tab
     root.classList.remove('rd-focus')
-    left.hidden = focus.hidden = empty
+    focus.hidden = empty
+    left.hidden = empty || tab === 'compare'
     right.hidden = empty || tab === 'compare'
     if (!right.hidden) body.append(rightGrip)
     paint()
