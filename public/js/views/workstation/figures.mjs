@@ -75,11 +75,14 @@ export async function figures (ctx) {
     Array.from(rail.children).forEach((el, n) => el.setAttribute('aria-pressed', String(n === i)))
     rail.children[i]?.scrollIntoView({ block: 'nearest' })
     const step = n => show((i + items.length + n) % items.length)
+    const saved = (ctx.view.images ||= {})[f.id] ||= {}
     let scale = 1
     const picture = h('img', { alt: f.caption || name(f), src: url(f), draggable: 'false' })
     const zoom = btn('100%', () => resize(1), null, '.rd-percent', { title: '适应窗口' })
     function resize (value) {
       scale = Math.min(4, Math.max(1, value))
+      saved.scale = scale
+      ctx.save()
       zoom.textContent = Math.round(scale * 100) + '%'
       picture.style.width = scale * 100 + '%'
       picture.style.height = scale * 100 + '%'
@@ -97,9 +100,12 @@ export async function figures (ctx) {
       tool('下一张', () => step(1), 'right'),
       paper.pdfExists ? btn(f.location?.page ? '第 ' + f.location.page + ' 页' : '定位原图', target, 'jump', '.rd-link') : null),
     h('div.rd-line', tool('缩小', () => resize(scale - 0.25), 'minus'), zoom, tool('放大', () => resize(scale + 0.25), 'plus'),
-      tool('专注看图', () => body.classList.toggle('rd-focused'), 'expand')))
+      tool('专注看图', ctx.focus, 'expand')))
     canvas.replaceChildren(f.hasImage ? picture : muted('未找到本地图像文件'))
-    resize(1)
+    resize(saved.scale || 1)
+    canvas.scrollLeft = saved.left ?? canvas.scrollLeft
+    canvas.scrollTop = saved.top ?? canvas.scrollTop
+    canvas.onscroll = () => { saved.left = canvas.scrollLeft; saved.top = canvas.scrollTop; ctx.save() }
     caption.replaceChildren(h('div.rd-line', h('h3', '原文图注'), tool('复制图注', () => copy(f.caption || ''), 'copy')),
       h('p', f.caption || '未识别到图注'))
     aside.replaceChildren(busy('正在匹配正文'))

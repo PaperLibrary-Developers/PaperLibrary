@@ -9,7 +9,10 @@ export function reader (parent, ctx) {
   const { signal, positions } = ctx
   let controller, viewer, panel, target, active
   function close () {
-    if (viewer?.ok && panel.isConnected) positions[active.id] = viewer.getViewState()
+    if (viewer?.ok && panel.isConnected) {
+      positions[active.id] = viewer.getViewState()
+      ctx.save()
+    }
     controller?.abort()
     panel?.remove()
     viewer = panel = controller = null

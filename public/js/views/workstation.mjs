@@ -1,5 +1,8 @@
 import { h, debounce, toast } from '../util.mjs'
 import { api } from '../api.mjs'
+import { session } from './workstation/session.mjs'
+import { layout } from './workstation/layout.mjs'
+import { paperTabs } from './workstation/tabs.mjs'
 import { go, getState, savePrefs } from '../shell/app-api.mjs'
 import { btn, tool, icon, modal, short, tag, busy, muted, problem } from './workstation/ui.mjs'
 import { figures } from './workstation/figures.mjs'
@@ -11,45 +14,46 @@ const modes = {
   deep: ['深度分析', 'deep', analysis],
   compare: ['横向对比', 'matrix', compare]
 }
-const storageKey = 'paperlibrary.desk.v2'
-function previous () {
-  try { return JSON.parse(sessionStorage.getItem(storageKey)) || {} } catch { return {} }
-}
 
 export async function workstationHandler ({ outlet, params, routeParams, path, signal }) {
-  let last = previous()
+  const desk = session(signal)
+  const { state, save } = desk
+  let last = state.last || {}
   const input = params.get('ids') || routeParams.id || params.get('paperId') || params.get('id') || ''
   const ids = [...new Set(input.split(',').map(x => x.trim()).filter(Boolean))].slice(0, 8)
   const requested = path.startsWith('/deep') ? 'deep' : path === '/compare' ? 'compare' : params.get('tab')
   let tab = Object.hasOwn(modes, requested) ? requested : 'figures'
   let current = ids.includes(params.get('active')) ? params.get('active') : ids[0]
   let papers = []
-  const positions = Object.create(null)
-  const selected = Object.create(null)
+  const { positions, selected } = state
   if (current && params.get('figure')) selected[current] = params.get('figure')
-  if (current && Number(params.get('pdfPage')) > 0) positions[current] = { page: Number(params.get('pdfPage')) }
-  let template = params.get('template') || 'general'
+  if (current && Number(params.get('pdfPage')) > 0 && positions[current]?.page !== Number(params.get('pdfPage'))) positions[current] = { page: Number(params.get('pdfPage')) }
+  let template = params.get('template') || state.template || 'general'
   let scope
   const tabs = h('nav.rd-tabs', { 'aria-label': '工作站工具' })
   const sidebar = h('aside.rd-sidebar')
-  const list = h('div.rd-list')
+  const list = h('nav.rd-docs', { 'aria-label': '已打开文献', hidden: true })
   const outline = h('div.rd-outline')
   const body = h('div.rd-body')
-  const add = btn('添加文献', showPicker, 'plus', '.rd-add.rd-light', { title: '添加文献 (Ctrl+K)' })
   const detail = tool('文献详情', () => go('paper/' + encodeURIComponent(current)), 'book')
-  const toggle = tool('展开或收起目录', () => {
-    if (window.innerWidth <= 1000) root.classList.toggle('rd-open')
-    else root.classList.toggle('rd-fold')
-  }, 'sidebar')
+  const controls = h('div.rd-controls')
+  const brand = h('div.rd-brand', tool('返回文献库', () => go('all'), 'back'), h('i'), h('h1', '文献工作站'))
   const root = h('div.rd',
-    h('header.rd-bar', h('div.rd-brand',
-      tool('返回文献库', () => go('all'), 'back'), h('i'), h('h1', '文献工作站'), toggle),
-    tabs, h('div.rd-controls', add, detail,
-      tool('切换明暗主题', () => savePrefs({ theme: getState().prefs.theme === 'night' ? 'paper' : 'night' }, { silent: true }), 'sun'))),
+    h('header.rd-bar', brand, tabs, controls), list,
     h('div.rd-split', sidebar, body,
       h('button.rd-shade', { 'aria-label': '关闭目录', onclick: () => root.classList.remove('rd-open') })))
   outlet.replaceChildren(root)
-  sidebar.append(h('div.rd-library', h('div.rd-line', h('h3', '本次阅读'), h('span.rd-total')), list), outline)
+  sidebar.append(outline)
+  const frame = layout(root, sidebar, body, save, signal)
+  brand.append(frame.left)
+  controls.append(detail, frame.right, frame.focus,
+    tool('切换明暗主题', () => savePrefs({ theme: getState().prefs.theme === 'night' ? 'paper' : 'night' }, { silent: true }), 'sun'))
+  window.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+      e.preventDefault()
+      showPicker()
+    }
+  }, { signal })
   signal.addEventListener('abort', () => scope?.abort(), { once: true })
   body.append(busy('正在读取文献'))
   function persist () {
@@ -61,7 +65,9 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
     if (current) history.replaceState(history.state, '', '#/workstation?' + new URLSearchParams(values))
     else history.replaceState(history.state, '', '#/workstation?tab=' + tab)
     if (current) {
-      try { sessionStorage.setItem(storageKey, JSON.stringify({ ...values, title: papers.find(p => p.id === current)?.title })) } catch {}
+      state.last = last = { ...values, title: papers.find(p => p.id === current)?.title }
+      state.template = template
+      save()
     }
   }
   function switchTo (id, mode = tab, figureId) {
@@ -71,18 +77,22 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
     root.classList.remove('rd-open')
     draw()
   }
+  function reorder (from, to) {
+    const start = papers.findIndex(p => p.id === from)
+    const end = papers.findIndex(p => p.id === to)
+    if (start < 0 || end < 0 || start === end) return
+    papers.splice(end, 0, papers.splice(start, 1)[0])
+    draw()
+  }
   function renderList () {
-    sidebar.querySelector('.rd-total').textContent = papers.length + ' / 8'
-    list.replaceChildren(...papers.map((p, i) => h('div.rd-paper' + (p.id === current ? '.is-active' : ''),
-      h('button.rd-pick', { type: 'button', title: p.title, onclick: () => switchTo(p.id, tab === 'compare' ? 'deep' : tab) },
-        tag(i), h('div', h('strong', p.title), muted(short(p) || '文献 ' + (i + 1)))),
-      tool('从工作站移除 ' + p.title, () => {
-        papers = papers.filter(x => x.id !== p.id)
-        if (!papers.length) { last = {}; try { sessionStorage.removeItem(storageKey) } catch {} }
-        switchTo(p.id === current ? papers[0]?.id : current)
-      }, 'close', '.rd-remove')
-    )))
-    add.disabled = papers.length === 8
+    paperTabs(list, papers, current, id => {
+      if (id !== current || tab === 'compare') switchTo(id, tab === 'compare' ? 'deep' : tab)
+    }, id => {
+      const i = papers.findIndex(p => p.id === id)
+      papers = papers.filter(p => p.id !== id)
+      if (!papers.length) { last = {}; delete state.last; save() }
+      switchTo(current === id ? (papers[i] || papers.at(-1))?.id : current)
+    }, reorder, showPicker)
     detail.hidden = !current
   }
   function draw () {
@@ -96,6 +106,7 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
       btn(label, () => { if (key !== tab) switchTo(current, key) }, glyph, '', { 'aria-pressed': String(key === tab) })))
     outline.replaceChildren()
     body.replaceChildren()
+    frame.apply(tab, state.layouts[tab] ||= {}, !papers.length)
     if (!papers.length) {
       root.classList.add('rd-start')
       const resume = last.ids
@@ -108,7 +119,9 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
     }
     root.classList.remove('rd-start')
     const paper = papers.find(p => p.id === current)
-    const ctx = { signal: local, paper, papers, positions, body, outline, switchTo, showPicker,
+    const view = state.views[current] ||= {}
+    const ctx = { signal: local, paper, papers, positions, body, outline, switchTo, showPicker, view, save,
+      root, state, reorder, focus: () => frame.focus.click(),
       figure: selected[current], template, hideRail: () => root.classList.remove('rd-open'),
       selectFigure: id => { selected[current] = id; persist() },
       setTemplate: t => { template = t; persist() } }

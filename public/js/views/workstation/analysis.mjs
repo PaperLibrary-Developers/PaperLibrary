@@ -32,7 +32,7 @@ export async function analysis (ctx) {
   const key = 'deep:' + paper.id
   let data = draftResults.get(paper.id) || preview.analysis
   let saved = !!preview.saved && !draftResults.has(paper.id)
-  let chapter = 0
+  let chapter = ctx.view.chapter || 0
   function fieldValue (name) {
     if (data.model !== 'local-heuristic') return data.fields[name]
     if (preview.sources[name]) return preview.sources[name].snippet
@@ -97,7 +97,8 @@ export async function analysis (ctx) {
       outline.append(link)
     })
     function activate (i) {
-      chapter = i
+      ctx.view.chapter = chapter = i
+      ctx.save()
       links.forEach((link, j) => link.setAttribute('aria-pressed', String(j === i)))
       const related = Object.entries(preview.sources).sort(([a], [b]) =>
         Number(chapters[i][1].includes(b)) - Number(chapters[i][1].includes(a)))
@@ -125,7 +126,10 @@ export async function analysis (ctx) {
       if (!ready) aside.append(setup())
       aside.scrollTop = 0
     }
+    report.scrollTop = ctx.view.report || 0
     report.onscroll = () => {
+      ctx.view.report = report.scrollTop
+      ctx.save()
       const i = nodes.findLastIndex(n => n.offsetTop <= report.scrollTop + 65)
       if (i >= 0 && i !== chapter && report.scrollTop + report.clientHeight < report.scrollHeight - 1) activate(i)
     }
