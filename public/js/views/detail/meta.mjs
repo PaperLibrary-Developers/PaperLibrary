@@ -305,12 +305,74 @@ export function buildDetailHeaderAndMeta ({
     return unit
   }
 
+  // 顶部和文献信息各有一个入口，共用同一次移动操作。
+  const folderButtons = []
+  let movingFolder = false
+
+  function createFolderButton () {
+    const textEl = h('span.meta-folder-t')
+    const btn = h('button.card-folder.meta-folder', {
+      type: 'button', onclick: changeFolderFromDetail
+    }, folderGlyph('card-folder-ico'), textEl, h('span.meta-folder-edit', '更改'))
+    folderButtons.push({ btn, textEl })
+    return btn
+  }
+
+  function syncFolderButtons (busy) {
+    movingFolder = busy
+    const label = paper.folder || foldersUi.ROOT_LABEL
+    for (const { btn, textEl } of folderButtons) {
+      btn.disabled = busy
+      btn.classList.toggle('has', Boolean(paper.folder))
+      btn.title = '当前分类：' + label + '（点击更改）'
+      btn.setAttribute('aria-label', '更改分类文件夹，当前：' + label)
+      textEl.textContent = label.split('/').join(' / ')
+    }
+  }
+
+  function changeFolderFromDetail () {
+    foldersUi.openFolderPicker({ current: paper.folder || '', signal, onPick: moveToFolder })
+  }
+
+  async function moveToFolder (path) {
+    if (isStale() || movingFolder) return
+    if ((paper.folder || '') === path) {
+      toast('分类没有变化')
+      return
+    }
+    syncFolderButtons(true)
+    try {
+      const result = await api.movePapers([paper.id], path)
+      if (!result.moved) throw new Error('文献不存在')
+      foldersUi.notifyChanged()
+      if (isStale()) return
+      paper.folder = result.folder
+      const message = '已移到「' + foldersUi.labelOf(result.folder) + '」'
+      // 同名文件可能自动改名。只回读元信息，保留阅读进度和未保存的笔记。
+      const detail = await api.getPaper(paper.id, signal).catch(() => null)
+      if (isStale()) return
+      if (!detail?.paper) {
+        toast(message + '，但文献信息未能更新，请刷新页面', 'warn')
+        return
+      }
+      paper.pdfFile = detail.paper.pdfFile
+      paper.updatedAt = detail.paper.updatedAt
+      syncFileMeta()
+      toast(message)
+    } catch (err) {
+      if (!isStale()) toast('移动失败：' + err.message, 'error')
+    } finally {
+      if (!isStale()) syncFolderButtons(false)
+    }
+  }
+
   const header = h('section.detail-head',
     h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
       h('button.btn.sm.ghost', { type: 'button', onclick: back }, fromDesk ? '← 返回工作站' : '← 返回'),
       h('span.badge.type', typeLabel(paper.type)),
       pdfOk ? h('span.badge.pdf', 'PDF 已关联') : (originalName ? h('span.badge', '⚠ PDF 文件丢失') : null),
       paper.endnote ? h('span.badge', 'EndNote · ' + paper.endnote.library) : null,
+      createFolderButton(),
       h('span.right', { style: { marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center' } },
         // 收藏（一键星标）＋ 评分（1-5 星），两者独立
         h('span.star-wrap', { title: '收藏：把这篇放进「我的收藏」' },
@@ -343,6 +405,8 @@ export function buildDetailHeaderAndMeta ({
     h('div.detail-actions',
       h('button.btn.sm.primary', { type: 'button', onclick: openCiteDialog, title: '查看并复制各种引用格式' },
         h('span.btn-ico.is-svg', { html: svgIcon('quote', 14) }), '引用'),
+      h('button.btn.sm.primary', { type: 'button', title: '在工作站研读这篇文献', onclick: () => onWorkstation('figures') },
+        h('span.btn-ico.is-svg', { html: svgIcon('grid', 14) }), '文献工作站'),
       endnoteExportButton([paper.id]),
       originalName ? h('button.btn.sm', {
         type: 'button',
@@ -354,19 +418,7 @@ export function buildDetailHeaderAndMeta ({
           }
         }
       }, h('span.btn-ico.is-svg', { html: svgIcon('pdf', 14) }), '查看 PDF') : null,
-      h('button.btn.sm.primary', { type: 'button', title: '在工作站研读这篇文献', onclick: () => onWorkstation('figures') },
-        h('span.btn-ico.is-svg', { html: svgIcon('grid', 14) }), '文献工作站'),
-      buildFigureButton(),
-      h('button.btn.sm', {
-        type: 'button',
-        title: '把这篇带进横向对比，再挑其它文献一起比',
-        onclick: () => onWorkstation('compare')
-      }, h('span.btn-ico.is-svg', { html: svgIcon('compare', 14) }), '对比'),
-      h('button.btn.sm', {
-        type: 'button',
-        title: '22 字段深度分析 + 五维评分（结果存本地）',
-        onclick: () => onWorkstation('deep')
-      }, h('span.btn-ico.is-svg', { html: svgIcon('deep', 14) }), '深度分析')
+      buildFigureButton()
     )
   )
 
@@ -376,45 +428,19 @@ export function buildDetailHeaderAndMeta ({
     paper.issue && '期 ' + paper.issue,
     paper.pages && '页 ' + paper.pages
   ].filter(Boolean).join(' · ')
-  const pdfDisplayName = originalName ? String(originalName).replace(/^[a-f0-9]{8,}-/i, '') : ''
-
-  const metaRow = (label, value, opts) => h('div.meta-row',
-    h('div.meta-k', label),
-    h('div.meta-v', (opts && opts.title) ? { title: opts.title } : null, value)
+  const metaRow = (label, value) => h('div.meta-row',
+    h('div.meta-k', label), h('div.meta-v', value)
   )
 
-  /** 详情页里直接改分类：不用先去列表再找那颗文件夹按钮 */
-  function changeFolderFromDetail () {
-    foldersUi.openFolderPicker({
-      current: paper.folder || '',
-      signal,
-      onPick: async path => {
-        if ((paper.folder || '') === path) {
-          toast('分类没有变化')
-          return
-        }
-        try {
-          await api.movePapers([paper.id], path)
-          foldersUi.notifyChanged()
-          if (isStale()) return
-          toast('已移到「' + (path ? path.split('/').pop() : foldersUi.ROOT_LABEL) + '」')
-          render()
-        } catch (err) {
-          toast('移动失败：' + (err && err.message ? err.message : err))
-        }
-      }
-    })
+  const pdfName = h('span')
+  const updatedAt = h('span')
+  function syncFileMeta () {
+    const name = String(paper.endnote?.pdfName || paper.pdfFile || '')
+    pdfName.title = name
+    pdfName.textContent = name.replace(/^[a-f0-9]{8,}-/i, '') || '未关联'
+    const ago = relTime(paper.updatedAt)
+    updatedAt.textContent = formatDate(paper.updatedAt) + (ago ? '（' + ago + '）' : '')
   }
-
-  const folderChip = h('button.card-folder.meta-folder' + (paper.folder ? '.has' : ''), {
-    type: 'button',
-    title: '当前分类：' + (paper.folder || '未分类') + '（点击更改）',
-    onclick: () => changeFolderFromDetail()
-  },
-    folderGlyph('card-folder-ico'),
-    h('span.meta-folder-t', paper.folder ? paper.folder.split('/').join(' / ') : '未分类'),
-    h('span.meta-folder-edit', '更改')
-  )
 
   const meta = h('section.panel',
     h('div.panel-head', '文献信息'),
@@ -430,8 +456,8 @@ export function buildDetailHeaderAndMeta ({
       h('div.meta-rows',
         metaRow('作者', authorsText(paper.authors, 40) || '—'),
         metaRow('关键词', (paper.keywords || []).join('、') || '—'),
-        metaRow('分类', folderChip),
-        metaRow('PDF 文件', pdfDisplayName || '未关联', { title: originalName || '' })
+        metaRow('分类', createFolderButton()),
+        metaRow('PDF 文件', pdfName)
       ),
       paper.endnote?.notes ? h('details.meta-more', h('summary', 'EndNote Research Notes'),
         h('div.endnote-research-notes', { text: paper.endnote.notes })) : null,
@@ -440,11 +466,14 @@ export function buildDetailHeaderAndMeta ({
         h('div.meta-rows',
           metaRow('BibTeX 键', paper.bibtexKey || '—'),
           metaRow('加入时间', formatDate(paper.addedAt)),
-          metaRow('最近修改', formatDate(paper.updatedAt) + (relTime(paper.updatedAt) ? '（' + relTime(paper.updatedAt) + '）' : ''))
+          metaRow('最近修改', updatedAt)
         )
       )
     ))
   )
+
+  syncFolderButtons(false)
+  syncFileMeta()
 
   /* ---------- 标签（可就地编辑） ---------- */
   const tagRow = h('div.detail-tags')

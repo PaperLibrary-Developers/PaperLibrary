@@ -70,6 +70,44 @@ class DeskBrowser(unittest.TestCase):
         self.click("文献详情")
         self.expect(p.locator(".detail-actions button.primary").filter(has_text="文献工作站")).to_be_visible()
 
+    def test_detail_actions_and_folder_roundtrip(self):
+        p = self.p
+        self.click("文献详情")
+        actions = p.locator(".detail-actions")
+        labels = ["引用", "文献工作站"]
+        if "Windows" in p.evaluate("navigator.userAgent"):
+            labels.append("新建 EndNote 库")
+        labels.extend(["导出 EndNote 题录", "查看 PDF", "图表"])
+        self.expect(actions.locator("button.btn")).to_have_text(labels)
+
+        header = p.locator(".detail-head .meta-folder")
+        info = p.locator(".meta-rows .meta-folder")
+        picker = p.locator(".fld-modal")
+        notes = p.get_by_role("textbox", name="读书笔记")
+        notes.fill("未保存的笔记")
+        self.expect(header).to_contain_text("未分类")
+        header.click()
+        for name in ("材料", "光谱"):
+            picker.get_by_placeholder("新文件夹名").fill(name)
+            picker.get_by_role("button", name="＋ 新建").click()
+            self.expect(picker.locator(".fld-pick-path")).to_contain_text(name)
+        picker.get_by_role("button", name="确定").click()
+        for chip in (header, info):
+            self.expect(chip).to_contain_text("材料 / 光谱")
+        self.expect(p.locator(".meta-rows").first).to_contain_text("材料/光谱/alpha.pdf")
+        self.expect(notes).to_have_value("未保存的笔记")
+        self.assertTrue((self.fx.store.papers_dir / "材料/光谱/alpha.pdf").is_file())
+        p.reload()
+        self.expect(header).to_contain_text("材料 / 光谱")
+        info.click()
+        self.expect(picker.locator(".fld-pick-path")).to_have_text("材料 / 光谱")
+        picker.locator(".fld-row--root").click()
+        picker.get_by_role("button", name="确定").click()
+        self.expect(header).to_contain_text("未分类")
+        self.assertTrue((self.fx.store.papers_dir / "alpha.pdf").is_file())
+        actions.get_by_role("button", name="文献工作站").click()
+        self.expect(p.locator(".rd-pick strong")).to_have_text(["Sensor alpha"])
+
     def test_view_original_prioritizes_figure_over_last_pdf_position(self):
         db = self.fx.store
         db.repo.insert_figures("alpha", [

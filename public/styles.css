@@ -1965,8 +1965,10 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 .card-folder-ico { display: inline-flex; }
 .card-folder-t { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 详情页「文献信息」里的分类胶囊：显示完整路径 + 一个「更改」提示 */
+/* 详情页顶部和「文献信息」共用分类按钮 */
 .meta-folder { max-width: 100%; font-size: 13px; padding: 3px 9px 3px 7px; }
+.detail-head .meta-folder { max-width: min(280px, 100%); }
+.meta-folder:disabled { opacity: .6; cursor: progress; }
 .meta-folder-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta-folder-edit {
   flex: none; margin-left: 2px; padding-left: 7px; border-left: 1px solid var(--border);
@@ -1981,7 +1983,7 @@ html[data-theme="night"] .pdf-lang-btn[aria-pressed="true"] { color: #14161a; }
 
 /* ---------- 详情页 ---------- */
 .detail { display: grid; gap: 20px; }
-.detail-head { display: grid; gap: 10px; }
+.detail-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .detail-actions, .detail-tags { display: flex; flex-wrap: wrap; align-items: center; }
 .detail-actions { gap: 8px; margin-top: 2px; }
 .detail-tags { gap: 6px; }
