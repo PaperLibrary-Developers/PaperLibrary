@@ -345,8 +345,13 @@ def get_one(ctx):
             if figure:
                 try:
                     location = json.loads(figure["pdf_location"] or "{}")
+                    if not isinstance(location, dict):
+                        location = {}
                     path = services.db.original_pdf_path(paper)
-                    result["figureLocation"] = location or locate_legacy_caption(path, figure["caption"])
+                    result["figureLocation"] = location or None
+                    if not location.get("rect"):
+                        result["figureLocation"] = locate_legacy_caption(
+                            path, figure["caption"], location.get("page")) or result["figureLocation"]
                 except (OSError, RuntimeError, ValueError):
                     pass
     return ctx.json(200, result)

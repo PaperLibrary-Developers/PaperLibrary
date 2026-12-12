@@ -47,6 +47,40 @@ class DeskBrowser(unittest.TestCase):
     def click(self, name):
         self.p.get_by_role("button", name=name, exact=True).click()
 
+    def test_library_roundtrip_and_selected_papers(self):
+        p = self.p
+        self.click("工作站首页")
+        p.locator(".rd-library-link").click()
+        p.locator(".fld-home-card--uncat").click()
+        checks = p.locator("[data-paper-check]")
+        self.expect(checks).to_have_count(3)
+        nav = p.locator(".nav").inner_text()
+        self.assertLess(nav.index("我的收藏"), nav.index("文献工作站"))
+        self.assertLess(nav.index("文献工作站"), nav.index("搜索"))
+        checks.nth(1).check()
+        checks.first.check()
+        expected = [checks.nth(i).get_attribute("data-paper-check") for i in (1, 0)]
+        p.locator(".bulk-actions").get_by_role("button", name="文献工作站").click()
+        self.expect(p.locator(".rd-pick")).to_have_count(2)
+        for i, pid in enumerate(expected):
+            self.expect(p.locator(".rd-pick").nth(i)).to_contain_text(pid)
+        self.click("文献详情")
+        self.expect(p.locator(".detail-actions button.primary").filter(has_text="文献工作站")).to_be_visible()
+
+    def test_view_original_prioritizes_figure_over_last_pdf_position(self):
+        db = self.fx.store
+        db.repo.insert_figures("alpha", [
+            {"figIndex": n, "caption": f"Fig. {n}. Signal", "imagePath": "images/alpha.png",
+             "pdfLocation": {"page": n + 1, "y": .4, "rect": [.1, .4, .6, .5]}}
+            for n in (1, 2)])
+        self.p.reload()
+        for page in ("2", "3"):
+            self.click("查看原文")
+            self.expect(self.p.get_by_role("textbox", name="当前页码")).to_have_value(page)
+            self.expect(self.p.locator(f".page[data-page-number='{page}'] .rd-marker")).to_be_visible()
+            self.click("返回")
+            self.click("下一张")
+
     def test_tabs_and_resize(self):
         p = self.p
         self.click("下一张")

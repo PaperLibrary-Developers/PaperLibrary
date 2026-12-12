@@ -354,7 +354,7 @@ export function buildDetailHeaderAndMeta ({
           }
         }
       }, h('span.btn-ico.is-svg', { html: svgIcon('pdf', 14) }), '查看 PDF') : null,
-      h('button.btn.sm', { type: 'button', onclick: () => onWorkstation('figures') },
+      h('button.btn.sm.primary', { type: 'button', title: '在工作站研读这篇文献', onclick: () => onWorkstation('figures') },
         h('span.btn-ico.is-svg', { html: svgIcon('grid', 14) }), '文献工作站'),
       buildFigureButton(),
       h('button.btn.sm', {

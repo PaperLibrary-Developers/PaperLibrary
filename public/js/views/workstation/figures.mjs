@@ -33,7 +33,18 @@ export async function figures (ctx) {
   const caption = h('div.rd-caption')
   const actions = h('div.rd-line')
   let active, revision = 0, viewer, regenerate, items = []
-  const paperBtn = btn('查看原文', () => pdf.open(paper, ctx.positions[paper.id] || active?.location), 'book', '.rd-light')
+  async function locate (figure) {
+    const ticket = revision
+    let loc = figure?.location
+    if (figure && !loc?.rect) {
+      const detail = await api.getPaper(paper.id, signal, figure.id).catch(() => null)
+      loc = detail?.figureLocation || loc
+    }
+    if (signal.aborted || ticket !== revision) return
+    if (loc?.rect && figure.figureType === 'manual') loc = { ...loc, image: true }
+    pdf.open(paper, loc?.page ? loc : ctx.positions[paper.id])
+  }
+  const paperBtn = btn('查看原文', () => locate(active), 'book', '.rd-light')
   center.append(heading(paper, paper.pdfExists ? paperBtn : null), actions, canvas, caption)
   body.append(h('div.rd-panes', center, aside))
   const multi = btn('批量解读', () => batch(ctx, filtered(), name, (f, value) => {
@@ -66,7 +77,7 @@ export async function figures (ctx) {
     if (el) el.textContent = states[status] || ''
   }
   function menu (f) {
-    imageMenu(ctx, f, pdf, () => pdf.open(paper, f.location), f === active ? regenerate : null)
+    imageMenu(ctx, f, pdf, () => locate(f), f === active ? regenerate : null)
   }
   function renderRail () {
     const list = filtered()
@@ -125,14 +136,10 @@ export async function figures (ctx) {
     const picture = h('img', { alt: f.caption || name(f), src: url(f), draggable: 'false' })
     canvas.replaceChildren(f.hasImage ? picture : muted('未找到本地图像文件'))
     viewer = imageCanvas(ctx, canvas, picture, saved, step)
-    const target = async () => {
-      const loc = f.location || (await api.getPaper(paper.id, signal, f.id).catch(() => null))?.figureLocation
-      if (ticket === revision) pdf.open(paper, loc)
-    }
     actions.className = 'rd-line rd-imagebar'
     actions.replaceChildren(h('div.rd-line', tool('上一张', () => step(-1), 'left'), h('strong', name(f)),
       tool('下一张', () => step(1), 'right'),
-      paper.pdfExists ? btn(f.location?.page ? '第 ' + f.location.page + ' 页' : '定位原图', target, 'jump', '.rd-link') : null),
+      paper.pdfExists ? btn(f.location?.page ? '第 ' + f.location.page + ' 页' : '定位原图', () => locate(f), 'jump', '.rd-link') : null),
     tool('当前图片操作', () => menu(f), 'more'))
     center.querySelector('.rd-zoom')?.remove()
     if (f.hasImage) canvas.parentNode.insertBefore(viewer.controls, caption)

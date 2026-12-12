@@ -487,13 +487,13 @@ const { h, toast, debounce } = util
         )
       ),
       h('nav.nav', { 'aria-label': '主导航' }, folderHomeEl, totalEl, starredEl,
+        navItem('文献工作站', '#/workstation', 'grid', null, activePath === '/workstation'),
         navItem('搜索', '#/search', 'search', null, activePath === '/search', null, () => {
           // 回到上次的搜索条件与结果（用户抱怨过：切去看一篇文献再回来，搜索就被清空了）
           const last = state.lastSearchParams
           go('search', last && Object.keys(last).length ? last : undefined)
         }),
         navItem('年份时间线', '#/timeline', 'timeline', null, activePath === '/timeline'),
-        navItem('文献工作站', '#/workstation', 'grid', null, activePath === '/workstation'),
         navItem('图表画廊', '#/figures', 'figures', null, activePath === '/figures'),
         navItem('横向对比', '#/compare', 'compare', null, activePath === '/compare'),
         navItem('深度分析', '#/deep', 'deep', null, activePath === '/deep')

@@ -63,7 +63,9 @@ export function home (ctx) {
       h('button.rd-open-project', { title: project.name, onclick: open }, project.name),
       muted(snapshot.ids.length + ' 篇文献 · ' + date(project.updatedAt))))
   }
-  const pickerBox = h('section.rd-home-panel', h('h3', icon('plus'), tab === 'compare' ? '选择要对比的文献' : '从文献库打开'), picker)
+  const library = h('a.rd-library-link', { href: '#/', title: '前往主页，在文件夹中勾选文献后打开工作站' },
+    icon('home'), '从文献库打开', icon('jump', 14))
+  const pickerBox = h('section.rd-home-panel', h('h3', library), picker)
   const recent = h('section.rd-home-panel', h('h3', icon('book'), '最近研读'))
   const tabs = h('div.rd-segments')
   const rows = h('div.rd-recent-list')

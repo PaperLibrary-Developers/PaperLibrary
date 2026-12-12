@@ -518,7 +518,7 @@ async function mount (container, options) {
       startRegionSelect: capture.startRegionSelect,
       cancelRegionSelect: capture.cancelRegionSelect,
       goToPage: goToPage,
-      goToSource: ({ page, y, rect }) => {
+      goToSource: ({ page, y, rect, image }) => {
         if (state.destroyed || !page) return
         jumpToPage(page)
         sourceMarker?.el.remove()
@@ -526,9 +526,10 @@ async function mount (container, options) {
         if (Number.isFinite(y)) scrollPagePointIntoView(state.pdfViewer, ui.scroll, page, y, 0.72, 'instant')
         if (!Array.isArray(rect) || rect.length !== 4) return
         const [left, top, right, bottom] = rect
-        scrollPagePointIntoView(state.pdfViewer, ui.scroll, page, top, 0.28, 'instant')
+        scrollPagePointIntoView(state.pdfViewer, ui.scroll, page, image ? (top + bottom) / 2 : top,
+          image ? 0.5 : 0.28, 'instant')
         const marker = document.createElement('div')
-        marker.className = 'rd-marker'
+        marker.className = image ? 'rd-marker rd-marker-image' : 'rd-marker'
         Object.assign(marker.style, { left: left * 100 + '%', top: top * 100 + '%',
           width: (right - left) * 100 + '%', height: (bottom - top) * 100 + '%' })
         sourceMarker = { page, el: marker }

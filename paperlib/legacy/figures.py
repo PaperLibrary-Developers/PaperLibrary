@@ -84,16 +84,35 @@ def _location(page, caption_bbox):
     return {"page": page.number + 1, "y": round(max(0, min(1, fraction)), 5)}
 
 
-def locate_legacy_caption(pdf_path, caption):
-    """兼容尚未储存位置的旧图表，按原文图注匹配整段。"""
+def locate_legacy_caption(pdf_path, caption, page_number=None):
+    """Resolve the original image on demand, including older page-only anchors."""
     if not caption:
         return None
     target = _clean_text(caption, caption_matcher.CAPTION_MAX_CHARS)
     with fitz.open(str(pdf_path)) as doc:
-        for page in doc:
-            for candidate in caption_matcher.extract_page_captions_with_boxes(page):
-                if candidate["text"] == target:
-                    return _location(page, candidate["bbox"])
+        pages = [doc[page_number - 1]] if isinstance(page_number, int) and 1 <= page_number <= len(doc) else doc
+        for page in pages:
+            captions = caption_matcher.extract_page_captions_with_boxes(page)
+            candidate = next((c for c in captions if c["text"] == target and c["is_head"]), None)
+            if not candidate:
+                continue
+            location = _location(page, candidate["bbox"])
+            # Use the extraction matcher to disambiguate multiple figures on a page.
+            # If there is no raster image, highlight the caption itself.
+            box = fitz.Rect(candidate["bbox"])
+            matches = caption_matcher.match_page_images_with_captions(page, [c for c in captions if c["is_head"]])
+            for xref, text in matches.items():
+                if text != target:
+                    continue
+                rects = page.get_image_rects(xref)
+                if rects:
+                    box = max(rects, key=lambda rect: caption_matcher.compute_bbox_distance(rect, candidate["bbox"]))
+                    location["image"] = True
+                break
+            box = (box * page.rotation_matrix) & page.rect
+            if not box.is_empty:
+                location["rect"] = [round(v / d, 6) for v, d in zip(box, (page.rect.width, page.rect.height) * 2)]
+            return location
     return None
 
 
