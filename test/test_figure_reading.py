@@ -107,13 +107,65 @@ class FigureReadingTest(unittest.TestCase):
                 expect(page.locator(".ws-answer")).to_have_text("test result")
                 page.reload()
                 expect(page.locator(".ws-answer")).to_have_text("test result")
-                page.get_by_role("button", name="PDF 第 2 页 ↗").click()
+                page.get_by_role("button", name="PDF 第 2 页", exact=True).click()
                 expect(page.get_by_role("textbox", name="当前页码")).to_have_value("2")
+                expect(page.locator(".rd-marker")).to_be_visible()
+                page.get_by_role("button", name="返回", exact=True).click()
+                page.get_by_role("button", name="文献详情", exact=True).click()
                 page.locator(".detail-actions").get_by_role("button", name="文献工作站").click()
                 expect(page.locator(".ws-answer")).to_have_text("test result")
                 self.assertEqual(self.chat.call_count, 1)
             finally:
                 browser.close()
+
+    def test_preview_has_no_paid_calls_and_each_column_is_cached_independently(self):
+        for pid in ("b", "c"):
+            self.store.insert_paper({"id": pid, "title": "Sample " + pid,
+                                     "notes": "private-note", "summary": "We report a binding constant of 100."})
+        templates = self.fx.json("GET", "/api/compare/templates?workspace=1")[1]["templates"]
+        self.assertIn("recognition", {t["id"] for t in templates})
+        path = "/api/papers/reading-paper/deep-analysis?workspace=1"
+        self.assertFalse(self.fx.json("GET", path)[1]["saved"])
+        self.assertIsNone(self.store.repo.get_analysis("reading-paper", "deep"))
+
+        def compare(ids, generate=False, template="recognition"):
+            status, payload = self.fx.json("POST", "/api/compare", {
+                "paperIds": ids, "workspace": True, "template": template, "generate": generate})
+            self.assertEqual(status, 200, payload)
+            return [col["mode"] for col in payload["result"]["columns"]]
+
+        self.assertEqual(compare(["reading-paper", "b"]), ["local", "local"])
+        self.chat.assert_not_called()
+        self.chat.return_value = {"text": '{"affinity":"sample"}'}
+        self.assertEqual(compare(["reading-paper", "b"], True), ["generated", "generated"])
+        self.assertNotIn("private-note", self.chat.call_args.args[0][1]["content"])
+        self.assertEqual(compare(["b", "reading-paper", "c"], True), ["cached", "cached", "generated"])
+        self.assertEqual(compare(["c", "b"]), ["cached", "cached"])
+        self.assertEqual(compare(["c", "b"], template="general"), ["local", "local"])
+        self.assertEqual(self.chat.call_count, 3)
+        self.store.set_text("b", "We report a new text with a changed numerical value.")
+        self.assertEqual(compare(["c", "b"]), ["cached", "local"])
+        self.chat.return_value = {"text": "invalid json"}
+        self.assertEqual(compare(["c", "b"], True), ["cached", "failed"])
+        self.assertEqual(compare(["c", "b"]), ["cached", "local"])
+
+    def test_workspace_preserves_superscripts_and_reports_unmapped_glyphs(self):
+        from paperlib.legacy.figure_anchor import reading_blocks
+        page = unittest.mock.Mock()
+        page.get_text.return_value = {"blocks": [{"type": 0, "bbox": [0, 0, 10, 10], "lines": [{"spans": [
+            {"text": "3.52 × 10", "flags": 0}, {"text": "6", "flags": 1}, {"text": " M", "flags": 0},
+            {"text": "−1", "flags": 1}, {"text": " (5.0\x060.1)", "flags": 0}]}]}]}
+        self.assertEqual(list(reading_blocks(page))[0][1], "3.52 × 10⁶ M⁻¹ (5.0�0.1)")
+
+    def test_failed_retry_preserves_saved_model_analysis(self):
+        previous = {"model": "original", "fields": {"主要结果": "previous finding"}}
+        self.store.repo.save_analysis(self.paper["id"], "deep", previous)
+        self.chat.side_effect = RuntimeError("offline")
+        status, result = self.fx.json("POST", "/api/papers/reading-paper/deep-analysis",
+                                      {"force": True, "workspace": True})
+        self.assertEqual(status, 200)
+        self.assertIn("warning", result)
+        self.assertEqual(self.store.repo.get_analysis(self.paper["id"], "deep"), previous)
 
     def test_figure_number_and_language_boundaries(self):
         from paperlib.legacy.figure_anchor import extract_figure_identity

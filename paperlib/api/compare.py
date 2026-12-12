@@ -10,13 +10,17 @@
 from __future__ import annotations
 
 from paperlib.legacy import compare_engine
+from paperlib.domain import workstation
 
 MIN_PAPERS = 2
 MAX_PAPERS = 8
 
 
 def templates(ctx):
-    ctx.json(200, {"ok": True, "templates": compare_engine.templates_public()})
+    items = compare_engine.templates_public()
+    if ctx.query("workspace") != "1":
+        items = [item for item in items if item["id"] != "recognition"]
+    ctx.json(200, {"ok": True, "templates": items})
 
 
 def _normalize_ids(raw):
@@ -53,5 +57,8 @@ def run(ctx):
         papers.append(paper)
 
     template = str(body.get("template") or "").strip() or "general"
+    if body.get("workspace") is True:
+        result = workstation.comparison(ctx.services, papers, template, body.get("generate") is True)
+        return ctx.json(200, {"ok": True, "result": result})
     result = compare_engine.run(ctx.services, papers, template)
     ctx.json(200, {"ok": True, "result": result})

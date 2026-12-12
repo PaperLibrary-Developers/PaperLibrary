@@ -97,7 +97,8 @@ def generate(services, paper, row, revision):
         if reason:
             raise ValueError(reason)
         evidence = _mentions(pdf, caption)
-        prompt = json.dumps({"标题": paper.get("title"), "图注": caption, "正文引用": evidence}, ensure_ascii=False)
+        quotes = [{"页码": item["page"], "原句": item["snippet"]} for item in evidence]
+        prompt = json.dumps({"标题": paper.get("title"), "图注": caption, "正文引用": quotes}, ensure_ascii=False)
         image_url = _image_url(image)
         if file_stamp(image[0]) != image:
             raise ValueError("裁图已更新，请刷新预览。")

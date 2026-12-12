@@ -208,6 +208,13 @@ async function mount (container, options) {
     }
   }
 
+  let sourceMarker
+  function paintSource (page) {
+    if (state.destroyed || sourceMarker?.page !== page) return
+    const node = state.pdfViewer.getPageView(page - 1)?.div
+    if (node && !node.contains(sourceMarker.el)) node.append(sourceMarker.el)
+  }
+
   function goToPage (pageNumber) {
     try {
       if (state.destroyed || state.tornDown) return
@@ -437,6 +444,7 @@ async function mount (container, options) {
       scrollPagePointIntoView(viewer, ui.scroll, prior.page, prior.y, VIEW_ANCHOR, 'instant')
     }
     hideStatus()
+    opts.onPagesReady?.()
     annot.paintAllAnnotations()
     try {
       const active = document.activeElement
@@ -488,7 +496,7 @@ async function mount (container, options) {
         pagesinit: onPagesInit,
         pagechanging: onPageChanging,
         scalechanging: onScaleChanging,
-        pagerendered: annot.onPageRendered,
+        pagerendered: event => { annot.onPageRendered(event); paintSource(event.pageNumber) },
         updatefindmatchescount: search.onMatchesCount,
         updatefindcontrolstate: search.onFindControlState
       }
@@ -510,6 +518,22 @@ async function mount (container, options) {
       startRegionSelect: capture.startRegionSelect,
       cancelRegionSelect: capture.cancelRegionSelect,
       goToPage: goToPage,
+      goToSource: ({ page, y, rect }) => {
+        if (state.destroyed || !page) return
+        jumpToPage(page)
+        sourceMarker?.el.remove()
+        sourceMarker = null
+        if (Number.isFinite(y)) scrollPagePointIntoView(state.pdfViewer, ui.scroll, page, y, 0.72, 'instant')
+        if (!Array.isArray(rect) || rect.length !== 4) return
+        const [left, top, right, bottom] = rect
+        scrollPagePointIntoView(state.pdfViewer, ui.scroll, page, top, 0.28, 'instant')
+        const marker = document.createElement('div')
+        marker.className = 'rd-marker'
+        Object.assign(marker.style, { left: left * 100 + '%', top: top * 100 + '%',
+          width: (right - left) * 100 + '%', height: (bottom - top) * 100 + '%' })
+        sourceMarker = { page, el: marker }
+        paintSource(page)
+      },
       /* 记住「页码 + 页内位置」：只存页码的话，换源或换标签页后只会回到那一页的顶部。
          锚点与 onPagesInit 的恢复用同一个 viewportFraction，来回切换不会漂。 */
       getViewState: () => {

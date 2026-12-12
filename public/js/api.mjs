@@ -417,6 +417,12 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     /** 某篇文献的图表列表 */
     paperFigures: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/figures', { signal }),
     /** 在本地读取图表及正文锚点；只有 readFigure 会向模型发送图像。 */
+    deskFigures: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/figures?workspace=1', { signal }),
+    generateDeskAnalysis: (id, force) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/deep-analysis',
+      { body: { workspace: true, force } }),
+    deskAnalysis: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/deep-analysis?workspace=1', { signal }),
+    deskCompare: (paperIds, template, generate = false, signal) => request('POST', '/api/compare',
+      { signal, body: { paperIds, template, workspace: true, generate } }),
     figureReading: (id, figure, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/figures/' + encodeURIComponent(figure) + '/reading', { signal }),
     readFigure: (id, figure, revision) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/figures/' + encodeURIComponent(figure) + '/reading', { body: { revision } }),
     extractFigures: (id, options) => request('POST',
@@ -424,7 +430,7 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
       { body: { force: !!(options && options.force) } }),
 
     /** 横向对比模板（≥4 套；无 Key 时也能列出） */
-    compareTemplates: () => request('GET', '/api/compare/templates'),
+    compareTemplates: (workspace = false) => request('GET', '/api/compare/templates' + (workspace ? '?workspace=1' : '')),
     /** 横向对比：paperIds 2-8 条 + 模板 id */
     compareRun: (paperIds, template) => request('POST', '/api/compare',
       { body: { paperIds: paperIds || [], template: template || '' } }),

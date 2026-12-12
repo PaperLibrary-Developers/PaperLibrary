@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 
 from paperlib.api.paper_scope import require_paper
@@ -163,11 +164,16 @@ def paper_figures(ctx):
         return
     data_dir = ctx.services.db.data_dir
     rows = ctx.services.db.repo.list_figures(paper.get("id")) or []
-    ctx.json(200, {
-        "ok": True,
-        "paperId": paper.get("id"),
-        "figures": [figure_item(row, data_dir) for row in rows],
-    })
+    items = [figure_item(row, data_dir) for row in rows]
+    if ctx.query("workspace") == "1":
+        for item, row in zip(items, rows):
+            try:
+                loc = json.loads(row.get("pdf_location") or "{}")
+                if isinstance(loc, dict) and loc.get("page"):
+                    item["location"] = loc
+            except (ValueError, TypeError):
+                pass
+    ctx.json(200, {"ok": True, "paperId": paper["id"], "figures": items})
 
 
 def reading(ctx):

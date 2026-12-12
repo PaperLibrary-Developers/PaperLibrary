@@ -10,7 +10,8 @@
 from __future__ import annotations
 
 from paperlib.api.paper_scope import require_paper
-from paperlib.legacy import deep_analysis
+from paperlib.legacy import compare_engine, deep_analysis
+from paperlib.domain import workstation
 from paperlib.domain.figure_reading import with_saved_readings
 
 KIND = "deep"
@@ -21,6 +22,8 @@ def get_analysis(ctx):
     if not paper:
         return
     payload = ctx.services.db.repo.get_analysis(paper.get("id"), KIND)
+    if ctx.query("workspace") == "1":
+        return ctx.json(200, {"ok": True, **workstation.deep_preview(ctx.services.db, paper, payload)})
     ctx.json(200, {"ok": True, "analysis": payload})
 
 
@@ -51,10 +54,21 @@ def run_analysis(ctx):
     except Exception:  # noqa: BLE001
         full_text = ""
 
+    if body.get("workspace") is True and full_text and compare_engine.llm_ready(services.llm):
+        full_text = workstation.model_text(store, paper, full_text)
     analysis = deep_analysis.run(services, paper, with_saved_readings(store, paper, figures), full_text)
+    # A transient model failure must not erase an earlier successful report.
+    if analysis["model"] == "local-heuristic":
+        previous = store.repo.get_analysis(paper_id, KIND)
+        if previous and previous.get("model") != "local-heuristic":
+            return ctx.json(200, {"ok": True, "analysis": previous, "saved": True,
+                                  "warning": "本次未获得模型分析，已保留原报告。"})
     saved = True
     try:
-        store.repo.save_analysis(paper_id, KIND, analysis)
+        with store.paper_writes():
+            if not store.find_paper(paper_id):
+                return ctx.fail(404, "文献已被移除")
+            store.repo.save_analysis(paper_id, KIND, analysis)
     except Exception as exc:  # noqa: BLE001 - 落库失败仍返回结果（前端能看）
         saved = False
         print("[deep] 分析结果落库失败：%s" % exc)

@@ -100,6 +100,29 @@ def _split_sentences(text: str):
     return sentences
 
 
+_SUPERSCRIPTS = str.maketrans("0123456789-−+", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻⁺")
+_MISSING = re.compile(r"[\x00-\x08\x0b-\x1f\ufffd]")
+
+
+def reading_blocks(page):
+    """Preserve explicit superscript digits. A missing glyph is never guessed."""
+    flags = fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES
+    for block in page.get_text("dict", flags=flags)["blocks"]:
+        if block["type"] != 0:
+            continue
+        lines = []
+        for line in block["lines"]:
+            spans = []
+            for span in line["spans"]:
+                value = _MISSING.sub("�", span["text"])
+                if span["flags"] & fitz.TEXT_FONT_SUPERSCRIPT:
+                    value = value.translate(_SUPERSCRIPTS)
+                spans.append(value)
+            lines.append("".join(spans).strip())
+        text = re.sub(r"(?<=[a-z])(?:-|\u00ad)\n(?=[a-z])", "", "\n".join(lines))
+        yield block["bbox"], normalize_academic_text(re.sub(r"\s+", " ", text)).strip()
+
+
 def find_figure_mentions_in_paper(pdf_path: str, caption: str, figure_type: str = "",
                                   max_mentions: int = MAX_MENTIONS) -> list:
     """在全文中检索讨论该图表的段落：返回 [{'page','snippet','match'}, ...]。"""
@@ -122,15 +145,13 @@ def find_figure_mentions_in_paper(pdf_path: str, caption: str, figure_type: str 
         for page_idx in range(len(doc)):
             # Keep columns and captions in separate PDF text blocks. Joining
             # the whole page can turn a caption into the end of a body sentence.
+            page = doc[page_idx]
             sentences = []
-            for block in doc[page_idx].get_text("blocks"):
-                if block[6] != 0:
-                    continue
-                clean = normalize_academic_text(re.sub(r"\s+", " ", block[4])).strip()
+            for bounds, clean in reading_blocks(page):
                 if re.match(r"^(?:Fig(?:ure)?\.?|Scheme|Chart|Table|图|表)\s*S?\d+[a-z]?\s*[.:：]", clean, re.I):
                     continue
-                sentences.extend(_split_sentences(clean))
-            for sentence in sentences:
+                sentences.extend((sentence, bounds) for sentence in _split_sentences(clean))
+            for sentence, bounds in sentences:
                 stripped = sentence.strip()
                 if len(stripped) < 15:
                     continue
@@ -147,8 +168,13 @@ def find_figure_mentions_in_paper(pdf_path: str, caption: str, figure_type: str 
                 if key in seen:
                     continue
                 seen.add(key)
+                rect = fitz.Rect(bounds)
+                # Prefer the line with the actual panel reference over a full-column highlight.
+                hits = page.search_for(match.group(), clip=rect + (-1, -1, 1, 1))
+                box = (hits[0] if hits else rect) * page.rotation_matrix
                 mentions.append({
                     "page": page_idx + 1,
+                    "rect": [round(v / d, 5) for v, d in zip(box, (page.rect.width, page.rect.height) * 2)],
                     "snippet": ctx[:SNIPPET_CHARS] + ("…" if len(ctx) > SNIPPET_CHARS else ""),
                     "match": match.group(0),
                 })

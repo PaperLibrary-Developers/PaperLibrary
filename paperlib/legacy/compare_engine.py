@@ -73,6 +73,20 @@ TEMPLATES = [
         ],
     },
     {
+        "id": "recognition",
+        "name": "主客体识别",
+        "desc": "比较主体、客体、结合条件与实验证据",
+        "fields": [
+            {"key": "host", "label": "主体", "hint": "主体结构、取代基与电荷"},
+            {"key": "guest", "label": "客体", "hint": "具体客体及竞争物种"},
+            {"key": "medium", "label": "介质与条件", "hint": "溶剂、pH、温度与离子强度"},
+            {"key": "stoichiometry", "label": "结合比例", "hint": "主客体计量比与测定依据"},
+            {"key": "affinity", "label": "结合常数", "hint": "原始 Ka 或 Kd 数值、单位、条件和测定方法，不能用检出限代替"},
+            {"key": "characterization", "label": "表征证据", "hint": "谱学、量热或结构证据"},
+            {"key": "selectivity", "label": "选择性", "hint": "竞争实验、选择系数与对照"},
+        ],
+    },
+    {
         "id": "general",
         "name": "通用对比",
         "desc": "研究问题、方法、结论、贡献 —— 不限定领域时的兜底模板",
@@ -88,6 +102,11 @@ TEMPLATES = [
 
 # 每个维度的学术线索（离线抽取用；命中越多越优先，含数值额外加分）
 CUES = {
+    "host": [r"\bcucurbit|\bcyclodextrin|\bcalixarene|\bpillar\[|\bmacrocycl|\bhost molecule|\bcage\b|大环|主体|葫芦脲"],
+    "guest": [r"\bguest(?:s| molecule)?\b|\bencapsulat|客体|包结"],
+    "medium": [r"\baqueous\b|\bsolvent|\bbuffer\b|\bD2O\b|\bpH\s*[=~]?\s*\d|水溶液|缓冲液"],
+    "stoichiometry": [r"\b[12]\s*[:∶]\s*[12]\b|\bstoichiometr|\bJob[’']?s plot|计量比|结合比"],
+    "affinity": [r"\b(?:binding|association|dissociation|stability) constants?\b|\bK[ad]\s*[=≈]|结合常数|解离常数"],
     "substrate": [r"\bsubstrate", r"\bsubstrates\b", r"\bstarting material", r"\b底物", r"\b原料"],
     "reaction": [r"\bcoupling\b", r"\bhydro(?:genation|formylation|boration)\b", r"\bcycli[sz]ation\b",
                  r"\boxidation\b", r"\breduction\b", r"\bpolymeri[sz]ation\b", r"\bphotocatal", r"\b反应"],
@@ -247,7 +266,7 @@ def _parse_json_object(raw):
 
 def build_llm_prompt(paper, fields, blob):
     lines = ["请只依据下面这篇论文的内容，按 JSON 抽取以下维度。",
-             "规则：数值照抄原文（含单位）；原文没写就写「未提及」；不要编造。",
+             "规则：保留数值、上下标和单位。包含缺字符号 � 的数值不作推断，标记「需核对 PDF」。原文没写就写「未提及」。",
              "输出形如 {" + ", ".join('"%s": "..."' % f["key"] for f in fields) + "} 的 JSON 对象。",
              "", "# 维度"]
     for field in fields:
