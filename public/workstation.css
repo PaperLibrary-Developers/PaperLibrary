@@ -448,3 +448,20 @@ html[data-skin="glass"] .rd-result[aria-pressed=true] .rd-check { color: var(--g
 .rd-zoom .rd-icon { pointer-events:none }
 .rd .rd-entry .rd-thumb:focus-visible { outline-offset:-2px }
 .rd-inspect.rd-figure-aside:has(.rd-flow) { scrollbar-gutter:auto }
+
+.rd-progress { width:100%; height:5px; accent-color:var(--accent) }
+.rd-inspect>section>.rd-muted,.rd-inspect>section :is(h3,summary) { margin:12px 0 }
+.rd-inspect>section summary { color:var(--tint); cursor:pointer; font-size:13px }
+.rd-inspect .rd-related { max-height:none }
+.rd-related button { min-width:0; overflow-wrap:anywhere }
+.rd.rd-proof .rd-split { grid-template-columns:minmax(0,1fr) }
+.rd-proof :is(.rd-sidebar,.rd-left,.rd-right,.rd-inspect,.rd-right-toggle,.rd-brand .rd-btn:last-child,.rd-controls .rd-btn[title="专注模式"]) { display:none }
+.rd.rd-proof .rd-body>.rd-panes,.rd.rd-proof .rd-body:has(>.rd-pdf) {
+ display:grid; position:relative; grid-template-columns:var(--pdf-width) minmax(0,1fr); gap:12px; grid-template-rows:minmax(0,1fr)
+}
+.rd-proof .rd-pdf { position:relative; min-width:0; border:1px solid var(--hair); border-radius:18px; overflow:hidden; box-shadow:var(--shadow-1) }
+.rd-proof .rd-proof-grip { left:var(--pdf-width); width:12px }
+@media(max-width:800px) {
+ .rd.rd-proof .rd-body>.rd-panes,.rd.rd-proof .rd-body:has(>.rd-pdf) { grid-template-columns:1fr; grid-template-rows:minmax(0,1.45fr) minmax(0,1fr) }
+ .rd-proof-grip { display:none }
+}

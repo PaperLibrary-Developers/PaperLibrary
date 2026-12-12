@@ -11,7 +11,7 @@ import pymupdf
 
 from paperlib.domain.figure_reading import file_stamp, with_saved_readings
 from paperlib.legacy import compare_engine as compare, deep_local
-from paperlib.legacy.figure_anchor import _split_sentences, reading_blocks
+from paperlib.legacy.figure_anchor import _split_sentences, reading_blocks, extract_figure_identity
 from paperlib.util import now_iso
 
 _LOCKS = [threading.Lock() for _ in range(32)]
@@ -107,6 +107,21 @@ def deep_preview(store, paper, saved):
     sentences = excerpts(store, paper)
     sources = select_sources(sentences, _TOPICS)
     figures = store.repo.list_figures(paper["id"])
+    identities = {}
+    for row in figures:
+        try:
+            number = json.loads(row.get("pdf_location") or "{}").get("number")
+        except (AttributeError, ValueError, TypeError):
+            number = ""
+        identity = extract_figure_identity(number or row.get("caption") or "")
+        if identity:
+            identities[row["id"]] = identity
+    # Do not mutate the shared PDF sentence cache.
+    sources = {name: {**item, "figureIds": [
+        fid for fid, identity in identities.items()
+        if any(identity["num"].lower() in (identity["base_num"].lower(), (identity["base_num"] + match[1]).lower())
+               for match in identity["pattern"].finditer(item["snippet"]))
+    ]} for name, item in sources.items()}
     analysis = saved or deep_local.analyze_local(paper, figures, store.get_text(paper["id"]) or "")
     if not saved:
         analysis.update(model="local-heuristic", paperId=paper["id"])

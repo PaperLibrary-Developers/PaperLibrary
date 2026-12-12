@@ -2,6 +2,7 @@ import { h, toast } from '../../util.mjs'
 import { api } from '../../api.mjs'
 import { renderMathInText } from '../../markdown.mjs'
 import { btn, tool, busy, muted, heading, job, setup, copy, save } from './ui.mjs'
+import { imageUrl, label as figureLabel } from './editor.mjs'
 import { passage } from './figures.mjs'
 import { reader } from './reader.mjs'
 
@@ -20,6 +21,7 @@ export async function analysis (ctx) {
   const center = h('div.rd-center.rd-analysis')
   const aside = h('aside.rd-inspect')
   const pdf = reader(center, ctx)
+  const progress = h('progress.rd-progress', { max: 100, value: 0, 'aria-label': '研读进度' })
   const report = h('article.rd-report')
   const actions = h('div.rd-line')
   center.append(heading(paper, actions), report)
@@ -57,7 +59,7 @@ export async function analysis (ctx) {
         h('p', data.oneLine))
     if (local && /调用失败/.test(data.fields['分析模式'] || '')) lead.append(muted(data.fields['分析模式']))
     report.replaceChildren(lead)
-    outline.replaceChildren(h('div.rd-outline-head', h('h3', '分析目录')))
+    outline.replaceChildren(h('div.rd-outline-head', h('h3', '分析目录'), progress))
     const links = []
     chapters.forEach(([name, keys], i) => {
       const part = h('section.rd-chapter', h('h3', h('span', '0' + (i + 1)), name))
@@ -75,8 +77,10 @@ export async function analysis (ctx) {
         const src = preview.sources[k]
         const value = fieldValue(k)
         if (!meaningful(value)) continue
+        const inference = ['推断局限', '证据判断', '评分理由', '开放问题'].includes(k)
         const field = h('div.rd-field', h('div.rd-line', h('h4', local && k === '证据判断' ? '可用材料' : k),
-          src?.page ? btn((local ? '' : '相关原句 · ') + '第 ' + src.page + ' 页', () => pdf.open(paper, src), 'jump', '.rd-link') : null),
+          src?.page ? btn((local ? '原文摘录 · ' : '相关原句 · ') + '第 ' + src.page + ' 页', () => pdf.open(paper, src), 'jump', '.rd-link') : null),
+        !local ? muted(inference ? '模型推断 · 请核对原文' : '模型整理') : null,
         String(value).includes('�') ? h('div.rd-caution', '原文有缺字，请核对 PDF') : null,
         h('div', { html: renderMathInText(String(value).replaceAll('�', '〔缺字〕')) }))
         if (k === '原文摘要') part.append(h('details', h('summary', '展开原文摘要'), field))
@@ -100,34 +104,67 @@ export async function analysis (ctx) {
       ctx.view.chapter = chapter = i
       ctx.save()
       links.forEach((link, j) => link.setAttribute('aria-pressed', String(j === i)))
-      const related = Object.entries(preview.sources).sort(([a], [b]) =>
-        Number(chapters[i][1].includes(b)) - Number(chapters[i][1].includes(a)))
-      const figs = gallery.figures.filter(f => f.hasImage && f.caption)
-      aside.replaceChildren()
-      if (figs.length) {
-        const strip = h('div.rd-related')
-        const info = h('div.rd-line', h('h3', '文中图表'), muted('点击解读 · ' + figs.length))
-        for (const f of figs) {
-          strip.append(h('button', { type: 'button', title: f.caption, onclick: () => {
-            ctx.selectFigure(String(f.id)); ctx.switchTo(paper.id, 'figures')
-          } }, h('img', { loading: 'lazy', src: api.figureImageUrl(f.id), alt: '' }),
-          f.caption.match(/^(?:Fig(?:ure)?\.?|Scheme|Chart|Table|图|表)\s*S?\d+/i)?.[0] || '图 ' + f.figIndex))
+      const keys = chapters[i][1]
+      const sources = Object.entries(preview.sources)
+      const relevant = sources.filter(([key]) => keys.includes(key))
+      const other = sources.filter(([key]) => !keys.includes(key))
+      const figures = gallery.figures.filter(f => f.hasImage)
+      const matched = new Set(relevant.flatMap(([, item]) => item.figureIds || []))
+      const tabs = h('div.rd-segments')
+      const evidence = h('section')
+      const galleryView = h('section')
+      function switchPanel (n) {
+        ctx.view.referenceTab = n
+        ctx.save()
+        evidence.hidden = n !== 0
+        galleryView.hidden = n !== 1
+        Array.from(tabs.children).forEach((el, j) => el.setAttribute('aria-pressed', String(j === n)))
+        aside.scrollTop = 0
+      }
+      tabs.append(btn('原文依据', () => switchPanel(0)), btn('图表 ' + figures.length, () => switchPanel(1)))
+      aside.replaceChildren(tabs, h('div.rd-byline', '0' + (i + 1) + ' · ' + chapters[i][0]), evidence, galleryView)
+      function addQuotes (root, entries) {
+        for (const [label, item] of entries) {
+          const block = passage(item, loc => pdf.open(paper, loc))
+          block.querySelector('.rd-line').prepend(h('strong', label))
+          root.append(block)
         }
-        aside.append(info, strip)
       }
-      aside.append(h('div.rd-line', h('h3', '原文线索'), h('span.rd-total', String(related.length))),
-        muted('按主题匹配，点击页码核对原文。'))
-      for (const [label, item] of related) {
-        const block = passage(item, loc => pdf.open(paper, loc))
-        block.querySelector('.rd-line').prepend(h('strong', label))
-        aside.append(block)
+      function addFigures (root, list, title) {
+        if (!list.length) return
+        const strip = h('div.rd-related')
+        for (const f of list) {
+          strip.append(h('button', { type: 'button', title: f.caption, onclick: () => {
+            ctx.switchTo(paper.id, 'figures', String(f.id))
+          } }, h('img', { loading: 'lazy', src: imageUrl(f), alt: '' }), figureLabel(f)))
+        }
+        root.append(h('h3', title), strip)
       }
-      if (!related.length) aside.append(muted('未检索到原句。'))
-      if (!ready) aside.append(setup())
+      evidence.append(muted(relevant.length
+        ? '按本章主题匹配，页码可打开原文核对。相关原句不代表模型逐条引用。'
+        : '未检索到本章直接相关的原句。'))
+      addQuotes(evidence, relevant)
+      const linked = figures.filter(f => matched.has(f.id))
+      addFigures(evidence, linked, '原句提及的图表')
+      addFigures(galleryView, linked, '本章相关')
+      addFigures(galleryView, figures.filter(f => !matched.has(f.id)), linked.length ? '其他图表' : '文中图表')
+      if (!figures.length) galleryView.append(muted('暂未提取图表。'))
+      if (other.length) {
+        const more = h('details', h('summary', '其他章节的原文线索 · ' + other.length))
+        addQuotes(more, other)
+        evidence.append(more)
+      }
+      if (!ready) evidence.append(setup())
+      switchPanel(ctx.view.referenceTab || 0)
       aside.scrollTop = 0
     }
     report.scrollTop = ctx.view.report || 0
+    function meter () {
+      progress.value = Math.min(100, Math.round(100 * (report.scrollTop + report.clientHeight) / Math.max(1, report.scrollHeight)))
+    }
+    meter()
     report.onscroll = () => {
+      meter()
       ctx.view.report = report.scrollTop
       ctx.save()
       const i = nodes.findLastIndex(n => n.offsetTop <= report.scrollTop + 65)

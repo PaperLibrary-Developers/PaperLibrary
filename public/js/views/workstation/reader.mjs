@@ -1,5 +1,6 @@
 import { h, toast } from '../../util.mjs'
 import { api } from '../../api.mjs'
+import { separator } from './layout.mjs'
 import { editCrop } from './editor.mjs'
 import { mount } from '../../pdfviewer.mjs'
 import { annotationSession } from '../detail/attachments.mjs'
@@ -8,7 +9,8 @@ import { btn, tool, modal, busy, muted, problem } from './ui.mjs'
 // The same original-PDF annotation queue is shared with the detail reader.
 export function reader (parent, ctx) {
   const { signal, positions } = ctx
-  let controller, viewer, panel, target, active
+  let controller, viewer, panel, target, active, grip
+  const alongside = parent.matches('.rd-analysis,.rd-comparison')
   function close () {
     if (viewer?.ok && panel.isConnected) {
       positions[active.id] = viewer.getViewState()
@@ -16,6 +18,8 @@ export function reader (parent, ctx) {
     }
     controller?.abort()
     panel?.remove()
+    grip?.remove()
+    if (alongside) ctx.root.classList.remove('rd-proof')
     viewer = panel = controller = null
   }
   signal.addEventListener('abort', close, { once: true })
@@ -36,7 +40,23 @@ export function reader (parent, ctx) {
     panel = h('section.rd-pdf',
       h('div.rd-line.rd-pdf-head', btn('返回', close, 'back'), h('strong', { text: paper.title, title: paper.title }), crop, select),
       host)
-    parent.append(panel)
+    if (alongside) {
+      const grid = parent.parentElement
+      const settings = ctx.state.layouts[ctx.root.dataset.mode]
+      const width = () => Math.max(330, Math.min(grid.clientWidth - 380, settings.proof || grid.clientWidth * .52))
+      function resize () { grid.style.setProperty('--pdf-width', width() + 'px') }
+      grip = separator('原文宽度', width, n => {
+        settings.proof = Math.max(330, Math.min(grid.clientWidth - 380, n))
+        resize()
+        ctx.save()
+      }, () => { delete settings.proof; resize(); ctx.save() })
+      grip.classList.add('rd-proof-grip')
+      ctx.root.classList.remove('rd-focus', 'rd-open')
+      ctx.root.classList.add('rd-proof')
+      grid.prepend(panel, grip)
+      resize()
+      window.addEventListener('resize', resize, { signal: scope })
+    } else parent.append(panel)
     const session = annotationSession(paper, () => scope.aborted, toast)
     const annotations = await session.loadPdfAnnotations({ file: '' }, scope)
     if (scope.aborted) return
@@ -51,14 +71,18 @@ export function reader (parent, ctx) {
         : regionQuestion(paper, url, info.page, scope),
       onPagesReady: () => {
         ready = true
-        if (!scope.aborted && target) viewer?.goToSource?.(target)
+        if (!scope.aborted && target && !('preset' in target)) viewer?.goToSource?.(target)
       }
     })
     if (scope.aborted) return
     if (!result.ok) { host.replaceChildren(problem(new Error(result.reason || '原文不可用'))); return }
     viewer = result
     select.disabled = crop.disabled = false
-    if (ready && target) viewer.goToSource(target)
+    if (ready && target && !('preset' in target)) viewer.goToSource(target)
+    window.addEventListener('pagehide', () => {
+      positions[paper.id] = result.getViewState()
+      ctx.save()
+    }, { signal: scope })
     if (recrop) viewer.startRegionSelect('crop')
   }
   return { open, close }

@@ -21,7 +21,7 @@ class DeskBrowser(unittest.TestCase):
             with pymupdf.open() as doc:
                 for n in range(1, 8):
                     page = doc.new_page()
-                    page.insert_text((45, 90), f"We measured the signal at {index + n} nm in Fig. {n}.")
+                    page.insert_text((45, 90), f"We report the challenging signal at {index + n} nm in Fig. {n}.")
                 doc.save(db.papers_dir / (pid + ".pdf"))
             file = self.fx.data_dir / "images" / (pid + ".png")
             file.parent.mkdir(exist_ok=True)
@@ -102,3 +102,24 @@ class DeskBrowser(unittest.TestCase):
         self.expect(p.locator(".rd-thumb")).to_have_count(1)
         self.click("紧凑")
         self.expect(p.locator(".rd-thumb img")).to_be_hidden()
+
+    def test_report_evidence_and_pdf_kept_together(self):
+        p = self.p
+        self.click("深度分析")
+        self.expect(p.locator(".rd-inspect")).to_contain_text("原句提及的图表")
+        p.locator(".rd-report .rd-link").first.click()
+        self.expect(p.locator(".rd-marker")).to_be_visible()
+        pdf = p.locator(".rd-pdf").bounding_box()
+        report = p.locator(".rd-report").bounding_box()
+        self.assertLess(pdf["x"] + pdf["width"], report["x"])
+        p.locator(".rd-proof-grip").press("ArrowLeft")
+        self.assertLess(p.locator(".rd-pdf").bounding_box()["width"], pdf["width"])
+        self.click("返回")
+        self.expect(p.locator(".rd-sidebar")).to_be_visible()
+        p.locator(".rd-chapter-btn").nth(2).click()
+        self.expect(p.locator(".rd-inspect .rd-byline")).to_contain_text("结果与证据")
+        self.click("图表 2")
+        p.locator(".rd-related button:visible").first.click()
+        self.expect(p.locator(".rd-canvas")).to_be_visible()
+        self.click("深度分析")
+        self.expect(p.locator(".rd-inspect .rd-byline")).to_contain_text("结果与证据")
