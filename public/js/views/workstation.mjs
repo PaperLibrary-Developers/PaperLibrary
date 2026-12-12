@@ -1,10 +1,11 @@
 import { h, debounce, toast } from '../util.mjs'
 import { api } from '../api.mjs'
+import { home, projectDialog } from './workstation/home.mjs'
 import { session } from './workstation/session.mjs'
 import { layout } from './workstation/layout.mjs'
 import { paperTabs } from './workstation/tabs.mjs'
 import { go, getState, savePrefs } from '../shell/app-api.mjs'
-import { btn, tool, icon, modal, short, tag, busy, muted, problem } from './workstation/ui.mjs'
+import { btn, tool, icon, modal, short, busy, muted, problem } from './workstation/ui.mjs'
 import { figures } from './workstation/figures.mjs'
 import { analysis } from './workstation/analysis.mjs'
 import { compare } from './workstation/compare.mjs'
@@ -16,19 +17,38 @@ const modes = {
 }
 
 export async function workstationHandler ({ outlet, params, routeParams, path, signal }) {
-  const desk = session(signal)
+  let catalog
+  try { catalog = await api.deskProjects(signal) } catch (err) {
+    if (signal.aborted) return
+    outlet.replaceChildren(problem(err, () => workstationHandler({ outlet, params, routeParams, path, signal })))
+    return
+  }
+  if (signal.aborted) return
+  let projects = catalog.projects
+  const desk = session(signal, catalog.library)
   const { state, save } = desk
-  let last = state.last || {}
+  let project = projects.find(item => item.id === params.get('project'))
+  if (params.has('project') && !project) toast('未找到该工作区', 'warn')
+  const snapshot = project?.snapshot
+  if (snapshot) {
+    for (const key of ['views', 'positions', 'selected']) {
+      for (const id of snapshot.ids) delete state[key][id]
+      Object.assign(state[key], structuredClone(snapshot[key]))
+    }
+    state.layouts = structuredClone(snapshot.layouts)
+    state.compare = structuredClone(snapshot.compare)
+  }
+  if (!project) project = projects.find(item => item.id === params.get('workspace'))
   const input = params.get('ids') || routeParams.id || params.get('paperId') || params.get('id') || ''
-  const ids = [...new Set(input.split(',').map(x => x.trim()).filter(Boolean))].slice(0, 8)
-  const requested = path.startsWith('/deep') ? 'deep' : path === '/compare' ? 'compare' : params.get('tab')
+  const ids = snapshot?.ids || [...new Set(input.split(',').map(x => x.trim()).filter(Boolean))].slice(0, 8)
+  const requested = snapshot?.tab || (path.startsWith('/deep') ? 'deep' : path === '/compare' ? 'compare' : params.get('tab'))
   let tab = Object.hasOwn(modes, requested) ? requested : 'figures'
-  let current = ids.includes(params.get('active')) ? params.get('active') : ids[0]
+  let current = snapshot?.active || (ids.includes(params.get('active')) ? params.get('active') : ids[0])
   let papers = []
   const { positions, selected } = state
   if (current && params.get('figure')) selected[current] = params.get('figure')
   if (current && Number(params.get('pdfPage')) > 0 && positions[current]?.page !== Number(params.get('pdfPage'))) positions[current] = { page: Number(params.get('pdfPage')) }
-  let template = params.get('template') || state.template || 'general'
+  let template = snapshot?.template || params.get('template') || state.template || 'general'
   let scope
   const tabs = h('nav.rd-tabs', { 'aria-label': '工作站工具' })
   const sidebar = h('aside.rd-sidebar')
@@ -46,12 +66,23 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
   sidebar.append(outline)
   const frame = layout(root, sidebar, body, save, signal)
   brand.append(frame.left)
-  controls.append(detail, frame.right, frame.focus,
+  const saveProject = tool('保存工作区', () => {
+    scope.signal.dispatchEvent(new Event('snapshot'))
+    projectDialog(scope.signal, project, 'save', desk.snapshot(papers, tab, current, template), records => {
+      projects = records
+      project = records[0]
+      persist()
+    })
+  }, 'save')
+  saveProject.append(h('span.rd-save-label', '保存工作区'))
+  saveProject.classList.add('rd-save-project')
+  const start = tool('工作站首页', () => go('workstation', { tab }), 'matrix')
+  controls.append(start, saveProject, detail, frame.right, frame.focus,
     tool('切换明暗主题', () => savePrefs({ theme: getState().prefs.theme === 'night' ? 'paper' : 'night' }, { silent: true }), 'sun'))
   window.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+    if (current && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !document.querySelector('dialog[open]')) {
       e.preventDefault()
-      showPicker()
+      saveProject.click()
     }
   }, { signal })
   signal.addEventListener('abort', () => scope?.abort(), { once: true })
@@ -59,19 +90,24 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
   function persist () {
     const values = { ids: papers.map(p => p.id).join(','), tab }
     if (current) values.active = current
+    if (project && current) values.workspace = project.id
     if (selected[current]) values.figure = selected[current]
-    if (positions[current]?.page) values.pdfPage = positions[current].page
     if (tab === 'compare') values.template = template
     if (current) history.replaceState(history.state, '', '#/workstation?' + new URLSearchParams(values))
     else history.replaceState(history.state, '', '#/workstation?tab=' + tab)
     if (current) {
-      state.last = last = { ...values, title: papers.find(p => p.id === current)?.title }
+      state.last = { ...values, title: project?.name || papers.find(p => p.id === current)?.title }
+      const title = tab === 'compare' ? papers.map(p => p.title).join(' / ') : papers.find(p => p.id === current)?.title
+      desk.visit({ ...values, title, subtitle: tab === 'compare' ? papers.length + ' 篇文献' : '' })
       state.template = template
       save()
     }
   }
   function switchTo (id, mode = tab, figureId) {
-    if (figureId) selected[id] = figureId
+    if (figureId) {
+      selected[id] = figureId
+      if (state.views[id]?.readers) delete state.views[id].readers.figures
+    }
     current = id
     tab = mode
     root.classList.remove('rd-open')
@@ -90,10 +126,11 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
     }, id => {
       const i = papers.findIndex(p => p.id === id)
       papers = papers.filter(p => p.id !== id)
-      if (!papers.length) { last = {}; delete state.last; save() }
+      if (!papers.length) { project = null; delete state.last; save() }
       switchTo(current === id ? (papers[i] || papers.at(-1))?.id : current)
     }, reorder, showPicker)
-    detail.hidden = !current
+    detail.hidden = start.hidden = saveProject.hidden = !current
+    saveProject.title = (project ? '保存工作区 · ' + project.name : '保存工作区') + ' (Ctrl+S)'
   }
   function draw () {
     if (signal.aborted) return
@@ -109,19 +146,26 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
     frame.apply(tab, state.layouts[tab] ||= {}, !papers.length)
     if (!papers.length) {
       root.classList.add('rd-start')
-      const resume = last.ids
-        ? btn('继续阅读  ·  ' + last.title, () => { const { title, ...target } = last; go('workstation', target) }, 'book', '.rd-resume')
-        : null
-      body.append(h('div.rd-landing', h('div.rd-welcome', icon(modes[tab][1], 26),
-        h('h2', tab === 'compare' ? '选择要对比的文献' : '从一篇文献开始'), resume,
-        picker(local, []))))
+      home({ body, state, projects, tab, picker: picker(local, []), signal: local, changed: records => {
+        projects = records
+        if (state.last?.workspace) {
+          const saved = projects.find(p => p.id === state.last.workspace)
+          if (saved) state.last.title = saved.name
+          else delete state.last
+          save()
+        }
+        draw()
+      } })
       return
     }
     root.classList.remove('rd-start')
     const paper = papers.find(p => p.id === current)
     const view = state.views[current] ||= {}
     const ctx = { signal: local, paper, papers, positions, body, outline, switchTo, showPicker, view, save,
-      root, state, reorder, focus: () => frame.focus.click(),
+      visit: subtitle => {
+        if (!local.aborted) desk.visit({ ...state.last, title: tab === 'compare' ? papers.map(p => p.title).join(' / ') : paper.title, subtitle })
+      },
+      mode: tab, root, state, reorder, focus: () => frame.focus.click(),
       figure: selected[current], template, hideRail: () => root.classList.remove('rd-open'),
       selectFigure: id => { selected[current] = id; persist() },
       setTemplate: t => { template = t; persist() } }

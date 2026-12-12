@@ -148,6 +148,12 @@ class FigureReadingTest(unittest.TestCase):
         self.assertEqual(extract(), [])
         self.chat.assert_not_called()
 
+    def test_manual_panel_only_uses_matching_mentions(self):
+        from paperlib.legacy.figure_anchor import find_figure_mentions_in_paper
+        path = str(self.store.papers_dir / "sample.pdf")
+        self.assertEqual(find_figure_mentions_in_paper(path, "Fig. 3a")[0]["page"], 2)
+        self.assertFalse(find_figure_mentions_in_paper(path, "Fig. 3c"))
+
     def test_crop_edits_retain_id_and_protect_private_notes(self):
         url = "/api/papers/reading-paper/figures"
         def post(**data):
@@ -331,6 +337,24 @@ class FigureReadingTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual([c["mode"] for c in payload["result"]["columns"]], ["generated", "local"])
         self.assertEqual(self.chat.call_count, 1)
+
+    def test_named_workspaces_validate_and_do_not_delete_papers(self):
+        path = "/api/workstation/projects"
+        def post(**data):
+            return self.fx.json("POST", path, data)
+        snapshot = dict(ids=["reading-paper"], active="reading-paper", tab="figures", template="general",
+                        views={}, selected={}, positions={}, layouts={}, compare={})
+        self.assertEqual(post(action="save", name="test", snapshot={})[0], 400)
+        code, data = post(action="save", name="sample", snapshot=snapshot)
+        self.assertEqual(code, 200)
+        p = data["projects"][0]
+        self.assertEqual(self.fx.json("GET", path)[1]["projects"], [p])
+        self.assertEqual(post(action="rename", id=p["id"], revision="older", name="new")[0], 409)
+        updated = post(action="rename", id=p["id"], revision=p["revision"], name="new")[1]["projects"][0]
+        self.assertEqual(updated["snapshot"], snapshot)
+        self.assertEqual(post(action="delete", id=p["id"], revision=updated["revision"])[1]["projects"], [])
+        self.assertTrue(self.store.find_paper("reading-paper"))
+        self.chat.assert_not_called()
 
     def test_summary_of_visible_cells_is_opt_in_and_cached(self):
         self.store.insert_paper({"id": "b", "title": "Second", "notes": "personal",

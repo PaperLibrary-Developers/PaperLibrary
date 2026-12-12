@@ -156,9 +156,14 @@ def find_figure_mentions_in_paper(pdf_path: str, caption: str, figure_type: str 
                 if len(stripped) < 15:
                     continue
                 # 跳过图注自身（避免把图注当正文讨论）
-                if caption and re.sub(r"\s+", " ", caption).strip()[:30].casefold() in stripped.casefold():
+                # A manual crop may supply only a figure label. It must not
+                # suppress every mention, nor pick a different subpanel.
+                head = re.sub(r"\s+", " ", caption or "").strip()[:30]
+                if len(head) > 14 and head.casefold() in stripped.casefold():
                     continue
-                match = pattern.search(stripped)
+                panel = ident["num"][len(ident["base_num"]):].lower()
+                match = next((m for m in pattern.finditer(stripped)
+                              if not panel or m.group(1).lower() == panel), None)
                 if not match:
                     continue
                 ctx = stripped

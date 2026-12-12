@@ -110,6 +110,7 @@ export async function figures (ctx) {
     pdf.close()
     ctx.hideRail()
     ctx.selectFigure(String(f.id))
+    ctx.visit(name(f) + (f.readingStatus === 'saved' ? ' · 已解读' : ''))
     regenerate = null
     viewer?.close()
     rail.querySelectorAll('.rd-thumb').forEach(el => el.setAttribute('aria-pressed', String(el.parentElement.dataset.figure === String(f.id))))
@@ -182,6 +183,7 @@ export async function figures (ctx) {
         : '按高峰价和输出上限粗估 ' + money(data.estimate.peakCny) + '，以账单为准。'
       if (data.reading) {
         update(f, 'saved')
+        ctx.visit(name(f) + ' · 已解读')
         if (data.ready) regenerate = () => {
           const confirm = modal('重新解读', signal)
           confirm.append(h('div.rd-modal-content', h('h2', '重新解读这张图？'),
@@ -234,6 +236,7 @@ export async function figures (ctx) {
   }
   signal.addEventListener('abort', () => body.classList.remove('rd-focused'), { once: true })
   build()
+  pdf.restore()
 }
 
 function conversation (initial, chat, aside, data, estimate, ask) {

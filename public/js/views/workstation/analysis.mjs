@@ -46,6 +46,7 @@ export async function analysis (ctx) {
     '## 原文线索', ...Object.values(preview.sources).map(s => (s.page ? 'p. ' + s.page + '  ' : '') + s.snippet)].join('\n\n')
   function draw () {
     const local = data.model === 'local-heuristic'
+    ctx.visit(saved ? '已保存 · ' + (local ? '本地报告' : data.model) : '研读预览')
     const ready = !!config.ready?.ready
     const run = btn(saved && (!local || !ready) ? '重新分析' : '开始分析', submit, 'deep', '.rd-solid', {
       title: ready ? '将标题、正文节选、图注和已有图表解读发给当前模型' : '在本机生成并保存分析，未配置模型'
@@ -190,4 +191,5 @@ export async function analysis (ctx) {
     }
   }
   draw()
+  pdf.restore()
 }

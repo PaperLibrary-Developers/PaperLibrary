@@ -47,6 +47,7 @@ export async function compare (ctx) {
   if (signal.aborted) return
   const chosen = res.templates.find(t => t.id === ctx.template) || res.templates.find(t => t.id === 'general')
   const template = chosen.id
+  ctx.visit(chosen.name + ' · ' + ids.length + ' 篇文献')
   const prefs = state.compare[template] ||= { exclude: [], hidden: [], widths: {} }
   const paper = c => papers[ids.indexOf(c.paperId)]
   const selector = h('select.rd-select', { 'aria-label': '对比模板', title: chosen.desc,
@@ -200,4 +201,5 @@ export async function compare (ctx) {
     paint()
   }
   load(!!job(key))
+  pdf.restore()
 }

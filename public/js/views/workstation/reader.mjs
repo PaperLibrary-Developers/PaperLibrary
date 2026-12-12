@@ -10,12 +10,14 @@ import { btn, tool, modal, busy, muted, problem } from './ui.mjs'
 export function reader (parent, ctx) {
   const { signal, positions } = ctx
   let controller, viewer, panel, target, active, grip
+  const readers = ctx.view.readers ||= {}
   const alongside = parent.matches('.rd-analysis,.rd-comparison')
   function close () {
     if (viewer?.ok && panel.isConnected) {
       positions[active.id] = viewer.getViewState()
       ctx.save()
     }
+    if (panel && !signal.aborted) { delete readers[ctx.mode]; ctx.save() }
     controller?.abort()
     panel?.remove()
     grip?.remove()
@@ -62,6 +64,12 @@ export function reader (parent, ctx) {
     if (scope.aborted) return
     host.replaceChildren()
     let ready = false
+    function start () {
+      if (scope.aborted || !ready || !viewer) return
+      select.disabled = crop.disabled = false
+      if (target && !('preset' in target)) viewer.goToSource(target)
+      if (recrop) viewer.startRegionSelect('crop')
+    }
     const result = await mount(host, {
       url: api.pdfUrl(paper.id), title: paper.title, signal: scope, initialView: target,
       annotations: annotations.items,
@@ -71,21 +79,26 @@ export function reader (parent, ctx) {
         : regionQuestion(paper, url, info.page, scope),
       onPagesReady: () => {
         ready = true
-        if (!scope.aborted && target && !('preset' in target)) viewer?.goToSource?.(target)
+        start()
       }
     })
     if (scope.aborted) return
     if (!result.ok) { host.replaceChildren(problem(new Error(result.reason || '原文不可用'))); return }
     viewer = result
-    select.disabled = crop.disabled = false
-    if (ready && target && !('preset' in target)) viewer.goToSource(target)
-    window.addEventListener('pagehide', () => {
+    if (!recrop) { readers[ctx.mode] = paper.id; ctx.save() }
+    start()
+    const checkpoint = () => {
       positions[paper.id] = result.getViewState()
       ctx.save()
-    }, { signal: scope })
-    if (recrop) viewer.startRegionSelect('crop')
+    }
+    signal.addEventListener('snapshot', checkpoint, { signal: scope })
+    window.addEventListener('pagehide', checkpoint, { signal: scope })
   }
-  return { open, close }
+  function restore () {
+    const paper = ctx.papers.find(p => p.id === readers[ctx.mode])
+    if (paper?.pdfExists) open(paper)
+  }
+  return { open, close, restore }
 }
 
 function regionQuestion (paper, url, page, signal) {

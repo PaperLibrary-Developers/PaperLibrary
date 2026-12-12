@@ -421,6 +421,8 @@ import { createRequestId, isWebViewHost, requestWebView } from './webview-reques
     generateDeskAnalysis: (id, force) => request('POST', '/api/papers/' + encodeURIComponent(id) + '/deep-analysis',
       { body: { workspace: true, force } }),
     deskAnalysis: (id, signal) => request('GET', '/api/papers/' + encodeURIComponent(id) + '/deep-analysis?workspace=1', { signal }),
+    deskProjects: signal => request('GET', '/api/workstation/projects', { signal }),
+    changeProject: body => request('POST', '/api/workstation/projects', { body }),
     deskSynthesis: (paperIds, template, fields, generate = false) => request('POST', '/api/compare',
       { body: { paperIds, template, fields, workspace: true, synthesis: true, generate } }),
     deskCompare: (paperIds, template, generate = false, signal, generateIds) => request('POST', '/api/compare',
