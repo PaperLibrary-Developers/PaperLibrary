@@ -209,6 +209,10 @@ async function mount (container, options) {
   }
 
   let sourceMarker
+  function clearSourceMarker () {
+    sourceMarker?.el.remove()
+    sourceMarker = null
+  }
   function paintSource (page) {
     if (state.destroyed || sourceMarker?.page !== page) return
     const node = state.pdfViewer.getPageView(page - 1)?.div
@@ -518,11 +522,11 @@ async function mount (container, options) {
       startRegionSelect: capture.startRegionSelect,
       cancelRegionSelect: capture.cancelRegionSelect,
       goToPage: goToPage,
+      clearSourceMarker,
       goToSource: ({ page, y, rect, image }) => {
         if (state.destroyed || !page) return
         jumpToPage(page)
-        sourceMarker?.el.remove()
-        sourceMarker = null
+        clearSourceMarker()
         if (Number.isFinite(y)) scrollPagePointIntoView(state.pdfViewer, ui.scroll, page, y, 0.72, 'instant')
         if (!Array.isArray(rect) || rect.length !== 4) return
         const [left, top, right, bottom] = rect

@@ -327,6 +327,96 @@ class DeskBrowser(unittest.TestCase):
         click("替换后范围")
         expect(p.locator(".rd-sidebar")).to_be_hidden()
 
+    def install_translation(self):
+        paper = self.fx.store.find_paper("alpha")
+        tr = self.fx.services.translator
+        path = tr.pdf_path(paper)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with pymupdf.open() as doc:
+            for n in range(7):
+                doc.new_page().insert_text((50, 70), f"Translation page {n+1}")
+            doc.save(path)
+        tr._write_state("alpha", state="done", outputSource=paper["pdfFile"],
+                        outputRevision=sha256_file(path), outputSourceHash=sha256_file(self.fx.store.original_pdf_path(paper)))
+
+    def test_figure_directory_navigates_current_pdf_with_broken_images(self):
+        p = self.p
+        self.install_translation()
+        self.fx.store.repo.insert_figures("alpha", [
+            {"figIndex": 1, "caption": "Fig. 1. Response", "imagePath": "images/alpha.png",
+             "pdfLocation": {"page": 2, "rect": [.1, .32, .7, .56], "image": True}},
+            {"figIndex": 2, "caption": "Fig. 2. Spectrum", "imagePath": "images/missing.png",
+             "pdfLocation": {"page": 6, "rect": [.1, .48, .8, .7], "image": True}},
+            {"figIndex": 3, "caption": "Fig. 3. Unknown location"}])
+        p.route("**/api/figures/*/image", lambda r: r.fulfill(status=404))
+        p.reload()
+        page = p.get_by_role("textbox", name="当前页码")
+        reader = p.locator(".rd-pdf .lv-pdf-viewer")
+        zoom = reader.locator(".lv-pdf-zoom")
+        selected = p.locator(".rd-thumb[aria-pressed=true]")
+        self.click("在 PDF 中查看")
+        self.expect(page).to_have_value("2")
+        for language in ("原文", "翻译"):
+            if language == "翻译":
+                self.expect(p.locator(".rd-pdf .pdf-lang-btn").last).to_have_attribute("aria-disabled", "false")
+                self.click("翻译")
+                self.expect(reader.locator(".textLayer").filter(has_text="Translation page 2")).to_be_visible()
+            instance = reader.element_handle()
+            reader.get_by_title("放大（最大 300%）").click()
+            scale = zoom.text_content()
+            for number, target in [(2, 6), (1, 2)]:
+                self.click(f"Fig. {number}")
+                self.expect(selected).to_contain_text(f"Fig. {number}")
+                self.expect(page).to_have_value(str(target))
+                self.expect(reader.locator(f".page[data-page-number='{target}'] .rd-marker")).to_be_in_viewport()
+                self.expect(reader.locator(".rd-marker")).to_have_count(1)
+                self.expect(p.locator(".pdf-lang-btn[aria-pressed=true]")).to_have_text(language)
+                self.expect(zoom).to_have_text(scale)
+                self.assertTrue(instance.evaluate("el => el.isConnected"))
+        page.fill("5")
+        page.press("Enter")
+        self.expect(reader.locator(".page[data-page-number='5'] canvas").first).to_be_in_viewport()
+        self.click("Fig. 1")
+        self.expect(page).to_have_value("2")
+        with p.expect_response("**/api/papers/alpha?figure=*"):
+            self.click("Fig. 3")
+        self.expect(reader.locator(".rd-marker")).to_have_count(0)
+        self.expect(page).to_have_value("2")
+        self.assertTrue(instance.evaluate("el => el.isConnected"))
+        self.click("Fig. 2")
+        self.expect(page).to_have_value("6")
+        self.click("返回")
+        self.expect(p.locator(".rd-imagebar strong")).to_have_text("Fig. 2")
+        self.expect(p.locator(".rd-caption")).to_contain_text("Spectrum")
+        self.expect(p.locator(".rd-canvas")).to_contain_text("在 PDF 中查看")
+        self.expect(p.locator(".rd-zoom")).to_have_count(0)
+        p.keyboard.press("ArrowLeft")
+        self.expect(selected).to_contain_text("Fig. 1")
+
+    def test_figure_selection_while_translation_is_loading(self):
+        p = self.p
+        self.install_translation()
+        self.fx.store.repo.insert_figures("alpha", [
+            {"figIndex": n, "caption": f"Fig. {n}. Signal", "imagePath": "images/alpha.png",
+             "pdfLocation": {"page": n * 2, "rect": [.1, .3, .7, .5], "image": True}}
+            for n in (1, 2, 3)])
+        p.reload()
+        self.click("查看原文")
+        page = p.get_by_role("textbox", name="当前页码")
+        self.expect(page).to_have_value("2")
+        pending = []
+        url = "**/api/papers/alpha/translation.pdf*"
+        self.expect(p.locator(".rd-pdf .pdf-lang-btn").last).to_have_attribute("aria-disabled", "false")
+        p.route(url, lambda route: pending.append(route), times=1)
+        with p.expect_request(url):
+            self.click("翻译")
+        self.click("Fig. 3")
+        self.click("Fig. 2")
+        pending.pop().continue_()
+        self.expect(page).to_have_value("4")
+        self.expect(p.locator(".page[data-page-number='4'] .rd-marker")).to_be_in_viewport()
+        self.expect(p.locator(".rd-pdf .textLayer").filter(has_text="Translation page 4")).to_be_visible()
+
     def test_translation_switch_detail_and_return(self):
         p = self.p
         requests = []
@@ -343,16 +433,7 @@ class DeskBrowser(unittest.TestCase):
         self.click("前往详情")
         self.expect(p.locator(".detail-title")).to_have_text("Sensor alpha")
         # Install an identified, current PDF as if translation had finished in detail.
-        paper = self.fx.store.find_paper("alpha")
-        tr = self.fx.services.translator
-        path = tr.pdf_path(paper)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with pymupdf.open() as doc:
-            for n in range(7):
-                doc.new_page().insert_text((50, 70), f"Translation page {n+1}")
-            doc.save(path)
-        tr._write_state("alpha", state="done", outputSource=paper["pdfFile"],
-                        outputRevision=sha256_file(path), outputSourceHash=sha256_file(self.fx.store.original_pdf_path(paper)))
+        self.install_translation()
         self.click("← 返回工作站")
         self.expect(p.locator(".rd-pick")).to_have_count(3)
         self.expect(trans).to_have_attribute("aria-disabled", "false")

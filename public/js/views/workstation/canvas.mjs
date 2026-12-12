@@ -1,7 +1,7 @@
 import { h } from '../../util.mjs'
 import { btn, tool } from './ui.mjs'
 
-export function imageCanvas (ctx, canvas, picture, memory, step) {
+export function imageCanvas (ctx, canvas, picture, memory) {
   const controller = new AbortController()
   const signal = controller.signal
   const close = () => controller.abort()
@@ -67,11 +67,6 @@ export function imageCanvas (ctx, canvas, picture, memory, step) {
     canvas.scrollTop = drag.y - e.clientY
   }, { signal })
   canvas.addEventListener('lostpointercapture', () => { drag = null }, { signal })
-  document.addEventListener('keydown', e => {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || document.querySelector('dialog[open],.rd-pdf') ||
-      e.target.closest('input, textarea, select, [role=separator], [contenteditable]')) return
-    if (['ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1) }
-  }, { signal })
   const controls = h('div.rd-line.rd-zoom', tool('缩小', () => resize(scale - .25), 'minus'), zoom,
     tool('放大', () => resize(scale + .25), 'plus'),
     btn('适宽', () => resize((canvas.clientWidth - 24) / picture.naturalWidth / fit()), null, '.rd-link'),

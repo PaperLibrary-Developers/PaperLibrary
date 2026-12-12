@@ -9,7 +9,7 @@ import { btn, tool, modal, busy, muted, problem } from './ui.mjs'
 // Keep the pane alive when changing PDFs, with a separate viewer and annotation queue per language.
 export function reader (parent, ctx) {
   const { signal, positions } = ctx
-  let controller, viewer, panel, target, active, grip, language
+  let controller, viewer, panel, target, active, grip, language, navigate
   const readers = ctx.view.readers ||= {}
   const alongside = parent.matches('.rd-analysis,.rd-comparison')
   function close () {
@@ -22,7 +22,7 @@ export function reader (parent, ctx) {
     panel?.remove()
     grip?.remove()
     if (alongside) ctx.root.classList.remove('rd-proof')
-    viewer = panel = controller = null
+    viewer = panel = controller = navigate = null
   }
   signal.addEventListener('abort', close, { once: true })
   async function open (paper, location, recrop = null, restoreLanguage = false) {
@@ -37,10 +37,11 @@ export function reader (parent, ctx) {
     language = 'orig'
     controller = new AbortController()
     const scope = controller.signal
+    let pending, ready = false, switching = false
     const host = h('div.rd-pdf-host', busy('正在打开原文'))
     const select = btn('框选提问', () => viewer?.startRegionSelect(), 'crop', '.rd-light', { disabled: true })
     const crop = btn(recrop ? '重新框选' : '框选存图', () => viewer?.startRegionSelect('crop'), 'save', '.rd-light', { disabled: true })
-    const detail = btn('前往详情', () => ctx.openDetail(paper.id, viewer?.getViewState()?.page || target?.page), 'book', '.rd-link')
+    const detail = btn('前往详情', () => ctx.openDetail(paper.id, viewer?.getViewState()?.page || pending?.page || target?.page), 'book', '.rd-link')
     const original = h('button.pdf-lang-btn', { type: 'button', 'aria-pressed': 'true', onclick: () => switchTo('orig') }, '原文')
     const translated = h('button.pdf-lang-btn', { type: 'button', 'aria-pressed': 'false', 'aria-disabled': 'true',
       onclick: () => switchTo('trans') }, '翻译')
@@ -67,6 +68,29 @@ export function reader (parent, ctx) {
       window.addEventListener('resize', resize, { signal: scope })
     } else parent.append(panel)
     let version, translation, timer, checking
+    // 切图复用当前阅读器。切换语言或加载 PDF 期间只保留最后一次定位。
+    function jump (loc) {
+      if (!Number.isInteger(loc.page) || loc.page < 1 || loc.page > viewer.getPageCount()) {
+        viewer.clearSourceMarker()
+        toast('未找到对应的 PDF 位置，已保留当前页。', 'warn')
+        return
+      }
+      viewer.goToSource(loc)
+    }
+    navigate = loc => {
+      if (scope.aborted) return
+      if (recrop) {
+        viewer?.cancelRegionSelect()
+        recrop = null
+        crop.lastChild.textContent = '框选存图'
+      }
+      const destination = loc || {}
+      if (ready && viewer) {
+        jump(destination)
+        if (!switching) return
+      }
+      pending = destination
+    }
     const hint = '暂无可用译文，请到文献详情页点击「全文翻译」。'
     function checkTranslation () {
       if (checking) return checking
@@ -93,11 +117,13 @@ export function reader (parent, ctx) {
     window.addEventListener('pagehide', checkpoint, { signal: scope })
 
     async function switchTo (next) {
-      if (next === language) return
+      if (next === language || switching) return
       if (next === 'trans') {
-        await checkTranslation()
+        switching = true
+        try { await checkTranslation() } finally { switching = false }
         if (scope.aborted || language === next) return
         if (!translation?.exists) {
+          if (viewer?.ok && ready) pending = null
           toast(translation?.state === 'running' ? '全文翻译进行中，请稍后再试。' : hint, 'warn')
           return
         }
@@ -111,6 +137,7 @@ export function reader (parent, ctx) {
       version = new AbortController()
       const viewSignal = version.signal
       viewer = null
+      ready = false
       language = lang
       const trans = lang === 'trans'
       original.setAttribute('aria-pressed', String(!trans))
@@ -122,12 +149,13 @@ export function reader (parent, ctx) {
       const annotations = await session.loadPdfAnnotations({ file: '', lang }, viewSignal)
       if (viewSignal.aborted) return
       host.replaceChildren()
-      let ready = false
       function start () {
         if (viewSignal.aborted || !ready || !viewer) return
         select.disabled = false
         crop.disabled = trans
-        if (!trans && target && !('preset' in target)) viewer.goToSource(target)
+        if (pending) jump(pending)
+        else if (!trans && target && !('preset' in target)) viewer.goToSource(target)
+        pending = null
         if (recrop && !trans) viewer.startRegionSelect('crop')
       }
       const rev = translation?.outputRevision
@@ -141,7 +169,7 @@ export function reader (parent, ctx) {
           if (info.rect && !trans) editCrop(ctx, paper, viewSignal, url, { page: info.page, rect: info.rect }, recrop)
           else regionQuestion(paper, url, info.page, viewSignal, trans, answerButton)
         },
-        onPagesReady: () => { ready = true; start() }
+        onPagesReady: () => { if (!viewSignal.aborted) { ready = true; start() } }
       })
       if (viewSignal.aborted) return
       if (!result.ok) {
@@ -169,7 +197,7 @@ export function reader (parent, ctx) {
     const paper = ctx.papers.find(p => p.id === readers[ctx.mode])
     if (paper?.pdfExists) open(paper, positions[paper.id], null, true)
   }
-  return { open, close, restore }
+  return { open, close, restore, get navigate () { return navigate } }
 }
 
 // Only retain the most recent text per paper for this app session. No image

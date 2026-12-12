@@ -33,15 +33,20 @@ export async function figures (ctx) {
   const caption = h('div.rd-caption')
   const actions = h('div.rd-line')
   let active, revision = 0, viewer, regenerate, items = []
+  let lookup = 0
   async function locate (figure) {
     const ticket = revision
+    const request = ++lookup
+    const navigate = pdf.navigate
     let loc = figure?.location
     if (figure && !loc?.rect) {
       const detail = await api.getPaper(paper.id, signal, figure.id).catch(() => null)
       loc = detail?.figureLocation || loc
     }
-    if (signal.aborted || ticket !== revision) return
+    // 旧图可能要回读图注。期间切图、退出或重新打开阅读器都应丢弃旧结果。
+    if (signal.aborted || ticket !== revision || request !== lookup || navigate !== pdf.navigate) return
     if (loc?.rect && figure.figureType === 'manual') loc = { ...loc, image: true }
+    if (navigate) return navigate(loc)
     pdf.open(paper, loc?.page ? loc : ctx.positions[paper.id])
   }
   const paperBtn = btn('查看原文', () => locate(active), 'book', '.rd-light')
@@ -85,8 +90,13 @@ export async function figures (ctx) {
     rail.replaceChildren(...list.map(f => h('div.rd-entry', { 'data-figure': f.id,
       oncontextmenu: e => { e.preventDefault(); menu(f) } },
     h('button.rd-thumb', { type: 'button', title: f.caption || name(f), 'aria-label': name(f),
-      'aria-pressed': String(active === f), onclick: () => show(items.indexOf(f)) },
-    f.hasImage ? h('img', { src: url(f), loading: 'lazy', alt: '' }) : icon('figures'),
+      'aria-pressed': String(active === f), onclick: () => {
+        if (active !== f || !pdf.navigate) show(items.indexOf(f))
+        else ctx.hideRail()
+        if (pdf.navigate) locate(f)
+      } },
+    f.hasImage ? h('img', { src: url(f), loading: 'lazy', alt: '',
+      onerror: e => e.currentTarget.replaceWith(icon('figures')) }) : icon('figures'),
     h('div', h('strong', name(f)), h('small.rd-state', states[f.readingStatus] || ''),
       muted((f.figureType === 'manual' ? '手动 · ' : '') + (description(f) || '无图注')))),
     h('button.rd-entry-action', { type: 'button', title: '图片操作', 'aria-label': '图片操作 ' + name(f),
@@ -96,7 +106,7 @@ export async function figures (ctx) {
   function build () {
     renderRail()
     const initial = items.find(f => String(f.id) === ctx.figure) ||
-      items.find(f => f.location?.page === ctx.positions[paper.id]?.page) ||
+      items.find(f => f.location?.page && f.location.page === ctx.positions[paper.id]?.page) ||
       items.find(f => f.hasImage && f.caption) || items[0]
     if (initial) return show(items.indexOf(initial))
     const note = muted(paper.pdfExists ? '从 PDF 本地提取，或打开原文框选感兴趣的部分。' : '请先在文献详情关联 PDF。')
@@ -113,34 +123,54 @@ export async function figures (ctx) {
     canvas.replaceChildren(h('div.rd-empty', icon('figures', 32), h('strong', '暂无图表'), note, paper.pdfExists && extract))
     aside.append(h('h3', '文献摘要'), h('p', paper.summaryZh || paper.summary || '暂无摘要'))
   }
+  function step (n) {
+    const list = filtered()
+    if (!list.length) return
+    const j = list.indexOf(active)
+    show(items.indexOf(list[j < 0 ? 0 : (j + list.length + n) % list.length]))
+  }
+  // 即使预览图加载失败，也可以用方向键切换图表。
+  document.addEventListener('keydown', e => {
+    if (!active || pdf.navigate || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
+      document.querySelector('dialog[open]') || e.target.closest('input, textarea, select, [role=separator], [contenteditable]')) return
+    if (['ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); step(e.key === 'ArrowRight' ? 1 : -1) }
+  }, { signal })
   function show (i) {
     const ticket = ++revision
     const f = active = items[i]
-    pdf.close()
     ctx.hideRail()
     ctx.selectFigure(String(f.id))
     ctx.visit(name(f) + (f.readingStatus === 'saved' ? ' · 已解读' : ''))
     regenerate = null
     viewer?.close()
+    viewer = null
     rail.querySelectorAll('.rd-thumb').forEach(el => el.setAttribute('aria-pressed', String(el.parentElement.dataset.figure === String(f.id))))
     rail.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
-    const step = n => {
-      const list = filtered()
-      if (!list.length) return
-      const j = list.indexOf(f)
-      show(items.indexOf(list[j < 0 ? 0 : (j + list.length + n) % list.length]))
-    }
     const saved = (ctx.view.images ||= {})[f.id] ||= {}
-    const picture = h('img', { alt: f.caption || name(f), src: url(f), draggable: 'false' })
-    canvas.replaceChildren(f.hasImage ? picture : muted('未找到本地图像文件'))
-    viewer = imageCanvas(ctx, canvas, picture, saved, step)
+    function fallback (msg) {
+      viewer?.close()
+      viewer = null
+      center.querySelector('.rd-zoom')?.remove()
+      canvas.style.paddingBottom = ''
+      canvas.replaceChildren(h('div.rd-empty', icon('figures', 32), muted(msg),
+        paper.pdfExists ? btn('在 PDF 中查看', () => locate(f), 'book', '.rd-light') : null))
+    }
+    const picture = f.hasImage ? h('img', { alt: f.caption || name(f), src: url(f), draggable: 'false' }) : null
+    if (picture) {
+      picture.onerror = () => {
+        if (signal.aborted || ticket !== revision) return
+        fallback('图片加载失败')
+      }
+      canvas.replaceChildren(picture)
+      viewer = imageCanvas(ctx, canvas, picture, saved)
+    } else fallback('未找到本地图像文件')
     actions.className = 'rd-line rd-imagebar'
     actions.replaceChildren(h('div.rd-line', tool('上一张', () => step(-1), 'left'), h('strong', name(f)),
       tool('下一张', () => step(1), 'right'),
       paper.pdfExists ? btn(f.location?.page ? '第 ' + f.location.page + ' 页' : '定位原图', () => locate(f), 'jump', '.rd-link') : null),
     tool('当前图片操作', () => menu(f), 'more'))
     center.querySelector('.rd-zoom')?.remove()
-    if (f.hasImage) canvas.parentNode.insertBefore(viewer.controls, caption)
+    if (viewer) canvas.parentNode.insertBefore(viewer.controls, caption)
     const fold = btn('', () => { saved.expanded = !saved.expanded; drawCaption(); ctx.save() }, null, '.rd-link')
     function drawCaption () {
       fold.textContent = saved.expanded ? '收起' : '展开'
@@ -181,7 +211,11 @@ export async function figures (ctx) {
       if (data.previous) read.append(h('details.rd-old', h('summary', '图片或上下文已变化 · 查看旧解读'),
         h('div.rd-answer', { html: md.render(data.previous.text) })))
       select(saved.panel || 0)
-      for (const quote of data.evidence) evidence.append(passage(quote, loc => pdf.open(paper, loc)))
+      for (const quote of data.evidence) evidence.append(passage(quote, loc => {
+        lookup++
+        if (pdf.navigate) pdf.navigate(loc)
+        else pdf.open(paper, loc)
+      }))
       if (!data.evidence.length) evidence.append(muted('没有找到直接引用此图号的原句。'))
       const key = readingKey(paper.id, data)
       const estimate = data.estimate.peakCny == null
@@ -264,7 +298,7 @@ export async function figures (ctx) {
     const f = items.find(item => item.id === id)
     if (!f) return
     update(f, value)
-    if (active === f && value === 'saved' && !center.querySelector('.rd-pdf')) show(items.indexOf(f))
+    if (active === f && value === 'saved' && !pdf.navigate) show(items.indexOf(f))
   })
   pdf.restore()
 }

@@ -429,6 +429,7 @@ html[data-skin="glass"] .rd-result[aria-pressed=true] .rd-check { color: var(--g
 .rd-state:empty,.compact :is(.rd-thumb img,.rd-thumb .rd-muted) { display:none }
 .compact .rd-thumb>div { display:flex; gap:5px; align-items:center }
 .rd-canvas { display:flex; touch-action:none }
+.rd-canvas > .rd-empty { flex:1; margin:auto; height:auto }
 .rd-canvas>img { flex:none; margin:auto; padding:0; user-select:none }
 .rd-center:has(.rd-zoom) { position:relative }
 .rd-zoom { align-self:center; flex:none; padding:4px; margin:-51px 0 9px; position:relative; z-index:1; border-radius:30px; background:var(--glass-dense,var(--surface)); backdrop-filter:var(--glass-button-blur); box-shadow:var(--shadow-2); gap:4px; border:1px solid var(--hair); opacity:.75 }
