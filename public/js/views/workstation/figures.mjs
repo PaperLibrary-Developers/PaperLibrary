@@ -3,7 +3,7 @@ import { api } from '../../api.mjs'
 import * as md from '../../markdown.mjs'
 import { btn, tool, busy, muted, icon, heading, setup, job, copy, problem, modal } from './ui.mjs'
 import { reader } from './reader.mjs'
-import { batch, readingKey, requestReading, money } from './batch.mjs'
+import { batch, watchBatch, readingKey, requestReading, money } from './batch.mjs'
 
 import { imageUrl as url, label as name, imageMenu } from './editor.mjs'
 import { imageCanvas } from './canvas.mjs'
@@ -47,10 +47,7 @@ export async function figures (ctx) {
   const paperBtn = btn('查看原文', () => locate(active), 'book', '.rd-light')
   center.append(heading(paper, paper.pdfExists ? paperBtn : null), actions, canvas, caption)
   body.append(h('div.rd-panes', center, aside))
-  const multi = btn('批量解读', () => batch(ctx, filtered(), name, (f, value) => {
-    update(f, value)
-    if (active === f && value === 'saved') show(items.indexOf(f))
-  }), null, '.rd-link', { hidden: true })
+  const multi = btn('批量解读', () => batch(ctx, filtered(), name), null, '.rd-link', { hidden: true })
   const add = btn('添加图片', () => pdf.open(paper, ctx.positions[paper.id], {}), 'crop', '.rd-light')
   const compact = btn('紧凑', () => {
     ctx.view.compact = !ctx.view.compact
@@ -92,7 +89,8 @@ export async function figures (ctx) {
     f.hasImage ? h('img', { src: url(f), loading: 'lazy', alt: '' }) : icon('figures'),
     h('div', h('strong', name(f)), h('small.rd-state', states[f.readingStatus] || ''),
       muted((f.figureType === 'manual' ? '手动 · ' : '') + (description(f) || '无图注')))),
-    tool('图片操作 ' + name(f), () => menu(f), 'more', '.rd-entry-action'))))
+    h('button.rd-entry-action', { type: 'button', title: '图片操作', 'aria-label': '图片操作 ' + name(f),
+      onclick: () => menu(f) }, h('span', { 'aria-hidden': 'true' })))))
     if (!list.length && items.length) rail.append(muted('没有匹配的图表'))
   }
   function build () {
@@ -189,6 +187,19 @@ export async function figures (ctx) {
         ? '输出上限 ' + data.estimate.maxOutput + ' token，费用以服务商为准。'
         : '按高峰价和输出上限粗估 ' + money(data.estimate.peakCny) + '，以账单为准。'
       if (data.reading) {
+        // A route change only detaches the view. Rejoin any in-flight
+        // replacement or follow-up for this precise image and source revision.
+        const running = job(key)
+        if (running) {
+          update(f, 'pending')
+          const waiting = busy('正在生成，离开后仍会继续…')
+          aside.prepend(waiting)
+          try { await running } catch (err) {
+            if (!signal.aborted && ticket === revision) waiting.replaceWith(muted(err.message))
+          }
+          if (signal.aborted || ticket !== revision) return
+          if (waiting.isConnected) return load()
+        }
         update(f, 'saved')
         ctx.visit(name(f) + ' · 已解读')
         if (data.ready) regenerate = () => {
@@ -199,29 +210,31 @@ export async function figures (ctx) {
               e.currentTarget.disabled = true
               update(f, 'pending')
               try {
-                await api.readFigure(paper.id, f.id, data.revision, { target: data.target, refresh: data.reading.updatedAt })
+                const work = job(key, () => api.readFigure(paper.id, f.id, data.revision,
+                  { target: data.target, refresh: data.reading.updatedAt }))
+                saved.panel = 0
+                ctx.save()
                 confirm.close()
+                aside.replaceChildren(busy('正在重新解读，可切换到其他页面…'))
+                await work
                 update(f, 'saved')
                 if (!signal.aborted && ticket === revision) { saved.panel = 0; await load() }
-              } catch (err) { update(f, 'saved'); confirm.append(muted(err.message)) }
+              } catch (err) {
+                update(f, 'saved')
+                if (!signal.aborted && ticket === revision) aside.replaceChildren(problem(err, () => show(i)))
+              }
             }, 'deep', '.rd-solid')))
         }
         const turn = data.reading.turns?.length || 0
-        const pending = key + ':' + turn
         async function follow (question) {
-          await job(pending, () => api.readFigure(paper.id, f.id, data.revision,
-            { target: data.target, question, turn }))
-          if (signal.aborted || ticket !== revision) return
           saved.panel = 2
-          await load()
+          ctx.save()
+          await job(key, () => api.readFigure(paper.id, f.id, data.revision,
+            { target: data.target, question, turn }))
+          if (!signal.aborted && ticket === revision) await load()
         }
-        if (job(pending)) {
-          read.append(busy('正在回答追问'))
-          await follow()
-        } else {
-          conversation(read, chat, aside, data, estimate, follow)
-          select(saved.panel || 0)
-        }
+        conversation(read, chat, aside, data, estimate, follow)
+        select(saved.panel || 0)
         return
       }
       const status = muted(data.ready ? '将发送单张图、标题、图注和 ' + data.evidence.length + ' 条原句。' + estimate :
@@ -243,6 +256,12 @@ export async function figures (ctx) {
   }
   signal.addEventListener('abort', () => body.classList.remove('rd-focused'), { once: true })
   build()
+  watchBatch(ctx, multi, (id, value) => {
+    const f = items.find(item => item.id === id)
+    if (!f) return
+    update(f, value)
+    if (active === f && value === 'saved' && !center.querySelector('.rd-pdf')) show(items.indexOf(f))
+  })
   pdf.restore()
 }
 

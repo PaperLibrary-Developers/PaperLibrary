@@ -37,11 +37,11 @@ function domProbe () {
     head: text.replace(/\s+/g, ' ').trim().slice(0, 80),
     cards: q('.fig-card'),
     figImgs: q('.fig-thumb img'),
-    chips: q('.cmp-chip'),
-    cmpTable: q('.cmp-table'),
-    deepFields: q('.deep-field'),
-    deepScores: q('.deep-score'),
-    pickRows: q('.paper-pick-row'),
+    chips: q('.rd-paper'),
+    cmpTable: q('.rd-table'),
+    deepFields: q('.rd-field'),
+    deepScores: q('.rd-score'),
+    pickRows: q('.rd-selector .rd-result'),
     navActive: ((document.querySelector('.nav-item.active') || {}).textContent || '').replace(/\s+/g, '')
   }
 }

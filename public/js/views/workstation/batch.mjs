@@ -8,10 +8,24 @@ export const readingKey = (id, data) => 'fig:' + id + ':' + data.revision
 export const requestReading = (id, figure, data) => job(readingKey(id, data),
   () => api.readFigure(id, figure.id, data.revision, { target: data.target }))
 
-// Two explicit steps. Opening or editing the selection can only do local reads.
-// Closing or navigating away stops the queue after the current single-image request.
-export function batch (ctx, items, name, refresh) {
+// Confirmed queues outlive the view. No queued work is created by the preview.
+const batches = new Map()
+const updates = new EventTarget()
+
+export function watchBatch (ctx, button, refresh) {
+  function paint ({ detail } = {}) {
+    const running = batches.get(ctx.paper.id)
+    button.textContent = running ? '停止批量 · ' + running.done + '/' + running.total : '批量解读'
+    if (detail?.id === ctx.paper.id) refresh(detail.figureId, detail.status)
+  }
+  updates.addEventListener('progress', paint, { signal: ctx.signal })
+  paint()
+}
+
+export function batch (ctx, items, name) {
   const { paper, signal } = ctx
+  const current = batches.get(paper.id)
+  if (current) { current.stop(); return }
   const dialog = modal('批量解读', signal)
   const status = muted('选择图片后先核对用量。已解读的图片会自动跳过。')
   const list = h('div.rd-batch')
@@ -28,10 +42,12 @@ export function batch (ctx, items, name, refresh) {
     reset()
   }, null, '.rd-link')
   const action = btn('核对用量', () => queue.length ? start() : review(), 'deep', '.rd-solid')
+  let background = false
+  const hide = btn('后台继续', () => { background = true; dialog.close() }, null, '.rd-link', { hidden: true })
   const close = btn('关闭', () => dialog.close())
   dialog.append(h('div.rd-modal-content',
     h('div.rd-line', h('h2', '批量解读'), all, tool('关闭窗口', () => dialog.close(), 'close')),
-    list, status, h('div.rd-line', close, action)))
+    list, status, h('div.rd-line', close, hide, action)))
   let queue = []
   const active = () => dialog.open && !signal.aborted
   function reset () {
@@ -75,24 +91,41 @@ export function batch (ctx, items, name, refresh) {
   }
   async function start () {
     lock(true)
-    let done = 0
-    close.textContent = '停止后续解读'
-    for (const e of queue) {
-      if (!active()) return
-      status.textContent = '正在解读 ' + (done + 1) + ' / ' + queue.length + ' · 关闭窗口会停止后续发送。'
-      e.note.textContent = '正在解读…'
-      try {
-        refresh(e.f, 'pending')
-        await requestReading(paper.id, e.f, e.data)
-        e.note.textContent = '已保存'
-        done++
-        if (!signal.aborted) refresh(e.f, 'saved')
-      } catch (err) {
-        if (!signal.aborted) refresh(e.f, 'failed')
-        e.note.textContent = err.message
-        break
+    const task = { done: 0, total: queue.length, stop () {
+      if (batches.get(paper.id) === task) {
+        batches.delete(paper.id)
+        updates.dispatchEvent(new Event('progress'))
       }
-    }
+    } }
+    batches.set(paper.id, task)
+    const notify = (figureId, status) => updates.dispatchEvent(new CustomEvent('progress',
+      { detail: { id: paper.id, figureId, status } }))
+    const cancelled = () => !dialog.open && !background && !signal.aborted
+    dialog.addEventListener('close', () => { if (cancelled()) task.stop() }, { once: true })
+    close.textContent = '停止后续解读'
+    action.hidden = true
+    hide.hidden = false
+    try {
+      for (const e of queue) {
+        if (cancelled() || batches.get(paper.id) !== task) break
+        status.textContent = '正在解读 ' + (task.done + 1) + ' / ' + queue.length + ' · 关闭窗口会停止后续发送。'
+        e.note.textContent = '正在解读…'
+        try {
+          notify(e.f.id, 'pending')
+          await requestReading(paper.id, e.f, e.data)
+          e.note.textContent = '已保存'
+          task.done++
+          notify(e.f.id, 'saved')
+        } catch (err) {
+          notify(e.f.id, 'failed')
+          e.note.textContent = err.message
+          break
+        }
+      }
+    } finally { task.stop() }
+    const done = task.done
+    action.hidden = false
+    hide.hidden = true
     close.textContent = '完成'
     status.textContent = '已保存 ' + done + ' / ' + queue.length + ' 张。' +
       (done < queue.length ? '遇到错误已停止，重新核对后可继续。' : '')

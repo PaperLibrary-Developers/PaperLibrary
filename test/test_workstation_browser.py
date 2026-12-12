@@ -2,6 +2,9 @@
 import os
 import importlib.util
 import unittest
+import threading
+from unittest.mock import patch
+from paperlib.assets import sha256_file
 
 import pymupdf
 from PIL import Image
@@ -285,3 +288,164 @@ class DeskBrowser(unittest.TestCase):
         expect(p.locator(".rd-sidebar")).to_be_visible()
         click("替换后范围")
         expect(p.locator(".rd-sidebar")).to_be_hidden()
+
+    def test_translation_switch_detail_and_return(self):
+        p = self.p
+        requests = []
+        def track(req):
+            if req.url.endswith("/translation/region") and req.post_data_json == {"action": "status"}:
+                return  # Detail page loads an existing region draft.
+            requests.append((req.method, req.url))
+        p.on("request", track)
+        self.click("查看原文")
+        trans = p.locator(".rd-pdf .pdf-lang-btn").last
+        self.expect(trans).to_have_attribute("aria-disabled", "true")
+        trans.press("Enter")
+        self.expect(p.get_by_text("暂无可用译文", exact=False)).to_be_visible()
+        self.click("前往详情")
+        self.expect(p.locator(".detail-title")).to_have_text("Sensor alpha")
+        # Install an identified, current PDF as if translation had finished in detail.
+        paper = self.fx.store.find_paper("alpha")
+        tr = self.fx.services.translator
+        path = tr.pdf_path(paper)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with pymupdf.open() as doc:
+            for n in range(7):
+                doc.new_page().insert_text((50, 70), f"Translation page {n+1}")
+            doc.save(path)
+        tr._write_state("alpha", state="done", outputSource=paper["pdfFile"],
+                        outputRevision=sha256_file(path), outputSourceHash=sha256_file(self.fx.store.original_pdf_path(paper)))
+        self.click("← 返回工作站")
+        self.expect(p.locator(".rd-pick")).to_have_count(3)
+        self.expect(trans).to_have_attribute("aria-disabled", "false")
+        self.expect(p.locator(".rd-pdf-host canvas").first).to_be_visible()
+        page = p.get_by_role("textbox", name="当前页码")
+        page.fill("3")
+        page.press("Enter")
+        self.expect(p.locator(".page[data-page-number='3'] canvas").first).to_be_visible()
+        trans.click()
+        self.expect(p.locator(".rd-pdf-host .textLayer").filter(has_text="Translation page 3")).to_be_visible()
+        self.expect(page).to_have_value("3")
+        self.expect(p.get_by_role("button", name="框选存图")).to_be_hidden()
+        self.click("前往详情")
+        self.click("← 返回工作站")
+        self.expect(trans).to_have_attribute("aria-pressed", "true")
+        self.expect(page).to_have_value("3")
+        self.click("原文")
+        self.expect(p.locator(".page[data-page-number='3'] canvas").first).to_be_visible()
+        self.expect(p.get_by_role("button", name="框选存图")).to_be_enabled()
+        self.click("返回")
+        self.click("深度分析")
+        self.click("查看原文")
+        self.expect(trans).to_have_attribute("aria-disabled", "false")
+        trans.click()
+        self.expect(trans).to_have_attribute("aria-pressed", "true")
+        self.click("横向对比")
+        p.locator(".rd-table td .rd-link").filter(has_text="相关原文").nth(1).click()
+        self.expect(trans).to_have_attribute("aria-disabled", "true")
+        self.click("前往详情")
+        self.expect(p.locator(".detail-title")).to_have_text("Sensor beta")
+        self.click("← 返回工作站")
+        self.expect(p.locator(".rd-table")).to_be_visible()
+        writes = [(method, url) for method, url in requests if method not in ("GET", "HEAD") and "/translation" in url]
+        self.assertEqual(writes, [])
+        self.assertTrue(any("annotations" in url and "lang=trans" in url for _, url in requests))
+
+    def test_inflight_reading_survives_detail_and_paper_switch(self):
+        p = self.p
+        llm = self.fx.services.llm
+        entered, release = threading.Event(), threading.Event()
+        def delayed(*args, **kwargs):
+            entered.set()
+            release.wait(18)
+            return {"text": "complete after navigating", "finish_reason": "stop"}
+        with patch.object(llm, "readiness", return_value={"ready": True}), patch.object(
+                llm, "chat", side_effect=delayed) as chat:
+            p.reload()
+            self.click("解读这张图")
+            try:
+                self.assertTrue(entered.wait(5))
+                self.click("文献详情")
+                self.click("← 返回工作站")
+                self.expect(p.locator(".rd-reading")).to_contain_text("正在解读")
+                p.locator(".rd-pick").nth(1).click()
+                p.locator(".rd-pick").first.click()
+                self.expect(p.locator(".rd-reading")).to_contain_text("正在解读")
+            finally:
+                release.set()
+            self.expect(p.locator(".rd-answer")).to_have_text("complete after navigating")
+            self.assertEqual(chat.call_count, 1)
+            entered.clear()
+            release.clear()
+            p.get_by_label("追问这张图").fill("Which panel?")
+            self.click("发送追问")
+            try:
+                self.assertTrue(entered.wait(5))
+                self.click("文献详情")
+                self.click("← 返回工作站")
+                self.expect(p.locator(".rd-inspect")).to_contain_text("正在生成")
+            finally:
+                release.set()
+            self.expect(p.locator(".rd-chat .rd-answer")).to_be_visible()
+            self.assertEqual(chat.call_count, 2)
+
+    def test_background_batch_survives_navigation(self):
+        p = self.p
+        llm = self.fx.services.llm
+        entered, release = threading.Event(), threading.Event()
+        def delayed(*args, **kwargs):
+            entered.set()
+            release.wait(18)
+            return {"text": "saved in background", "finish_reason": "stop"}
+        with patch.object(llm, "readiness", return_value={"ready": True}), patch.object(
+                llm, "chat", side_effect=delayed) as chat:
+            self.click("批量解读")
+            self.click("全选")
+            self.click("核对用量")
+            self.click("开始解读 2 张")
+            try:
+                self.assertTrue(entered.wait(5))
+                self.click("后台继续")
+                self.click("文献详情")
+                self.click("← 返回工作站")
+                self.expect(p.locator(".rd-foot")).to_contain_text("停止批量")
+            finally:
+                release.set()
+            self.expect(p.locator(".rd-foot")).to_contain_text("批量解读")
+            self.expect(p.locator(".rd-state")).to_have_text(["已解读", "已解读"])
+            self.assertEqual(chat.call_count, 2)
+
+    def test_region_stream_rejoins_after_return(self):
+        p = self.p
+        llm = self.fx.services.llm
+        entered, release = threading.Event(), threading.Event()
+        def delayed(delta, options):
+            delta("first part")
+            entered.set()
+            release.wait(18)
+            delta(" and last part")
+            return {"text": "first part and last part"}
+        with patch.object(llm, "readiness", return_value={"ready": True}), patch.object(
+                llm, "stream", side_effect=delayed) as stream:
+            self.click("查看原文")
+            page = p.locator(".rd-pdf-host .page canvas").first
+            page.wait_for()
+            self.click("框选提问")
+            rect = page.bounding_box()
+            p.mouse.move(rect["x"] + 30, rect["y"] + 38)
+            p.mouse.down()
+            p.mouse.move(rect["x"] + 250, rect["y"] + 125, steps=5)
+            p.mouse.up()
+            self.click("发送选区")
+            try:
+                self.assertTrue(entered.wait(5))
+                self.expect(p.locator(".rd-dialog")).to_contain_text("first part")
+                self.click("关闭")
+                self.click("前往详情")
+                self.click("← 返回工作站")
+                self.click("选区回答")
+                self.expect(p.locator(".rd-dialog")).to_contain_text("first part")
+            finally:
+                release.set()
+            self.expect(p.locator(".rd-dialog")).to_contain_text("first part and last part")
+            self.assertEqual(stream.call_count, 1)

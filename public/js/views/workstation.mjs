@@ -55,7 +55,13 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
   const list = h('nav.rd-docs', { 'aria-label': '已打开文献', hidden: true })
   const outline = h('div.rd-outline')
   const body = h('div.rd-body')
-  const detail = tool('文献详情', () => go('paper/' + encodeURIComponent(current)), 'book')
+  function openDetail (paperId, page) {
+    scope.signal.dispatchEvent(new Event('snapshot'))
+    desk.flush()
+    go('paper/' + encodeURIComponent(paperId), { from: 'workstation', pdfPage: page })
+  }
+  const detail = tool('文献详情', () => openDetail(current), 'book', '.rd-detail')
+  detail.append(h('span.rd-detail-label', '文献详情'))
   const controls = h('div.rd-controls')
   const brand = h('div.rd-brand', tool('返回文献库', () => go('all'), 'back'), h('i'), h('h1', '文献工作站'))
   const root = h('div.rd',
@@ -165,7 +171,7 @@ export async function workstationHandler ({ outlet, params, routeParams, path, s
       visit: subtitle => {
         if (!local.aborted) desk.visit({ ...state.last, title: tab === 'compare' ? papers.map(p => p.title).join(' / ') : paper.title, subtitle })
       },
-      mode: tab, root, state, reorder, focus: () => frame.focus.click(),
+      mode: tab, root, state, reorder, openDetail, focus: () => frame.focus.click(),
       figure: selected[current], template, hideRail: () => root.classList.remove('rd-open'),
       selectFigure: id => { selected[current] = id; persist() },
       setTemplate: t => { template = t; persist() } }

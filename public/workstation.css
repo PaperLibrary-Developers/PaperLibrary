@@ -417,7 +417,14 @@ html[data-skin="glass"] .rd-result[aria-pressed=true] .rd-check { color: var(--g
 .rd-imagebar>div { min-width:0 }
 .rd-entry .rd-thumb { padding:9px 25px 9px 6px; gap:7px }
 .rd-entry .rd-thumb img { width:51px; height:42px }
-.rd .rd-entry-action { position:absolute; right:1px; top:6px; width:22px; height:24px; min-height:24px; opacity:.65 }
+.rd .rd-entry-action {
+  position:absolute; right:1px; top:50%; transform:translateY(-50%); width:24px; height:32px;
+  display:grid; place-items:center; padding:0; border:0; background:transparent; color:var(--muted)
+}
+.rd .rd-entry-action::before { content:none }
+.rd-entry-action span { width:3px; height:3px; background:currentColor; border-radius:50%; box-shadow:-5px 0,5px 0 }
+.rd .rd-entry-action:is(:hover,:focus-visible) { color:var(--accent-text) }
+.rd .rd-entry-action:focus-visible { outline-offset:-2px }
 .rd-state { font-size:12px; color:var(--tint) }
 .rd-state:empty,.compact :is(.rd-thumb img,.rd-thumb .rd-muted) { display:none }
 .compact .rd-thumb>div { display:flex; gap:5px; align-items:center }
@@ -447,7 +454,6 @@ html[data-skin="glass"] .rd-result[aria-pressed=true] .rd-check { color: var(--g
 .rd-undo { position:fixed; inset:auto 50% 26px auto; transform:translateX(50%); background:var(--surface); border-radius:14px; padding:10px 18px; box-shadow:var(--shadow-2); z-index:30 }
 @media(max-width:800px) { .rd-figure-aside { overflow:auto } .rd-flow { flex:auto } .rd-follow { max-height:none } }
 
-.rd .rd-entry .rd-entry-action { padding:0 }
 .rd-menu h2 { min-width:0 }
 .rd-zoom:not(:hover):not(:focus-within) { opacity:.86 }
 .rd-zoom .rd-icon { pointer-events:none }
@@ -553,3 +559,24 @@ html[data-skin="glass"] .rd-result[aria-pressed=true] .rd-check { color: var(--g
 .rd-library-link:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:5px }
 .rd .rd-entry .rd-thumb .rd-muted { font-weight:400 }
 .rd-segments .rd-btn { padding-inline:4px }
+
+/* Workstation readers only switch between locally available PDF versions. */
+.rd .rd-detail-label { display:none }
+@media(min-width:1300px) {
+ .rd .rd-controls .rd-detail { width:auto; padding-inline:12px }
+ .rd .rd-detail-label { display:inline }
+}
+.rd-pdf { container-type:inline-size }
+.rd-pdf-head { flex-wrap:wrap; gap:6px }
+.rd .rd-pdf-head .pdf-lang-btn { font-size:var(--rd-small); font-weight:550 }
+.rd .rd-pdf-head .pdf-lang-btn[aria-disabled=true] { opacity:.5; cursor:help; color:var(--muted) }
+.rd .rd-pdf-head .pdf-lang-btn[aria-pressed=true] { color:var(--glass-on-accent,#fff) }
+.rd .rd-pdf-head .rd-link { padding-inline:6px }
+@container (max-width:720px) {
+ .rd-pdf-head strong { display:none }
+ .rd .rd-pdf-head .rd-btn { padding-inline:7px }
+}
+@container (max-width:540px) {
+ .rd .rd-pdf-head .rd-icon { display:none }
+ .rd-pdf-head { justify-content:flex-start }
+}

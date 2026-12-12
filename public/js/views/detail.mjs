@@ -33,6 +33,8 @@ async function detailHandler (ctx) {
   const { outlet, params, routeParams, isStale, signal } = ctx
   const id = routeParams.id
   const figureId = params.get('figure')
+  const fromDesk = params.get('from') === 'workstation'
+  const back = () => history.length > 1 ? history.back() : go(fromDesk ? 'workstation' : '', fromDesk ? { ids: id } : undefined)
   const toast = (...args) => { if (!isStale()) util.toast(...args) }
   const timers = new Set()
   let readingOriginal = false
@@ -154,6 +156,7 @@ async function detailHandler (ctx) {
     later,
     cancelLater,
     showOverlay,
+    back, fromDesk,
     onWorkstation: tab => go('workstation', { ids: id, tab, figure: figureId, pdfPage: pdfMod.getOriginalPage() }),
     onExportPdf: () => summaryMod.exportSummaryAndChatPdf()
   })
@@ -286,7 +289,7 @@ async function detailHandler (ctx) {
     const tag = (ev.target.tagName || '').toLowerCase()
     if (ev.defaultPrevented || tag === 'input' || tag === 'textarea' || ev.target.isContentEditable) return
     if (ev.key === 'e') go('#/edit/' + encodeURIComponent(paper.id))
-    if (ev.key === 'Escape') { if (history.length > 1) history.back(); else go('#/') }
+    if (ev.key === 'Escape') back()
   }, { signal })
 }
 

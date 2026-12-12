@@ -29,7 +29,7 @@ function metaCell (key, value, options) {
 }
 
 export function buildDetailHeaderAndMeta ({
-  paper, pdfOk, signal, isStale, toast, confirm, later, cancelLater, showOverlay, onExportPdf, onWorkstation
+  paper, pdfOk, signal, isStale, toast, confirm, later, cancelLater, showOverlay, onExportPdf, onWorkstation, back, fromDesk
 }) {
   const originalName = paper.endnote?.pdfName || paper.pdfFile
   /* ---------- 顶部 ---------- */
@@ -307,7 +307,7 @@ export function buildDetailHeaderAndMeta ({
 
   const header = h('section.detail-head',
     h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
-      h('button.btn.sm.ghost', { type: 'button', onclick: () => history.length > 1 ? history.back() : go('#/') }, '← 返回'),
+      h('button.btn.sm.ghost', { type: 'button', onclick: back }, fromDesk ? '← 返回工作站' : '← 返回'),
       h('span.badge.type', typeLabel(paper.type)),
       pdfOk ? h('span.badge.pdf', 'PDF 已关联') : (originalName ? h('span.badge', '⚠ PDF 文件丢失') : null),
       paper.endnote ? h('span.badge', 'EndNote · ' + paper.endnote.library) : null,
