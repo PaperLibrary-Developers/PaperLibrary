@@ -3,6 +3,8 @@ import { svgIcon } from '../../icons.mjs'
 import { go } from '../../shell/app-api.mjs'
 
 const paths = {
+  more: 'M5 12h.1M12 12h.1M19 12h.1 M5 11a1 1 0 1 0 .1 0M12 11a1 1 0 1 0 .1 0M19 11a1 1 0 1 0 .1 0',
+  edit: 'm4 16 12-12 4 4-12 12-5 1Z M14 6l4 4',
   back: 'M20 12H4m7-7-7 7 7 7', close: 'M6 6l12 12M18 6 6 18',
   left: 'm15 5-7 7 7 7', right: 'm9 5 7 7-7 7', minus: 'M5 12h14',
   copy: 'M8 8h12v13H8zM4 16V4h12', expand: 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',

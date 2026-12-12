@@ -392,6 +392,14 @@ class Repository:
             if replace:
                 self.conn.execute("DELETE FROM figures WHERE paper_id = ?", (paper_id,))
             for fig in figures:
+                # Only the re-extractor can restore a manual row's original primary key.
+                if replace and fig.get("_manualId") and fig.get("figureType") == "manual":
+                    self.conn.execute(
+                        "INSERT INTO figures(id,paper_id,fig_index,image_path,caption,figure_type,pdf_location,created_at)"
+                        " VALUES(?,?,?,?,?,'manual',?,?)",
+                        (fig["_manualId"], paper_id, fig["figIndex"], fig["imagePath"], fig["caption"],
+                         json.dumps(fig["pdfLocation"]), fig["createdAt"]))
+                    continue
                 self.conn.execute(
                     "INSERT INTO figures(paper_id,fig_index,image_path,caption,context_text,"
                     "ai_description,figure_type,ai_conclusion,pdf_location,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -401,6 +409,16 @@ class Repository:
                      fig.get("aiConclusion") or "", json.dumps(fig.get("pdfLocation") or {}),
                      fig.get("createdAt") or now_iso()),
                 )
+
+    def edit_crop(self, original, caption, location, image_path):
+        with self._lock, self.conn:
+            cur = self.conn.execute(
+                "UPDATE figures SET caption=?,pdf_location=?,image_path=? WHERE id=? AND paper_id=? "
+                "AND figure_type='manual' AND pdf_location=? AND image_path=?",
+                (caption, json.dumps(location), image_path, original["id"], original["paper_id"],
+                 original["pdf_location"], original["image_path"]))
+            if not cur.rowcount:
+                raise ValueError("图片已变化，请重新打开。")
 
     def delete_figure(self, figure_id):
         """删一条图表记录，返回被删的行（找不到返回 None）。"""

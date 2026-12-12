@@ -79,3 +79,26 @@ class DeskBrowser(unittest.TestCase):
         self.expect(p.locator(".rd-sidebar")).to_be_hidden()
         p.keyboard.press("Escape")
         self.expect(p.locator(".rd-sidebar")).to_be_visible()
+
+    def test_crop_menu_and_undo(self):
+        p = self.p
+        self.fx.json("POST", "/api/papers/alpha/figures/crop", {
+            "name": "curve", "page": 1, "rect": [.1, .05, .85, .3]})
+        p.reload()
+        self.click("curve")
+        self.click("当前图片操作")
+        self.click("编辑图片信息")
+        p.get_by_label("图片名称").fill("signal")
+        p.get_by_label("原文图号").fill("Fig. 1")
+        self.click("保存修改")
+        self.expect(p.locator(".rd-thumb[aria-pressed=true]")).to_contain_text("signal")
+        self.click("图片操作 signal")
+        self.click("删除图片")
+        self.click("确认删除")
+        self.expect(p.locator(".rd-thumb")).to_have_count(2)
+        self.click("撤销删除")
+        self.expect(p.locator(".rd-thumb[aria-pressed=true]")).to_contain_text("signal")
+        p.locator(".rd-find select").select_option(label="手动")
+        self.expect(p.locator(".rd-thumb")).to_have_count(1)
+        self.click("紧凑")
+        self.expect(p.locator(".rd-thumb img")).to_be_hidden()

@@ -155,7 +155,8 @@ def figure_image(ctx):
     abs_path = legacy_figures.resolve_image_path(store.data_dir, row.get("image_path"))
     if not abs_path:
         return ctx.fail(404, "图表文件不存在")
-    return ctx.send_file(abs_path, cache="public, max-age=86400")
+    cache = "no-cache" if row.get("figure_type") == "manual" else "public, max-age=86400"
+    return ctx.send_file(abs_path, cache=cache)
 
 
 def paper_figures(ctx):
@@ -167,6 +168,7 @@ def paper_figures(ctx):
     items = [figure_item(row, data_dir) for row in rows]
     if ctx.query("workspace") == "1":
         for item, row in zip(items, rows):
+            item["readingStatus"] = figure_reading.status(ctx.services.db, paper, row)
             try:
                 loc = json.loads(row.get("pdf_location") or "{}")
                 if isinstance(loc, dict) and loc.get("page"):
@@ -184,6 +186,10 @@ def crop(ctx):
         opts, error = _read_options(ctx)
         if error:
             return ctx.fail(400, error)
+        if opts.get("action") == "delete":
+            with ctx.services.db.paper_writes():
+                row, _ = figure_crop.require_manual(ctx.services.db, paper, opts)
+                return _delete(ctx, row["id"])
         row = figure_crop.save_crop(ctx.services.db, paper, opts)
         return ctx.json(200, {"ok": True, "figure": figure_item(row, ctx.services.db.data_dir)})
     except FileNotFoundError:
@@ -206,7 +212,7 @@ def reading(ctx):
                 return ctx.fail(400, error)
             result = figure_reading.generate(ctx.services, paper, row, opts.get("revision"),
                                              question=opts.get("question"), turn=opts.get("turn"),
-                                             target=opts.get("target"))
+                                             target=opts.get("target"), refresh=opts.get("refresh"))
             return ctx.json(200, {"ok": True, "reading": result})
         return ctx.json(200, {"ok": True, **figure_reading.preview(ctx.services, paper, row)})
     except FileNotFoundError as exc:
@@ -268,6 +274,10 @@ def delete_figure(ctx):
         figure_id = int(str((ctx.params or {}).get("id") or "").strip())
     except (TypeError, ValueError):
         return ctx.fail(404, "图表不存在")
+    return _delete(ctx, figure_id)
+
+
+def _delete(ctx, figure_id):
     store = ctx.services.db
     row = store.repo.delete_figure(figure_id)
     if row is None:

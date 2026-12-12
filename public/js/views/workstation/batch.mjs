@@ -1,4 +1,5 @@
 import { h } from '../../util.mjs'
+import { imageUrl, label } from './editor.mjs'
 import { api } from '../../api.mjs'
 import { btn, tool, modal, job, muted } from './ui.mjs'
 
@@ -17,8 +18,8 @@ export function batch (ctx, items, name, refresh) {
   const entries = items.filter(f => f.hasImage).map(f => {
     const box = h('input', { type: 'checkbox', 'aria-label': name(f), onchange: reset })
     const note = muted('')
-    list.append(h('label', box, h('img', { src: api.figureImageUrl(f.id), loading: 'lazy', alt: '' }),
-      h('div', h('strong', { title: f.caption, text: f.caption || name(f) }), note)))
+    list.append(h('label', box, h('img', { src: imageUrl(f), loading: 'lazy', alt: '' }),
+      h('div', h('strong', { title: f.caption, text: f.location?.name || f.caption || label(f) }), note)))
     return { f, box, note }
   })
   const all = btn('全选', () => {
@@ -81,11 +82,13 @@ export function batch (ctx, items, name, refresh) {
       status.textContent = '正在解读 ' + (done + 1) + ' / ' + queue.length + ' · 关闭窗口会停止后续发送。'
       e.note.textContent = '正在解读…'
       try {
+        refresh(e.f, 'pending')
         await requestReading(paper.id, e.f, e.data)
         e.note.textContent = '已保存'
         done++
-        if (!signal.aborted) refresh(e.f)
+        if (!signal.aborted) refresh(e.f, 'saved')
       } catch (err) {
+        if (!signal.aborted) refresh(e.f, 'failed')
         e.note.textContent = err.message
         break
       }

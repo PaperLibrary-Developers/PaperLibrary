@@ -48,6 +48,10 @@ def inputs(store, paper, row):
         raise FileNotFoundError("没有可用裁图，请重新提图或在原文中框选。")
     pdf = file_stamp(store.original_pdf_path(paper))
     title, caption = paper.get("title") or "", row.get("caption") or ""
+    if row.get("figure_type") == "manual":
+        number = json.loads(row["pdf_location"]).get("number", "")
+        if number:
+            caption = number + " " + caption
     key = hashlib.sha256(json.dumps([VERSION, title, caption, file_hash(image),
                                     file_hash(pdf) if pdf else None], ensure_ascii=False).encode()).hexdigest()
     return key, image, pdf, caption
@@ -116,6 +120,17 @@ def model_state(llm):
     return endpoint, reason
 
 
+def status(db, paper, row):
+    try:
+        key = inputs(db, paper, row)[0]
+    except OSError:
+        return "missing"
+    if db.repo.get_analysis(paper["id"], VERSION + ":" + key):
+        return "saved"
+    return "stale" if row.get("figure_type") == "manual" and json.loads(
+        row["pdf_location"]).get("previousReading") else ""
+
+
 def preview(services, paper, row):
     key, _, pdf, caption = inputs(services.db, paper, row)
     cached = services.db.repo.get_analysis(paper["id"], VERSION + ":" + key)
@@ -125,7 +140,12 @@ def preview(services, paper, row):
     prompt = _prompt(paper, caption, evidence, cached)
     allowance = len((_SYSTEM + prompt).encode()) + 1280 + (1800 if cached else 0)
     estimate = {"maxOutput": _MAX_OUTPUT, "peakCny": _cost(endpoint, allowance, _MAX_OUTPUT)}
-    return {"revision": key, "target": _target(endpoint), "estimate": estimate,
+    previous = None
+    if not cached and row.get("figure_type") == "manual":
+        old = json.loads(row["pdf_location"]).get("previousReading")
+        if old:
+            previous = services.db.repo.get_analysis(paper["id"], VERSION + ":" + old)
+    return {"revision": key, "previous": previous, "target": _target(endpoint), "estimate": estimate,
             "evidence": evidence, "reading": cached,
             "ready": not reason, "reason": reason, "model": endpoint.get("model") or ""}
 
@@ -143,7 +163,7 @@ def _image_url(stamp):
     return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")
 
 
-def generate(services, paper, row, revision, *, question=None, turn=None, target=None):
+def generate(services, paper, row, revision, *, question=None, turn=None, target=None, refresh=None):
     if question is not None:
         if not isinstance(question, str) or not 1 <= len(question.strip()) <= 600 or type(turn) is not int or turn < 0:
             raise ValueError("追问须为 1–600 字，并指定当前轮次。")
@@ -155,7 +175,9 @@ def generate(services, paper, row, revision, *, question=None, turn=None, target
     with _LOCKS[int(key[:2], 16) % len(_LOCKS)]:
         cached = repo.get_analysis(pid, kind)
         if question is None and cached:
-            return cached
+            if not refresh or refresh != cached.get("updatedAt"):
+                return cached
+            cached = None
         if question is not None:
             if not cached:
                 raise ValueError("请先解读此图。")
@@ -189,8 +211,10 @@ def generate(services, paper, row, revision, *, question=None, turn=None, target
         if question:
             reading = {**cached, "turns": [*history, {**reading, "question": question}]}
         with services.db.paper_writes():
-            if not services.db.find_paper(pid):
-                raise ValueError("文献已删除，无法保存解读。")
+            latest = services.db.find_paper(pid)
+            current = repo.get_figure(pid, row["id"])
+            if not latest or not current or inputs(services.db, latest, current)[0] != key:
+                raise ValueError("文献或图片已变化，未保存此次结果。")
             repo.save_analysis(pid, kind, reading)
         return reading
 

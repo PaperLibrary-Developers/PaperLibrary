@@ -1,5 +1,6 @@
 import { h, toast } from '../../util.mjs'
 import { api } from '../../api.mjs'
+import { editCrop } from './editor.mjs'
 import { mount } from '../../pdfviewer.mjs'
 import { annotationSession } from '../detail/attachments.mjs'
 import { btn, tool, modal, busy, muted, problem } from './ui.mjs'
@@ -18,10 +19,10 @@ export function reader (parent, ctx) {
     viewer = panel = controller = null
   }
   signal.addEventListener('abort', close, { once: true })
-  async function open (paper, location) {
+  async function open (paper, location, recrop = null) {
     if (signal.aborted) return
     target = location || positions[paper.id]
-    if (panel && active.id === paper.id) {
+    if (panel && active.id === paper.id && !recrop) {
       if (target) viewer?.goToSource?.(target)
       return
     }
@@ -31,7 +32,7 @@ export function reader (parent, ctx) {
     const scope = controller.signal
     const host = h('div.rd-pdf-host', busy('正在打开原文'))
     const select = btn('框选提问', () => viewer?.startRegionSelect(), 'crop', '.rd-light', { disabled: true })
-    const crop = btn('框选存图', () => viewer?.startRegionSelect('crop'), 'save', '.rd-light', { disabled: true })
+    const crop = btn(recrop ? '重新框选' : '框选存图', () => viewer?.startRegionSelect('crop'), 'save', '.rd-light', { disabled: true })
     panel = h('section.rd-pdf',
       h('div.rd-line.rd-pdf-head', btn('返回', close, 'back'), h('strong', { text: paper.title, title: paper.title }), crop, select),
       host)
@@ -46,7 +47,7 @@ export function reader (parent, ctx) {
       annotations: annotations.items,
       onAnnotationsChange: items => { if (!scope.aborted) session.savePdfAnnotations(annotations.state, items) },
       onRegionSelected: (url, info) => info.rect
-        ? saveCrop(ctx, paper, url, info, scope)
+        ? editCrop(ctx, paper, scope, url, { page: info.page, rect: info.rect }, recrop)
         : regionQuestion(paper, url, info.page, scope),
       onPagesReady: () => {
         ready = true
@@ -58,6 +59,7 @@ export function reader (parent, ctx) {
     viewer = result
     select.disabled = crop.disabled = false
     if (ready && target) viewer.goToSource(target)
+    if (recrop) viewer.startRegionSelect('crop')
   }
   return { open, close }
 }
@@ -80,22 +82,4 @@ function regionQuestion (paper, url, page, signal) {
   panel.append(h('div.rd-modal-content', h('div.rd-line', h('h2', '框选提问 · 第 ' + page + ' 页'),
     tool('关闭', () => panel.close(), 'close')), h('img', { src: url, alt: '选区预览' }), input, status, send))
   input.focus()
-}
-
-function saveCrop (ctx, paper, url, { page, rect }, signal) {
-  const panel = modal('框选存图', signal, '.rd-region')
-  const caption = h('textarea', { rows: 2, maxlength: 1000, placeholder: '填写图注，例如 Fig. 3. …，以便匹配正文引用', 'aria-label': '选区图注' })
-  const status = muted('另存到本文的图表目录，保留原图。仅在本机处理。')
-  const save = btn('保存到图表', async () => {
-    save.disabled = true
-    try {
-      const { figure } = await api.saveFigureCrop(paper.id, { page, rect, caption: caption.value.trim() })
-      if (signal.aborted || !panel.open) return
-      panel.close()
-      ctx.switchTo(paper.id, 'figures', String(figure.id))
-    } catch (err) { status.textContent = err.message; save.disabled = false }
-  }, 'save', '.rd-solid')
-  panel.append(h('div.rd-modal-content', h('div.rd-line', h('h2', '另存选区 · 第 ' + page + ' 页'),
-    tool('关闭', () => panel.close(), 'close')), h('img', { src: url, alt: '选区预览' }), caption, status, save))
-  caption.focus()
 }

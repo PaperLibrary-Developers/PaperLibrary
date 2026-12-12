@@ -148,6 +148,35 @@ class FigureReadingTest(unittest.TestCase):
         self.assertEqual(extract(), [])
         self.chat.assert_not_called()
 
+    def test_crop_edits_retain_id_and_protect_private_notes(self):
+        url = "/api/papers/reading-paper/figures"
+        def post(**data):
+            return self.fx.json("POST", url + "/crop", data)
+        def item():
+            rows = self.fx.json("GET", url + "?workspace=1")[1]["figures"]
+            return next(r for r in rows if r["figureType"] == "manual")
+        self.assertEqual(post(id=self.id, action="delete")[0], 400)
+        self.assertEqual(post(page=2, rect=[0, 0, .8, .35], number="Fig. 3", note="private")[0], 200)
+        first = item()
+        fid = first["id"]
+        self.url = f"{url}/{fid}/reading"
+        self.assertEqual(self.fx.json("POST", self.url, {"revision": self.get()["revision"]})[0], 200)
+        self.assertNotIn("private", self.chat.call_args.args[0][1]["content"][0]["text"])
+        version = first["location"]["version"]
+        self.assertEqual(post(id=fid, number="Fig. 3", version=version, name="test", note="note")[0], 200)
+        self.assertEqual(post(id=fid, version=version, action="delete")[0], 400)
+        self.assertEqual(item()["readingStatus"], "saved")
+        self.assertEqual(self.fx.json("POST", url + "/extract", {"force": True})[0], 200)
+        self.assertEqual(item()["id"], fid)
+        self.assertEqual(item()["location"]["note"], "note")
+        self.assertEqual(post(id=fid, version=item()["location"]["version"],
+                              page=1, rect=[.01, .02, .9, .2], caption="New")[0], 200)
+        self.assertIsNone(self.get()["reading"])
+        self.assertEqual(self.get()["previous"]["text"], "test result")
+        self.assertEqual(post(id=fid, version=item()["location"]["version"], action="delete")[0], 200)
+        self.assertEqual(self.fx.json("GET", self.url)[0], 404)
+        self.assertEqual(self.chat.call_count, 1)
+
     def test_failures_and_paper_scope(self):
         p = self.get()
         self.store.insert_paper({"id": "other", "title": "Other"})
@@ -181,6 +210,7 @@ class FigureReadingTest(unittest.TestCase):
                 expect(page.locator(".ws-answer")).to_have_text("test result")
                 page.reload()
                 expect(page.locator(".ws-answer")).to_have_text("test result")
+                page.get_by_role("button", name="引用 1", exact=True).click()
                 page.get_by_role("button", name="PDF 第 2 页", exact=True).click()
                 expect(page.get_by_role("textbox", name="当前页码")).to_have_value("2")
                 expect(page.locator(".rd-marker")).to_be_visible()
