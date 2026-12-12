@@ -139,16 +139,33 @@ class DeskRegression(unittest.TestCase):
             code, data = self.fx.json("POST", self.url, {"revision": rev, **opts})
             self.assertEqual(code, 200, data)
             return data["reading"]
-        original = post()
-        latest = post(question="why?", turn=0)
-        self.assertNotEqual(original["updatedAt"], latest["updatedAt"])
-        self.assertEqual(post(refresh=original["updatedAt"]), latest)
+        # Windows clocks can return the same millisecond for both mocked calls.
+        with patch.object(reading, "now_iso", return_value="2026-12-12T09:45:23.999Z"):
+            original = post()
+            latest = post(question="why?", turn=0)
+            self.assertEqual(latest["updatedAt"], "2026-12-12T09:45:24.000Z")
+            self.assertEqual(post(refresh=original["updatedAt"]), latest)
         self.db.patch_paper("a", {"title": "Corrected title"})
         self.assertEqual(self.fx.json("GET", self.url)[1]["reading"], latest)
         self.assertEqual(self.chat.call_count, 2)
         with patch.object(reading, "MAX_TURNS", 1):
             self.assertEqual(self.fx.json("POST", self.url, {"revision": rev, "question": "more", "turn": 1})[0], 400)
         self.assertEqual(self.chat.call_count, 2)
+
+    def test_refresh_is_idempotent_with_a_stopped_or_rewound_clock(self):
+        self.add_image()
+        revision = reading.preview(self.services, self.paper, self.row)["revision"]
+        def generate(refresh=None):
+            return reading.generate(self.services, self.paper, self.row, revision, refresh=refresh)
+        with patch.object(reading, "now_iso", return_value="2026-12-31T23:59:59.999Z"):
+            first = generate()
+            replacement = generate(first["updatedAt"])
+            self.assertEqual(replacement["updatedAt"], "2027-01-01T00:00:00.000Z")
+            self.assertEqual(generate(first["updatedAt"]), replacement)
+            next_read = generate(replacement["updatedAt"])
+            self.assertGreater(next_read["updatedAt"], replacement["updatedAt"])
+            self.assertEqual(generate(replacement["updatedAt"]), next_read)
+        self.assertEqual(self.chat.call_count, 3)
 
     def test_catalog_and_prompt_do_not_load_full_conversations_per_figure(self):
         self.add_image()

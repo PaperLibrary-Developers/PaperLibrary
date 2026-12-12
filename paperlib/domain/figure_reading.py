@@ -7,6 +7,7 @@ import io
 import json
 import stat
 from copy import deepcopy
+from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -232,6 +233,18 @@ def _image_url(stamp, endpoint=None):
     return f"data:image/{mime};base64," + base64.b64encode(out.getvalue()).decode("ascii")
 
 
+def _next_update(previous):
+    """updatedAt is also the refresh token. The system clock may repeat or move back."""
+    stamp = now_iso()
+    if not isinstance(previous, str) or stamp > previous:
+        return stamp
+    try:
+        instant = datetime.strptime(previous, "%Y-%m-%dT%H:%M:%S.%fZ") + timedelta(milliseconds=1)
+    except (ValueError, OverflowError):
+        return stamp
+    return instant.isoformat(timespec="milliseconds") + "Z"
+
+
 def generate(services, paper, row, revision, *, question=None, turn=None, target=None, refresh=None):
     if question is not None:
         if not isinstance(question, str) or not 1 <= len(question.strip()) <= 600 or type(turn) is not int or turn < 0:
@@ -243,8 +256,9 @@ def generate(services, paper, row, revision, *, question=None, turn=None, target
     pid, repo, kind = paper["id"], services.db.repo, VERSION + ":" + key
     with task_lock(services.db, pid, kind):
         cached = repo.get_analysis(pid, kind)
+        previous_update = cached.get("updatedAt") if cached else None
         if question is None and cached:
-            if not refresh or refresh != cached.get("updatedAt"):
+            if not refresh or refresh != previous_update:
                 return cached
             cached = None
         if question is not None:
@@ -280,7 +294,7 @@ def generate(services, paper, row, revision, *, question=None, turn=None, target
         result = str(answer.get("text") or "").strip()
         if not result or answer.get("finish_reason") in ("length", "max_tokens"):
             raise ValueError("模型未返回完整解读，未写入缓存。")
-        reading = {"text": result, "model": endpoint.get("model") or "", "updatedAt": now_iso(),
+        reading = {"text": result, "model": endpoint.get("model") or "", "updatedAt": _next_update(previous_update),
                    "usage": _usage(answer, endpoint)}
         if question:
             reading = {**cached, "updatedAt": reading["updatedAt"],
