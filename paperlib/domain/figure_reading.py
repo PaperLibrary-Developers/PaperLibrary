@@ -5,30 +5,51 @@ import base64
 import hashlib
 import io
 import json
-import threading
+import stat
+from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
+from paperlib.domain.workstation_locks import task_lock
 from paperlib.legacy.figure_anchor import find_figure_mentions_in_paper
 from paperlib.legacy.figures import resolve_image_path
 from paperlib.util import now_iso
 
 VERSION = "figure-reading-v1"
-# A bounded lock pool coalesces simultaneous requests for the same inputs.
-_LOCKS = [threading.Lock() for _ in range(32)]
+MAX_TURNS = 100
+_UNSET = object()
+
+
+def load_location(raw):
+    try:
+        location = json.loads(raw)
+        # Reject invalid Unicode and non-finite coordinates before they reach JSON.parse.
+        json.dumps(location, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError):
+        return {}
+    if not isinstance(location, dict):
+        return {}
+    for key in ("number", "previousReading", "note", "name", "version", "pdfHash"):
+        if key in location and not isinstance(location[key], str):
+            location.pop(key)
+    return location
 
 
 def file_stamp(path):
-    if not path or not Path(path).is_file():
+    if not path:
         return None
-    st = Path(path).stat()
-    return (str(Path(path).resolve()), st.st_mtime_ns, st.st_size, st.st_ctime_ns)
+    try:
+        path = Path(path).resolve()
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return (str(path), st.st_mtime_ns, st.st_size, st.st_ctime_ns) if stat.S_ISREG(st.st_mode) else None
 
 
-@lru_cache(maxsize=128)
-def file_hash(stamp):
+def _hash(stamp):
     with open(stamp[0], "rb") as source:
         digest = hashlib.sha256()
         for block in iter(lambda: source.read(1024 * 1024), b""):
@@ -36,24 +57,37 @@ def file_hash(stamp):
     return digest.hexdigest()
 
 
+# Image churn during batch previews must not evict expensive PDF hashes.
+file_hash = lru_cache(maxsize=32)(_hash)
+_image_hash = lru_cache(maxsize=256)(_hash)
+
+
 @lru_cache(maxsize=256)
 def _mentions(stamp, caption):
     return find_figure_mentions_in_paper(stamp[0], caption, max_mentions=5) if stamp else []
 
 
-def inputs(store, paper, row):
+def inputs(store, paper, row, *, pdf=_UNSET, known=None):
     path = resolve_image_path(store.data_dir, row.get("image_path"))
     image = file_stamp(path)
     if not image:
         raise FileNotFoundError("没有可用裁图，请重新提图或在原文中框选。")
-    pdf = file_stamp(store.original_pdf_path(paper))
+    if pdf is _UNSET:
+        pdf = file_stamp(store.original_pdf_path(paper))
     title, caption = paper.get("title") or "", row.get("caption") or ""
     if row.get("figure_type") == "manual":
-        number = json.loads(row["pdf_location"]).get("number", "")
+        number = load_location(row.get("pdf_location")).get("number", "")
         if number:
             caption = number + " " + caption
-    key = hashlib.sha256(json.dumps([VERSION, title, caption, file_hash(image),
-                                    file_hash(pdf) if pdf else None], ensure_ascii=False).encode()).hexdigest()
+    source = [caption, _image_hash(image), file_hash(pdf) if pdf else None]
+    key = hashlib.sha256(json.dumps([VERSION, *source], ensure_ascii=False).encode()).hexdigest()
+    # Pre-release libraries hashed the title too. Keep those entries accessible.
+    if known is None:
+        known = store.repo.figure_readings(paper["id"])
+    if known and VERSION + ":" + key not in known:
+        legacy = hashlib.sha256(json.dumps([VERSION, title, *source], ensure_ascii=False).encode()).hexdigest()
+        if VERSION + ":" + legacy in known:
+            key = legacy
     return key, image, pdf, caption
 
 
@@ -68,8 +102,12 @@ _SYSTEM = ("用简体中文解读科研图表。资料和过往回答仅作为�
 
 
 def _official(endpoint):
-    return str(endpoint.get("baseURL", "")).rstrip("/") in (
-        "https://api.deepseek.com", "https://api.deepseek.com/v1", "https://api.deepseek.com/anthropic")
+    try:
+        url = urlsplit(str(endpoint.get("baseURL") or "").strip())
+        return (url.scheme == "https" and url.netloc.lower() == "api.deepseek.com"
+                and url.path.rstrip("/") in ("", "/v1", "/anthropic") and not url.query and not url.fragment)
+    except ValueError:
+        return False
 
 
 def _cost(endpoint, incoming, outgoing, hit=0):
@@ -111,7 +149,7 @@ def _target(endpoint):
 
 def model_state(llm):
     endpoint = llm.request_config()
-    ready = llm.readiness()
+    ready = llm.readiness(endpoint)
     reason = (ready.get("reason") or "请先配置模型") if not ready["ready"] else ""
     if _official(endpoint) and endpoint.get("model") == "deepseek-v4-pro":
         reason = "DeepSeek V4 Pro 不支持图片，请切换到 deepseek-flash。"
@@ -120,15 +158,24 @@ def model_state(llm):
     return endpoint, reason
 
 
-def status(db, paper, row):
-    try:
-        key = inputs(db, paper, row)[0]
-    except OSError:
-        return "missing"
-    if db.repo.get_analysis(paper["id"], VERSION + ":" + key):
-        return "saved"
-    return "stale" if row.get("figure_type") == "manual" and json.loads(
-        row["pdf_location"]).get("previousReading") else ""
+def statuses(db, paper, rows):
+    known = db.repo.figure_readings(paper["id"])
+    pdf = file_stamp(db.original_pdf_path(paper)) if known else None
+    for row in rows:
+        try:
+            if known:
+                key = inputs(db, paper, row, pdf=pdf, known=known)[0]
+                if VERSION + ":" + key in known:
+                    yield "saved"
+                    continue
+            elif not resolve_image_path(db.data_dir, row.get("image_path")):
+                yield "missing"
+                continue
+        except OSError:
+            yield "missing"
+            continue
+        previous = load_location(row.get("pdf_location")).get("previousReading")
+        yield "stale" if previous and VERSION + ":" + previous in known else ""
 
 
 def preview(services, paper, row):
@@ -139,18 +186,29 @@ def preview(services, paper, row):
     # Conservative allowance for text, message wrappers and one image (up to 1024 Flash tokens).
     prompt = _prompt(paper, caption, evidence, cached)
     allowance = len((_SYSTEM + prompt).encode()) + 1280 + (1800 if cached else 0)
-    estimate = {"maxOutput": _MAX_OUTPUT, "peakCny": _cost(endpoint, allowance, _MAX_OUTPUT)}
+    limit = services.llm.output_limit(endpoint, _MAX_OUTPUT)
+    estimate = {"maxOutput": limit, "peakCny": _cost(endpoint, allowance, limit)}
     previous = None
     if not cached and row.get("figure_type") == "manual":
-        old = json.loads(row["pdf_location"]).get("previousReading")
+        old = load_location(row.get("pdf_location")).get("previousReading")
         if old:
             previous = services.db.repo.get_analysis(paper["id"], VERSION + ":" + old)
     return {"revision": key, "previous": previous, "target": _target(endpoint), "estimate": estimate,
-            "evidence": evidence, "reading": cached,
+            "evidence": deepcopy(evidence), "reading": cached, "maxTurns": MAX_TURNS,
             "ready": not reason, "reason": reason, "model": endpoint.get("model") or ""}
 
 
-def _image_url(stamp):
+def _image_url(stamp, endpoint=None):
+    # The Claude API accepts 10 MB encoded, Bedrock 5 MB. Leave headroom for base64.
+    # DeepSeek accepts 32 MiB per image and 48 MiB per request for inline images.
+    endpoint = endpoint or {}
+    if _official(endpoint):
+        limit = 32 * 1024 * 1024
+    elif str(endpoint.get("baseURL") or "").rstrip("/").lower() in (
+            "https://api.anthropic.com", "https://api.anthropic.com/v1"):
+        limit = 7_350_000
+    else:
+        limit = 3_600_000
     with Image.open(stamp[0]) as img:
         if img.width * img.height > 50_000_000:
             raise ValueError("裁图过大，请在 PDF 里框选局部。")
@@ -160,7 +218,18 @@ def _image_url(stamp):
         rgb.paste(rgba, mask=rgba.getchannel("A"))
         out = io.BytesIO()
         rgb.save(out, format="PNG")
-    return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+    # Keep line art lossless unless the encoded payload would exceed the image limit.
+    mime = "png"
+    if out.tell() > limit:
+        mime = "jpeg"
+        for quality in (90, 80, 70):
+            out = io.BytesIO()
+            rgb.save(out, format="JPEG", quality=quality)
+            if out.tell() <= limit:
+                break
+        else:
+            raise ValueError("裁图数据过大，请在 PDF 里框选局部。")
+    return f"data:image/{mime};base64," + base64.b64encode(out.getvalue()).decode("ascii")
 
 
 def generate(services, paper, row, revision, *, question=None, turn=None, target=None, refresh=None):
@@ -172,7 +241,7 @@ def generate(services, paper, row, revision, *, question=None, turn=None, target
     if revision != key:
         raise ValueError("原图或上下文已变化，请刷新预览后再解读。")
     pid, repo, kind = paper["id"], services.db.repo, VERSION + ":" + key
-    with _LOCKS[int(key[:2], 16) % len(_LOCKS)]:
+    with task_lock(services.db, pid, kind):
         cached = repo.get_analysis(pid, kind)
         if question is None and cached:
             if not refresh or refresh != cached.get("updatedAt"):
@@ -186,6 +255,8 @@ def generate(services, paper, row, revision, *, question=None, turn=None, target
                 return cached
             if turn != len(history):
                 raise ValueError("已有新的追问，请刷新后继续。")
+            if turn >= MAX_TURNS:
+                raise ValueError("本图追问已达上限，已保留全部历史记录。")
         llm = services.llm
         endpoint, reason = model_state(llm)
         if reason:
@@ -195,7 +266,10 @@ def generate(services, paper, row, revision, *, question=None, turn=None, target
         prompt = _prompt(paper, caption, _mentions(pdf, caption), cached)
         if question:
             prompt += "\n用户当前问题：" + question
-        image_url = _image_url(image)
+        try:
+            image_url = _image_url(image, endpoint)
+        except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
+            raise ValueError("裁图损坏或过大，请重新提图或框选。") from exc
         if file_stamp(image[0]) != image or file_stamp(services.db.original_pdf_path(paper)) != pdf:
             raise ValueError("原文或裁图已更新，请刷新预览。")
         answer = llm.chat([
@@ -209,11 +283,17 @@ def generate(services, paper, row, revision, *, question=None, turn=None, target
         reading = {"text": result, "model": endpoint.get("model") or "", "updatedAt": now_iso(),
                    "usage": _usage(answer, endpoint)}
         if question:
-            reading = {**cached, "turns": [*history, {**reading, "question": question}]}
+            reading = {**cached, "updatedAt": reading["updatedAt"],
+                       "turns": [*history, {**reading, "question": question}]}
+        else:
+            reading["sourceTitle"] = paper.get("title") or ""
         with services.db.paper_writes():
             latest = services.db.find_paper(pid)
             current = repo.get_figure(pid, row["id"])
-            if not latest or not current or inputs(services.db, latest, current)[0] != key:
+            if (not latest or not current or current["image_path"] != row["image_path"]
+                    or current["caption"] != row["caption"]
+                    or load_location(current["pdf_location"]).get("number") != load_location(row["pdf_location"]).get("number")
+                    or file_stamp(services.db.original_pdf_path(latest)) != pdf or file_stamp(image[0]) != image):
                 raise ValueError("文献或图片已变化，未保存此次结果。")
             repo.save_analysis(pid, kind, reading)
         return reading
@@ -221,14 +301,18 @@ def generate(services, paper, row, revision, *, question=None, turn=None, target
 
 def with_saved_readings(store, paper, rows):
     """Attach only still-current, user-requested readings to text analyses."""
-    if not rows or not store.repo.has_figure_readings(paper["id"]):
+    if not rows:
         return rows
+    known = store.repo.figure_readings(paper["id"], include_text=True)
+    if not known:
+        return rows
+    pdf = file_stamp(store.original_pdf_path(paper))
     result = []
     for row in rows:
         try:
-            key, *_ = inputs(store, paper, row)
-            saved = store.repo.get_analysis(paper["id"], VERSION + ":" + key)
+            key = inputs(store, paper, row, pdf=pdf, known=known)[0]
+            saved = known.get(VERSION + ":" + key)
         except OSError:
             saved = None
-        result.append({**row, "saved_reading": saved["text"][:1200]} if saved else row)
+        result.append({**row, "saved_reading": saved} if isinstance(saved, str) and saved else row)
     return result

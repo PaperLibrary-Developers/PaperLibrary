@@ -176,7 +176,8 @@ export async function figures (ctx) {
       }
       ;['解读', '引用 ' + data.evidence.length, '对话'].forEach((t, n) =>
         tabs.append(btn(t, () => select(n), null)))
-      chat.append(muted(data.reading ? '可以在下方继续追问。' : '先解读图片，再就图中内容追问。'))
+      if (!data.reading) chat.append(muted('先解读图片，再就图中内容追问。'))
+      else if ((data.reading.turns?.length || 0) < data.maxTurns) chat.append(muted('可以在下方继续追问。'))
       if (data.previous) read.append(h('details.rd-old', h('summary', '图片或上下文已变化 · 查看旧解读'),
         h('div.rd-answer', { html: md.render(data.previous.text) })))
       select(saved.panel || 0)
@@ -201,6 +202,9 @@ export async function figures (ctx) {
           if (waiting.isConnected) return load()
         }
         update(f, 'saved')
+        if (data.reading.sourceTitle && data.reading.sourceTitle !== paper.title) {
+          read.append(muted('这份解读生成时的文献标题为「' + data.reading.sourceTitle + '」。'))
+        }
         ctx.visit(name(f) + ' · 已解读')
         if (data.ready) regenerate = () => {
           const confirm = modal('重新解读', signal)
@@ -278,6 +282,10 @@ function conversation (initial, chat, aside, data, estimate, ask) {
       read.append(muted('输入 ' + usage.input + ' · 输出 ' + usage.output + ' token' +
         (usage.peakCny == null ? '' : ' · 按高峰价约 ' + money(usage.peakCny))))
     }
+  }
+  if (turns.length >= data.maxTurns) {
+    chat.append(muted('已达到本图的 ' + data.maxTurns + ' 轮追问上限，历史对话已保留。'))
+    return
   }
   if (!data.ready) { aside.append(muted(data.reason), setup()); return }
   const input = h('textarea', { rows: 2, maxlength: 600, placeholder: '就这张图继续追问…', 'aria-label': '追问这张图' })

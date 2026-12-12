@@ -20,6 +20,10 @@ from paperlib.adapters.pdf import FullText
 from paperlib.adapters.sources import Sources
 from paperlib.adapters.websearch import WebSearch
 from paperlib.domain.endnote import EndNote
+from paperlib.domain.figure_crop import preserve_crops
+from paperlib.domain.figure_files import cleanup_images
+from paperlib.domain.figure_reading import file_hash, file_stamp, load_location
+from paperlib.domain.workstation_locks import task_lock
 from paperlib.domain.folders import Folders
 from paperlib.domain.translate import Translator
 from paperlib.domain.library import Library
@@ -113,21 +117,37 @@ def create_services(config, store):
 
     def extract_paper_figures(paper, *, force=False):
         paper_id = paper["id"]
-        with figure_extract_lock:
+        with figure_extract_lock, task_lock(store, paper_id, "figure-files"):
             existing = store.repo.list_figures(paper_id)
-            if existing and not force:
+            if not force and any(r.get("figure_type") != "manual" for r in existing):
                 return existing
-            path = store.original_pdf_path(paper)
-            if not path or not Path(path).is_file():
+            stamp = file_stamp(store.original_pdf_path(paper))
+            if not stamp:
                 raise ValueError("原文 PDF 不存在")
-            result = figures.extract_pdf_figures(path, paper_id, store.data_dir)
-            with store.paper_writes():
-                latest = library.get(paper_id)
-                if latest and all(latest.get(key) == paper.get(key) for key in ("pdfFile", "pdfSha256")):
-                    from paperlib.domain.figure_crop import preserve_crops
-                    rows = preserve_crops(store, latest, result["figures"])
-                    store.repo.insert_figures(paper_id, rows, replace=True)
-            return store.repo.list_figures(paper_id)
+            result = figures.extract_pdf_figures(stamp[0], paper_id, store.data_dir)
+            digest = None
+            # Recheck after hashing. Crops may be added, edited or deleted while rendering.
+            while True:
+                with store.paper_writes():
+                    latest = library.get(paper_id)
+                    if (not latest or file_stamp(store.original_pdf_path(latest)) != stamp
+                            or latest.get("pdfSha256") != paper.get("pdfSha256")):
+                        obsolete = [{"image_path": item["imagePath"]} for item in result["figures"]]
+                        break
+                    old = store.repo.list_figures(paper_id)
+                    manual = [row for row in old if row["figure_type"] == "manual"]
+                    if not manual or digest is not None:
+                        rows = preserve_crops(manual, result["figures"], digest)
+                        store.repo.insert_figures(paper_id, rows, replace=True)
+                        retained = {item["imagePath"] for item in rows}
+                        # Do not erase the only copy of a crop whose damaged location
+                        # cannot establish which PDF it came from.
+                        obsolete = [r for r in old if r["image_path"] not in retained
+                                    and (r["figure_type"] != "manual" or load_location(r["pdf_location"]).get("pdfHash"))]
+                        break
+                digest = file_hash(stamp)
+        cleanup_images(store, paper_id, obsolete)
+        return store.repo.list_figures(paper_id)
 
     def extract_imported_pdf(paper):
         try:

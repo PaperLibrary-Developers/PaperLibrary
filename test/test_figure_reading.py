@@ -170,7 +170,7 @@ class FigureReadingTest(unittest.TestCase):
         self.assertNotIn("private", self.chat.call_args.args[0][1]["content"][0]["text"])
         version = first["location"]["version"]
         self.assertEqual(post(id=fid, number="Fig. 3", version=version, name="test", note="note")[0], 200)
-        self.assertEqual(post(id=fid, version=version, action="delete")[0], 400)
+        self.assertEqual(post(id=fid, version=version, action="delete")[0], 409)
         self.assertEqual(item()["readingStatus"], "saved")
         self.assertEqual(self.fx.json("POST", url + "/extract", {"force": True})[0], 200)
         self.assertEqual(item()["id"], fid)

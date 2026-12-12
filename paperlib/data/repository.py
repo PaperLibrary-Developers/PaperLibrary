@@ -380,6 +380,15 @@ class Repository:
         with self._lock:
             return int(self.conn.execute("SELECT COUNT(*) FROM figures").fetchone()[0])
 
+    def get_figure_by_id(self, figure_id):
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM figures WHERE id=?", (figure_id,)).fetchone()
+        return dict(row) if row else None
+
+    def figure_image_paths(self):
+        with self._lock:
+            return [row[0] for row in self.conn.execute("SELECT DISTINCT image_path FROM figures")]
+
     def get_figure(self, paper_id, figure_id):
         with self._lock:
             row = self.conn.execute(
@@ -435,10 +444,22 @@ class Repository:
         return self.list_figures()
 
     # ------------------------------------------------------------------ 分析
-    def has_figure_readings(self, paper_id):
+    def figure_readings(self, paper_id, *, include_text=False):
+        # The gallery only needs keys. For model context, never deserialize entire chat histories.
+        columns = ("kind, CASE WHEN json_valid(payload) THEN substr(json_extract(payload, '$.text'), 1, 1200) END"
+                   if include_text else "kind, NULL")
         with self._lock:
-            return self.conn.execute("SELECT 1 FROM analysis WHERE paper_id=? AND kind GLOB 'figure-reading-v1:*' LIMIT 1",
-                                     (paper_id,)).fetchone() is not None
+            rows = self.conn.execute(
+                f"SELECT {columns} FROM analysis WHERE paper_id=? AND kind GLOB 'figure-reading-v1:*'",
+                (paper_id,)).fetchall()
+        return {row[0]: row[1] for row in rows}
+
+    def trim_syntheses(self, paper_id, keep):
+        with self._lock, self.conn:
+            self.conn.execute(
+                "DELETE FROM analysis WHERE paper_id=? AND kind IN ("
+                "SELECT kind FROM analysis WHERE paper_id=? AND kind GLOB 'desk-synthesis-v2:*' "
+                "ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?)", (paper_id, paper_id, keep))
 
     def get_analysis(self, paper_id, kind):
         with self._lock:

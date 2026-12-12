@@ -351,6 +351,19 @@ class DeskBrowser(unittest.TestCase):
         self.assertEqual(writes, [])
         self.assertTrue(any("annotations" in url and "lang=trans" in url for _, url in requests))
 
+    def test_title_correction_keeps_reading_and_marks_original_title(self):
+        llm = self.fx.services.llm
+        with patch.object(llm, "readiness", return_value={"ready": True}), patch.object(
+                llm, "chat", return_value={"text": "Already paid"}) as chat:
+            self.p.reload()
+            self.click("解读这张图")
+            self.expect(self.p.locator(".rd-answer")).to_have_text("Already paid")
+            self.fx.store.patch_paper("alpha", {"title": "Corrected title"})
+            self.p.reload()
+            self.expect(self.p.locator(".rd-answer")).to_have_text("Already paid")
+            self.expect(self.p.locator(".rd-reading")).to_contain_text("「Sensor alpha」")
+            self.assertEqual(chat.call_count, 1)
+
     def test_inflight_reading_survives_detail_and_paper_switch(self):
         p = self.p
         llm = self.fx.services.llm
