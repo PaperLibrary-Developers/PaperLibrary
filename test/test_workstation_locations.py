@@ -9,6 +9,24 @@ from paperlib.legacy.figures import fitz
 
 
 class FigureLocations(unittest.TestCase):
+    def test_two_column_caption_and_old_truncated_anchor(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "caption.pdf")
+            with fitz.open() as doc:
+                page = doc.new_page(width=600, height=800)
+                page.draw_rect((40, 100, 560, 415), fill=(.2, .5, .9))
+                left = "Fig. 1. " + ("A long caption introducing a multi-panel figure. " * 9).strip()
+                right = ("Further details on the other panels and their labels. " * 8).strip()
+                for x, content in ((40, left), (310, right)):
+                    for i, line in enumerate(content.split(". ")):
+                        if x == 40:
+                            break
+                    page.insert_textbox((x, 430, x + 250, 630), content, fontsize=8)
+                doc.save(path)
+            row, = figures.extract_pdf_figures(path, "test", folder)["figures"]
+            self.assertEqual(row["caption"], left + " " + right)
+            self.assertEqual(figures.locate_legacy_caption(path, left[:350], 1), row["pdfLocation"])
+
     def test_rotation_and_legacy_lookup(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "figures.pdf")

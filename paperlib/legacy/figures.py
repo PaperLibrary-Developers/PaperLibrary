@@ -135,11 +135,11 @@ def locate_legacy_caption(pdf_path, caption, page_number=None):
         pages = [doc[page_number - 1]] if isinstance(page_number, int) and 1 <= page_number <= len(doc) else doc
         for page in pages:
             captions = caption_matcher.extract_page_captions_with_boxes(page)
-            candidate = next((c for c in captions if c["text"] == target and c["is_head"]), None)
+            candidate = next((c for c in captions if c["is_head"] and target in (c["text"], c["legacy_text"])), None)
             if not candidate:
                 continue
             matches = caption_matcher.match_page_images_with_captions(page, [c for c in captions if c["is_head"]])
-            xref = next((key for key, text in matches.items() if text == target), None)
+            xref = next((key for key, text in matches.items() if text == candidate["text"]), None)
             box = _raster_box(page, xref, candidate["bbox"]) if xref else None
             if not xref:
                 try:
@@ -247,7 +247,7 @@ def extract_pdf_figures(pdf_path, paper_id, data_dir, options=None):
                 figures.append({
                     "figIndex": fig_index,
                     "imagePath": relative_image_path(paper_id, name),
-                    "caption": _clean_text(caption, 600),
+                    "caption": caption,
                     "pdfLocation": _location(page, boxes[caption], _raster_box(page, xref, boxes[caption])),
                     "contextText": context,
                     "figureType": "raster",
@@ -284,7 +284,7 @@ def extract_pdf_figures(pdf_path, paper_id, data_dir, options=None):
                 figures.append({
                     "figIndex": fig_index,
                     "imagePath": relative_image_path(paper_id, name),
-                    "caption": _clean_text(cap["text"], 600),
+                    "caption": cap["text"],
                     "pdfLocation": _location(page, cap["bbox"], _pixmap_box(pix)),
                     "contextText": context,
                     "figureType": "vector_render",

@@ -15,6 +15,12 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
+
+try:
+    import pymupdf as fitz
+except ImportError:  # pragma: no cover
+    import fitz
 
 # 匹配学术图注起首模式：Figure 1, Fig. 2a, Scheme 1, Chart 3, 图 1 等
 FIGURE_CAPTION_PATTERN = re.compile(
@@ -28,33 +34,94 @@ FIGURE_INLINE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-CAPTION_MAX_CHARS = 350
+LEGACY_CAPTION_CHARS = 350
+CAPTION_MAX_CHARS = 4096
 MIN_BOX = 40  # 小于这个边长的块基本是图标 / 角标 / 分隔线
 
 
-def extract_page_captions_with_boxes(page):
-    """提取一页内所有可能的图注文本块及其几何边界框。
+@dataclass
+class TextBlock:
+    rect: fitz.Rect
+    text: str
+    size: float
+    lines: list
 
-    返回 [{'bbox': (x0, y0, x1, y1), 'text': str, 'label': str, 'is_head': bool}, ...]
-    """
-    captions = []
+
+def page_text_blocks(page):
+    """Keep text line geometry without decoding images."""
     try:
-        blocks = page.get_text("blocks")
-    except Exception:  # noqa: BLE001 - 页面异常不应中断整篇提取
-        return captions
+        raw = page.get_text("dict", flags=fitz.TEXTFLAGS_BLOCKS)["blocks"]
+    except (RuntimeError, ValueError):
+        return []
+    blocks = []
+    for block in raw:
+        groups = [[]]
+        for line in block.get("lines", []):
+            spans = line["spans"]
+            text = " ".join("".join(s["text"] for s in spans).split())
+            if not text:
+                continue
+            rect = fitz.Rect(line["bbox"])
+            # MuPDF sometimes groups adjacent captions into a single block.
+            if groups[-1]:
+                prev = groups[-1][-1][0]
+                if rect.x0 > prev.x1 + 8 and abs(rect.y0 - prev.y0) < 2:
+                    groups.append([])
+            size = max(spans, key=lambda s: len(s["text"]))["size"]
+            groups[-1].append((rect, text, size))
+        for group in groups:
+            if not group:
+                continue
+            bounds = fitz.Rect()
+            for rect, _, _ in group:
+                bounds |= rect
+            blocks.append(TextBlock(bounds, " ".join(t for _, t, _ in group),
+                                    max(group, key=lambda item: len(item[1]))[2], group))
+    return blocks
+
+
+def _continuation(head, blocks, width):
+    """Join right-column fragments only if they fill the same caption band."""
+    left = head.rect
+    if left.x0 > width * .25 or left.x1 > width * .54 or left.width < width * .24:
+        return []
+    right = sorted((b for b in blocks
+                    if width * .48 <= b.rect.x0 <= width * .62 and b.rect.x0 >= left.x1 + 4
+                    and left.y0 - 2 <= b.rect.y0 < left.y1 and b.rect.y1 <= left.y1 + 3),
+                   key=lambda b: b.rect.y0)
+    parts = []
+    for b in right:
+        if (FIGURE_CAPTION_PATTERN.match(b.text) or abs(b.size - head.size) > .5
+                or abs(b.rect.y0 - (parts[-1].rect.y1 if parts else left.y0)) > 3
+                or (parts and abs(b.rect.x0 - parts[0].rect.x0) > 3)):
+            return []
+        parts.append(b)
+    # The shorter column can end one line early in balanced typesetting.
+    tolerance = head.size * 1.6 if len(head.lines) >= 3 else 3
+    if not parts or abs(parts[-1].rect.y1 - left.y1) > tolerance:
+        return []
+    return parts
+
+
+def extract_page_captions_with_boxes(page, blocks=None):
+    if blocks is None:
+        blocks = page_text_blocks(page)
+    width = (page.rect * page.derotation_matrix).width
+    captions = []
     for block in blocks:
-        if len(block) < 7 or block[6] != 0:  # 0 = 文本块，1 = 图像块
+        text, bbox = block.text, tuple(block.rect)
+        if len(text) < 5:
             continue
-        raw = str(block[4] or "").strip()
-        if len(raw) < 5:
-            continue
-        text = re.sub(r"\s+", " ", raw.replace("\n", " "))
-        bbox = (float(block[0]), float(block[1]), float(block[2]), float(block[3]))
         head = FIGURE_CAPTION_PATTERN.match(text)
         if head:
+            parts = _continuation(block, blocks, width)
+            bounds = fitz.Rect(bbox)
+            for part in parts:
+                bounds |= part.rect
             captions.append({
-                "bbox": bbox,
-                "text": text[:CAPTION_MAX_CHARS],
+                "bbox": tuple(bounds),
+                "text": " ".join([text, *(p.text for p in parts)])[:CAPTION_MAX_CHARS],
+                "legacy_text": text[:LEGACY_CAPTION_CHARS],
                 "label": head.group(1) or head.group(2) or "",
                 "is_head": True,
             })
