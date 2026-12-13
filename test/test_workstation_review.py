@@ -47,6 +47,34 @@ class DeskRegression(unittest.TestCase):
         self.url = f"/api/papers/a/figures/{self.row['id']}/reading"
         return path
 
+    def test_reextract_changed_plate_keeps_old_reading_as_history_only(self):
+        with pymupdf.open() as doc:
+            page = doc.new_page()
+            page.draw_rect((40, 70, 555, 520), fill=(.3, .4, .8))
+            caption = "Fig. 1. " + "A long synthetic description of a diagram. " * 10
+            page.insert_textbox((40, 540, 555, 690), caption, fontsize=9)
+            doc.save(self.db.papers_dir / "sample.pdf")
+        self.paper = self.db.patch_paper("a", {"pdfFile": "sample.pdf"})
+        self.add_image()
+        self.db.repo.insert_figures("a", [{"imagePath": self.row["image_path"], "figIndex": 1,
+                                           "figureType": "vector_render", "caption": caption[:350].rstrip(),
+                                           "pdfLocation": {"page": 1}}])
+        old, = self.db.repo.list_figures("a")
+        key = reading.inputs(self.db, self.paper, old)[0]
+        self.db.repo.save_analysis("a", reading.VERSION + ":" + key, {"text": "Old cropped image"})
+        for _ in range(2):
+            row, = self.services.extract_paper_figures(self.paper, force=True)
+            self.assertEqual(row["caption"], caption.strip())
+            self.assertEqual(list(reading.statuses(self.db, self.paper, [row])), ["stale"])
+            preview = reading.preview(self.services, self.paper, row)
+            self.assertIsNone(preview["reading"])
+            self.assertEqual(preview["previous"]["text"], "Old cropped image")
+            self.assertNotIn("saved_reading", reading.with_saved_readings(self.db, self.paper, [row])[0])
+        self.chat.assert_not_called()
+        self.pdf("A different PDF.")
+        self.assertFalse(reading.auto_reading_history(self.db, self.paper, [row],
+                                                     reading.file_stamp(self.db.original_pdf_path(self.paper))))
+
     def test_watermark_does_not_replace_ocr_or_hide_abstract(self):
         self.pdf("Downloaded via University Library. Personal use only.")
         self.paper = self.db.patch_paper("a", {"summary": "A real abstract."})

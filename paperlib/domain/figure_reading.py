@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from PIL import Image, UnidentifiedImageError
 
 from paperlib.domain.workstation_locks import task_lock
+from paperlib.legacy.caption_matcher import LEGACY_CAPTION_CHARS
 from paperlib.legacy.figure_anchor import find_figure_mentions_in_paper
 from paperlib.legacy.figures import resolve_image_path
 from paperlib.util import now_iso
@@ -159,6 +160,50 @@ def model_state(llm):
     return endpoint, reason
 
 
+def auto_reading_history(db, paper, rows, pdf):
+    """Capture saved keys before re-extraction overwrites numbered PNG files."""
+    known = db.repo.figure_readings(paper["id"]) if rows else {}
+    history = {}
+    if not known:
+        return history
+    for row in rows:
+        if row["figure_type"] == "manual" or not row["caption"]:
+            continue
+        loc = load_location(row["pdf_location"])
+        page = loc.get("page")
+        if not isinstance(page, int):
+            continue
+        try:
+            key = inputs(db, paper, row, pdf=pdf, known=known)[0]
+        except OSError:
+            continue
+        if VERSION + ":" + key not in known:
+            key = loc.get("previousReading")
+            if not key or VERSION + ":" + key not in known or loc.get("pdfHash") != file_hash(pdf):
+                continue
+        identity = (page, row["caption"])
+        history[identity] = (key, file_hash(pdf)) if identity not in history else None
+    return history
+
+
+def attach_auto_history(history, figures):
+    """Only link unambiguous matches. An old crop is never current evidence."""
+    links = {}
+    for (page, caption), saved in history.items():
+        if not saved:
+            continue
+        matches = [i for i, item in enumerate(figures) if item["pdfLocation"]["page"] == page
+                   and (item["caption"] == caption or item["caption"].startswith(caption + " ")
+                        or item["caption"][:LEGACY_CAPTION_CHARS].rstrip() == caption)]
+        if len(matches) == 1:
+            links.setdefault(matches[0], []).append(saved)
+    for i, candidates in links.items():
+        if len(candidates) == 1:
+            loc = figures[i]["pdfLocation"]
+            saved, = candidates
+            loc["previousReading"], loc["pdfHash"] = saved
+
+
 def statuses(db, paper, rows):
     known = db.repo.figure_readings(paper["id"])
     pdf = file_stamp(db.original_pdf_path(paper)) if known else None
@@ -190,7 +235,7 @@ def preview(services, paper, row):
     limit = services.llm.output_limit(endpoint, _MAX_OUTPUT)
     estimate = {"maxOutput": limit, "peakCny": _cost(endpoint, allowance, limit)}
     previous = None
-    if not cached and row.get("figure_type") == "manual":
+    if not cached:
         old = load_location(row.get("pdf_location")).get("previousReading")
         if old:
             previous = services.db.repo.get_analysis(paper["id"], VERSION + ":" + old)

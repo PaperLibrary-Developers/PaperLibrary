@@ -22,7 +22,7 @@ from paperlib.adapters.websearch import WebSearch
 from paperlib.domain.endnote import EndNote
 from paperlib.domain.figure_crop import preserve_crops
 from paperlib.domain.figure_files import cleanup_images
-from paperlib.domain.figure_reading import file_hash, file_stamp, load_location
+from paperlib.domain.figure_reading import attach_auto_history, auto_reading_history, file_hash, file_stamp, load_location
 from paperlib.domain.workstation_locks import task_lock
 from paperlib.domain.folders import Folders
 from paperlib.domain.translate import Translator
@@ -124,7 +124,9 @@ def create_services(config, store):
             stamp = file_stamp(store.original_pdf_path(paper))
             if not stamp:
                 raise ValueError("原文 PDF 不存在")
+            history = auto_reading_history(store, paper, existing, stamp)
             result = figures.extract_pdf_figures(stamp[0], paper_id, store.data_dir)
+            attach_auto_history(history, result["figures"])
             digest = None
             # Recheck after hashing. Crops may be added, edited or deleted while rendering.
             while True:
