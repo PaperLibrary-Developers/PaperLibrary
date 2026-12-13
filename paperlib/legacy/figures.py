@@ -29,6 +29,7 @@ except ImportError:  # pragma: no cover
     import fitz  # type: ignore
 
 from paperlib.legacy import caption_matcher
+from paperlib.legacy.figure_layout import figure_clip
 from paperlib.util import ensure_dir
 
 MIN_BYTES = 3072          # 小于这个体积的基本是 logo / 装饰线
@@ -36,7 +37,6 @@ MIN_BOX = caption_matcher.MIN_BOX
 MAX_FIGURES = 120
 MAX_VECTOR_RENDERS = 24
 RENDER_DPI = 150
-VECTOR_TOP_PAD = 320      # 图注上方多少 pt 以内算「图的版面区域」
 CONTEXT_CHARS = 400
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff")
 
@@ -111,10 +111,11 @@ def _raster_box(page, xref, caption_bbox):
     return best * page.rotation_matrix if best is not None else None
 
 
-def _render_vector(page, cap, drawings):
+def _render_vector(page, cap, drawings, blocks, captions):
     table = re.match(r"^(?:Table\b|表)", cap["text"], re.IGNORECASE)
-    clip = _caption_clip(page, cap["bbox"], below=bool(table))
-    if clip is None or not any(clip.intersects(rect) for rect in drawings):
+    clip = (_table_clip(page, cap["bbox"]) if table else
+            figure_clip(page.rect * page.derotation_matrix, cap, drawings, blocks, captions))
+    if clip is None or (table and not any(clip.intersects(rect) for rect in drawings)):
         return None
     # Text and drawings are unrotated. get_pixmap takes a display-space clip.
     pix = page.get_pixmap(dpi=RENDER_DPI, clip=clip * page.rotation_matrix)
@@ -134,17 +135,18 @@ def locate_legacy_caption(pdf_path, caption, page_number=None):
     with fitz.open(str(pdf_path)) as doc:
         pages = [doc[page_number - 1]] if isinstance(page_number, int) and 1 <= page_number <= len(doc) else doc
         for page in pages:
-            captions = caption_matcher.extract_page_captions_with_boxes(page)
-            candidate = next((c for c in captions if c["is_head"] and target in (c["text"], c["legacy_text"])), None)
+            blocks = caption_matcher.page_text_blocks(page)
+            captions = [c for c in caption_matcher.extract_page_captions_with_boxes(page, blocks) if c["is_head"]]
+            candidate = next((c for c in captions if target in (c["text"], c["legacy_text"])), None)
             if not candidate:
                 continue
-            matches = caption_matcher.match_page_images_with_captions(page, [c for c in captions if c["is_head"]])
+            matches = caption_matcher.match_page_images_with_captions(page, captions)
             xref = next((key for key, text in matches.items() if text == candidate["text"]), None)
-            box = _raster_box(page, xref, candidate["bbox"]) if xref else None
+            box = _raster_box(page, xref, candidate["head_bbox"]) if xref else None
             if not xref:
                 try:
                     drawings = [item["rect"] for item in page.get_drawings() if item.get("rect")]
-                    pix = _render_vector(page, candidate, drawings)
+                    pix = _render_vector(page, candidate, drawings, blocks, captions)
                     if pix is not None:
                         box = _pixmap_box(pix)
                 except (RuntimeError, ValueError):
@@ -200,12 +202,13 @@ def extract_pdf_figures(pdf_path, paper_id, data_dir, options=None):
             if fig_index >= max_figures:
                 break
             page = doc[page_no]
-            captions = [cap for cap in caption_matcher.extract_page_captions_with_boxes(page)
+            blocks = caption_matcher.page_text_blocks(page)
+            captions = [cap for cap in caption_matcher.extract_page_captions_with_boxes(page, blocks)
                         if cap["is_head"]]
             if not captions:
                 continue
             context = _page_context(page)
-            boxes = {cap["text"]: cap["bbox"] for cap in captions}
+            boxes = {cap["text"]: cap["head_bbox"] for cap in captions}
             geo = caption_matcher.match_page_images_with_captions(page, captions)
             matched_captions = set()
 
@@ -264,7 +267,7 @@ def extract_pdf_figures(pdf_path, paper_id, data_dir, options=None):
                 if render_budget <= 0 or fig_index >= max_figures:
                     break
                 try:
-                    pix = _render_vector(page, cap, drawings)
+                    pix = _render_vector(page, cap, drawings, blocks, captions)
                 except Exception:  # noqa: BLE001
                     skipped.append("第 %d 页矢量裁切失败" % (page_no + 1))
                     continue
@@ -304,17 +307,13 @@ def extract_pdf_figures(pdf_path, paper_id, data_dir, options=None):
     }
 
 
-def _caption_clip(page, cap_bbox, *, below=False):
-    """图注上方或表注下方的版面区域。"""
+def _table_clip(page, cap_bbox):
+    """表格沿用表注下方的版面区域。"""
     rect = page.rect * page.derotation_matrix
     x0 = max(rect.x0 + 18, float(cap_bbox[0]) - 24)
     x1 = min(rect.x1 - 18, float(cap_bbox[2]) + 24)
-    if below:
-        y0 = float(cap_bbox[3]) + 2
-        y1 = min(rect.y1 - 18, y0 + VECTOR_TOP_PAD)
-    else:
-        y1 = float(cap_bbox[1]) - 2
-        y0 = max(rect.y0 + 18, y1 - VECTOR_TOP_PAD)
+    y0 = float(cap_bbox[3]) + 2
+    y1 = min(rect.y1 - 18, y0 + 320)
     if x1 - x0 < 120 or y1 - y0 < 80:
         return None
     return fitz.Rect(x0, y0, x1, y1)

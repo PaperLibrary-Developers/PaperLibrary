@@ -9,12 +9,44 @@ from paperlib.legacy.figures import fitz
 
 
 class FigureLocations(unittest.TestCase):
+    def test_short_caption_in_gutter_and_neighboring_prose(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "panels.pdf")
+            with fitz.open() as doc:
+                for angle in (0, 90, 180, 270):
+                    page = doc.new_page(width=612, height=792)
+                    for x in (42, 325):
+                        for y in (70, 270, 470):
+                            page.draw_rect((x, y, x + 240, y + 175), fill=(.3, .4, .8))
+                    page.insert_text((286, 672), "Fig. 1. A.", fontsize=9)
+                    page.set_rotation(angle)
+                page = doc.new_page(width=612, height=792)
+                page.draw_rect((42, 120, 284, 356), fill=(.3, .4, .8))
+                caption = "Fig. 2. Signals observed in this experiment."
+                page.insert_text((42, 378), caption, fontsize=9)
+                page.insert_text((325, 378), "These data were recorded using standard procedures.", fontsize=9)
+                doc.save(path)
+            rows = figures.extract_pdf_figures(path, "test", folder)["figures"]
+            self.assertEqual(len(rows), 5)
+            with fitz.open(path) as doc:
+                for i, row in enumerate(rows[:4]):
+                    page = doc[i]
+                    loc = row["pdfLocation"]
+                    self.assertEqual(loc, figures.locate_legacy_caption(path, row["caption"], i + 1))
+                    box = fitz.Rect([v * d for v, d in zip(loc["rect"], (page.rect.width, page.rect.height) * 2)])
+                    self.assertTrue((box * page.derotation_matrix).contains(fitz.Rect(42, 70, 565, 645)))
+            self.assertEqual(rows[-1]["caption"], caption)
+            self.assertLess(rows[-1]["pdfLocation"]["rect"][2], .5)
+
     def test_two_column_caption_and_old_truncated_anchor(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "caption.pdf")
             with fitz.open() as doc:
                 page = doc.new_page(width=600, height=800)
                 page.draw_rect((40, 100, 560, 415), fill=(.2, .5, .9))
+                # A bitmap within the right panel must not replace the whole plate.
+                noise = random.Random(1).randbytes(80 * 80 * 3)
+                page.insert_image((455, 310, 535, 390), pixmap=fitz.Pixmap(fitz.csRGB, 80, 80, noise, False))
                 left = "Fig. 1. " + ("A long caption introducing a multi-panel figure. " * 9).strip()
                 right = ("Further details on the other panels and their labels. " * 8).strip()
                 for x, content in ((40, left), (310, right)):
@@ -24,6 +56,7 @@ class FigureLocations(unittest.TestCase):
                     page.insert_textbox((x, 430, x + 250, 630), content, fontsize=8)
                 doc.save(path)
             row, = figures.extract_pdf_figures(path, "test", folder)["figures"]
+            self.assertEqual(row["figureType"], "vector_render")
             self.assertEqual(row["caption"], left + " " + right)
             self.assertEqual(figures.locate_legacy_caption(path, left[:350], 1), row["pdfLocation"])
 

@@ -65,7 +65,9 @@ def page_text_blocks(page):
             # MuPDF sometimes groups adjacent captions into a single block.
             if groups[-1]:
                 prev = groups[-1][-1][0]
-                if rect.x0 > prev.x1 + 8 and abs(rect.y0 - prev.y0) < 2:
+                if (rect.x0 > prev.x1 + 8 and abs(rect.y0 - prev.y0) < 2
+                        and (FIGURE_CAPTION_PATTERN.match(text)
+                             or (prev.width > 100 and rect.width > 100))):
                     groups.append([])
             size = max(spans, key=lambda s: len(s["text"]))["size"]
             groups[-1].append((rect, text, size))
@@ -100,6 +102,8 @@ def _continuation(head, blocks, width):
     tolerance = head.size * 1.6 if len(head.lines) >= 3 else 3
     if not parts or abs(parts[-1].rect.y1 - left.y1) > tolerance:
         return []
+    if len(head.lines) == 1 and head.text.endswith((".", "。")) and parts[0].text[0].isupper():
+        return []
     return parts
 
 
@@ -120,8 +124,9 @@ def extract_page_captions_with_boxes(page, blocks=None):
                 bounds |= part.rect
             captions.append({
                 "bbox": tuple(bounds),
-                "text": " ".join([text, *(p.text for p in parts)])[:CAPTION_MAX_CHARS],
-                "legacy_text": text[:LEGACY_CAPTION_CHARS],
+                "head_bbox": bbox,
+                "text": " ".join([text, *(p.text for p in parts)])[:CAPTION_MAX_CHARS].rstrip(),
+                "legacy_text": text[:LEGACY_CAPTION_CHARS].rstrip(),
                 "label": head.group(1) or head.group(2) or "",
                 "is_head": True,
             })
@@ -171,9 +176,12 @@ def match_boxes_with_captions(boxes, captions):
     pairs = []
     for key, bbox in boxes:
         for idx, cap in enumerate(captions):
-            if min(bbox[2], cap["bbox"][2]) <= max(bbox[0], cap["bbox"][0]):
+            # A small bitmap next to a vector panel may overlap the continuation
+            # column only. Preserve the original head for raster matching.
+            anchor = cap.get("head_bbox", cap["bbox"])
+            if min(bbox[2], anchor[2]) <= max(bbox[0], anchor[0]):
                 continue
-            score = compute_bbox_distance(bbox, cap["bbox"])
+            score = compute_bbox_distance(bbox, anchor)
             if score > 0:
                 pairs.append((score, key, idx))
     pairs.sort(key=lambda item: item[0], reverse=True)
