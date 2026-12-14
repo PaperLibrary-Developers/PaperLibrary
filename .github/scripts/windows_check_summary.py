@@ -19,6 +19,12 @@ CHECKS = (
     ("update_restart", "原生更新", "应用新版、重启并保留 SQLite 与 PDF"),
     ("update_rollback", "原生回滚", "新版健康检查失败后恢复旧版与数据"),
 )
+CI_CHECKS = (
+    CHECKS[0],
+    ("source", "源码回归", "暂存源码检查、Python、Node 和 API 契约"),
+    ("package", "发行 ZIP", "解包后 API 契约、WebView2 首页启动"),
+    *CHECKS[2:],
+)
 PACKAGE_STAGES = {
     "Build and verify portable Python": "内置 Python 与运行库",
     "Staged source checks": "暂存源码检查",
@@ -70,14 +76,25 @@ def render(steps: dict, status: str, mode: str, version: str, commit: str, repor
     if re.fullmatch(r"[0-9a-f]{40}", commit):
         context.append(f"`{commit[:7]}`")
 
-    checks = sum(steps.get(step, {}).get("outcome") == "success" for step, *_ in CHECKS)
-    reports = list(report_root.glob("*/verification-stages.json"))
-    stages = json.loads(read(reports[0])) if len(reports) == 1 else []
-    stats = metrics(reports[0].parent) if stages else {}
+    checklist = CI_CHECKS if mode == "ci" else CHECKS
+    checks = sum(steps.get(step, {}).get("outcome") == "success" for step, *_ in checklist)
+    roots = [("ZIP", report_root)]
+    if mode == "ci":
+        roots.insert(0, ("源码", report_root.with_name("paperlibrary-source")))
+    stages, stats, slowest = [], {}, []
+    for label, root in roots:
+        reports = list(root.glob("*/verification-stages.json"))
+        if len(reports) != 1:
+            continue
+        run = reports[0].parent
+        stages.extend((label, row) for row in json.loads(read(reports[0])))
+        stats.update(metrics(run))
+        if timings := read(run / "slow-tests.json"):
+            slowest = json.loads(timings)
     lines = ["# PaperLibrary · Windows 验收", "", "　•　".join(context), "",
-             f"**{STATUS.get(status, '— 未知')}**　·　核心检查 **{checks}/{len(CHECKS)}** 通过", "",
+             f"**{STATUS.get(status, '— 未知')}**　·　核心检查 **{checks}/{len(checklist)}** 通过", "",
              "| 检查 | 结果 | 验收内容 |", "| :--- | :---: | :--- |"]
-    lines.extend(f"| {label} | {outcome(step)} | {scope} |" for step, label, scope in CHECKS)
+    lines.extend(f"| {label} | {outcome(step)} | {scope} |" for step, label, scope in checklist)
 
     if mode != "ci":
         sign = "sign_preview" if mode == "preview" else "sign_release"
@@ -101,12 +118,21 @@ def render(steps: dict, status: str, mode: str, version: str, commit: str, repor
         ) if key in stats]
         if detail:
             lines += ["", "### 测试结果", "", "<br>\n".join(detail)]
-        lines += ["", "<details>", "<summary>查看 ZIP 验证明细与耗时</summary>", "",
+        lines += ["", "<details>", "<summary>查看验证明细与耗时</summary>", "",
                   "| 阶段 | 结果 | 用时 | 测试明细 |", "| :--- | :---: | ---: | :--- |"]
-        for row in stages:
+        for label, row in stages:
             name = row["name"]
+            title = PACKAGE_STAGES[name]
+            if mode == "ci" and name == "Build and verify portable Python":
+                title += f"（{label}）"
             result = STATUS["success" if row["status"] == "Passed" else "failure"]
-            lines.append(f"| {PACKAGE_STAGES[name]} | {result} | {row['seconds']:g} 秒 | {stats.get(name, '—')} |")
+            lines.append(f"| {title} | {result} | {row['seconds']:g} 秒 | {stats.get(name, '—')} |")
+        lines += ["", "</details>"]
+
+    if slowest:
+        lines += ["", "<details>", "<summary>最慢的 20 个 Python 用例</summary>", "",
+                  "| 用时 | 用例 |", "| ---: | :--- |"]
+        lines.extend(f"| {seconds:.2f} 秒 | `{name}` |" for seconds, name in slowest)
         lines += ["", "</details>"]
 
     if release_notes.strip():
