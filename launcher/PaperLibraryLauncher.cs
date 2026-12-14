@@ -275,8 +275,16 @@ class Launcher
         {
             string state = LauncherCore.UpdateProbeState(BaseDir, processId);
             if (state == "committed") return true;
-            if (state != "validating") return false;
-            if (server != null && server.HasExited) return false;
+            if (state != "validating")
+            {
+                Log("update commit wait ended: probe state='" + state + "' pid=" + processId);
+                return false;
+            }
+            if (server != null && server.HasExited)
+            {
+                Log("update commit wait ended: service exited before commit, launcher pid=" + processId);
+                return false;
+            }
             Thread.Sleep(150);
         }
         return false;

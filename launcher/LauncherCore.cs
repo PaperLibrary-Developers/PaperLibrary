@@ -508,10 +508,8 @@ public static class LauncherCore
     public static bool IsInstallLockActive(string lockPath)
     {
         if (!File.Exists(lockPath)) return false;
-        string text;
-        try { text = File.ReadAllText(lockPath, Encoding.UTF8); }
-        catch (Exception) { return false; }
-        Dictionary<string, object> lockObj = ParseJsonObject(text);
+        // Allow the helper to delete its lock even while this read is in flight.
+        Dictionary<string, object> lockObj = ParseJsonObject(SafeRead(lockPath));
         int pid = (int)JsonLong(lockObj, "pid", 0);
         if (pid <= 0 || !ProcessExists(pid)) return false;
         string created = JsonString(lockObj, "createdAt");
@@ -526,11 +524,33 @@ public static class LauncherCore
     public static string UpdateProbeState(string baseDir, int processId)
     {
         string updates = Path.Combine(baseDir, "data", "updates");
-        Dictionary<string, object> journalObj = ParseJsonObject(SafeRead(Path.Combine(updates, "journal.json")));
+        return ReadUpdateProbeState(processId,
+            () => IsInstallLockActive(Path.Combine(updates, "install.lock")),
+            () => SafeRead(Path.Combine(updates, "journal.json")));
+    }
+
+    internal static string ReadUpdateProbeState(int processId, Func<bool> lockActive, Func<string> readJournal)
+    {
+        // The helper publishes success before releasing the lock. Sample in reverse
+        // order so a released lock cannot be paired with a pre-commit launch record.
+        bool active = lockActive();
+        string journal = readJournal();
+        if (active)
+        {
+            // File.Replace can briefly make the path missing or busy on Windows.
+            // Retry only an empty read, refreshing both observations each time.
+            for (int retry = 0; journal.Length == 0 && retry < 3; retry++)
+            {
+                System.Threading.Thread.Sleep(50);
+                active = lockActive();
+                journal = readJournal();
+            }
+        }
+        Dictionary<string, object> journalObj = ParseJsonObject(journal);
         string phase = JsonString(journalObj, "phase");
         long launchedPid = JsonLong(journalObj, "launchedPid", 0);
         if (phase == "success" && launchedPid == processId) return "committed";
-        if (!IsInstallLockActive(Path.Combine(updates, "install.lock"))) return "";
+        if (!active) return "";
         if (phase == "launch" && launchedPid == processId) return "validating";
         if ((phase == "verify" || phase == "launch") && launchedPid == 0) return "starting";
         return "";

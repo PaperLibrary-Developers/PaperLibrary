@@ -182,7 +182,12 @@ prepare → backup → replace → verify → launch → success
 | success | 其它 | 正常打开 | `""` |
 | failed | 任意 | 允许打开（恢复入口） | `""`（走 recover/notice-failed） |
 
-安装锁（`install.lock`）仍是窗口的组成部分：锁不存在时两端都判定为窗口关闭。
+安装锁（`install.lock`）只约束验证中的窗口。助手先原子写入 `success`，再释放安装锁。
+启动器先检查锁是否有效，再读取 `journal.json`，避免把提交前的 `launch` 与提交后的无锁状态组合起来而误关窗口。
+若读到 `success` 且 `launchedPid` 匹配当前启动器，即使锁已释放也判为 `committed`。
+锁消失本身不能证明提交成功，仍处于 `launch` 的候选进程不得据此打开页面。
+若首次检查时锁有效，但 Windows 替换日志文件期间读不到内容，启动器每隔 50 ms 重新检查锁并读取日志，
+最多再试 3 次。仍读不到日志、内容无效或 PID 不匹配都不能视为成功。普通无锁启动不增加等待。
 
 ### state.json
 
