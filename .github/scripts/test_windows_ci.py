@@ -11,6 +11,10 @@ import windows_check_summary as summary
 
 
 class WindowsCITest(unittest.TestCase):
+    def test_native_helpers_stay_together(self):
+        for module in ("test_update_helper", "test_update_helper_install_sequence", "test_update_helper_health"):
+            self.assertEqual(timing.group_for(module), "updater")
+
     def test_exact_coverage(self):
         first = dict(inventory=["a", "b"], timings=[(0.1, "a")])
         second = dict(inventory=["a", "b"], timings=[(0.1, "b")])

@@ -485,7 +485,7 @@ class InstallSequenceTest(unittest.TestCase):
         marker.write_bytes(b"user attachment")
         proc, data = self.install(health_timeout=3, health_interval=200)
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
-        self.assertEqual(data["code"], "health-not-ok")
+        self.assertEqual(data["code"], "health-not-ok", data)
         self.assertTrue(data["restored"], data)
         state = self.state()
         self.assertEqual(state["phase"], "failed")

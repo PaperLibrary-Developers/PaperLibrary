@@ -14,8 +14,8 @@ GROUPS = ("updater", "documents", "other")
 
 
 def group_for(module):
-    # Balance the slow native fixtures across processes without splitting a module.
-    if module.startswith("test_update_helper") and module != "test_update_helper_install_sequence":
+    # Keep native updater fixtures serial: they launch real processes and bind ports.
+    if module.startswith("test_update_helper"):
         return "updater"
     if module.startswith(("test_pdf", "test_endnote", "test_figure", "test_workstation", "test_files")):
         return "documents"
