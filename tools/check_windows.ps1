@@ -1,10 +1,14 @@
 ﻿param(
     [string]$OutputDir = "dist/windows-check",
     [string]$TempRoot,
-    [switch]$PackageOnly
+    [switch]$PackageOnly,
+    [ValidateSet("Full", "Source", "Bundle")]
+    [string]$Scope = "Full"
 )
 
 $ErrorActionPreference = "Stop"
+if ($PackageOnly -and $Scope -ne "Full") { throw "-PackageOnly cannot be combined with -Scope $Scope" }
+$checkSource = -not $PackageOnly -and $Scope -ne "Bundle"
 $repo = Split-Path -Parent $PSScriptRoot
 if ($TempRoot) { $TempRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TempRoot) }
 $envNames = @("TEMP", "TMP", "TMPDIR", "PYTHONUTF8", "SCILIB_PATH")
@@ -98,10 +102,10 @@ $file = Join-Path $temp 'native-write-probe'
 '@
     Invoke-Checked "powershell.exe" @("-NoProfile", "-Command", $nativeProbe)
 
-    if ($PackageOnly) {
+    if (-not $checkSource) {
         $buildRuntime = (New-Item -ItemType Directory -Path (Join-Path $scratch "runtime")).FullName
         $existingPortable = Join-Path $repo "runtime/portable"
-        if (Test-Path -LiteralPath $existingPortable -PathType Container) {
+        if ($PackageOnly -and (Test-Path -LiteralPath $existingPortable -PathType Container)) {
             Copy-Item -LiteralPath $existingPortable -Destination $buildRuntime -Recurse
         }
     } else {
@@ -118,7 +122,7 @@ $file = Join-Path $temp 'native-write-probe'
     }
     $stagedPortable = Join-Path $buildRuntime "portable"
 
-    if (-not $PackageOnly) {
+    if ($checkSource) {
         if (-not $env:SCILIB_PATH) {
             $reference = Join-Path (Split-Path -Parent $repo) "Sci-lib"
             if (Test-Path -LiteralPath $reference -PathType Container) { $env:SCILIB_PATH = $reference }
@@ -132,7 +136,12 @@ $file = Join-Path $temp 'native-write-probe'
                 Invoke-Checked "node" @("test/ui-smoke/check-imports.mjs")
             }
             Invoke-VerificationStage "Python regression tests" {
-                Invoke-Checked $testPython @("-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "test", "-b") `
+                $testArgs = if ($Scope -eq "Source") {
+                    @((Join-Path $repo ".github/scripts/timed_unittest.py"), $run)
+                } else {
+                    @("-m", "unittest", "discover", "-s", "test", "-b")
+                }
+                Invoke-Checked $testPython (@("-X", "utf8", "-B") + $testArgs) `
                     (Join-Path $run "python-tests.log")
             }
             Invoke-VerificationStage "Node regression tests" {
@@ -145,6 +154,7 @@ $file = Join-Path $temp 'native-write-probe'
             }
         }
         finally { Pop-Location }
+        if ($Scope -eq "Source") { return }
     }
 
     $packageRoot = Join-Path $scratch "bundle"

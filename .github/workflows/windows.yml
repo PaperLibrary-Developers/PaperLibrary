@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: windows-verification-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: windows-2022
@@ -21,6 +25,10 @@ jobs:
         with:
           python-version: '3.11.9'
           architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            tools/windows-portable-requirements.txt
+            .github/workflows/windows.yml
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.21.0'
@@ -30,13 +38,22 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check ruff==0.11.13
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ruff check paperlib shared tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -X utf8 -B tools/lint_check.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node test/ui-smoke/check-imports.mjs
+      # Use independent scratch trees. Only the foreground steps own the Windows desktop and port 4321.
+      - name: Run staged source regressions and API contracts
+        id: source
+        background: true
+        shell: pwsh
+        run: ./tools/check_windows.ps1 -Scope Source -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-source")
       - name: Build and verify the Windows package
         id: package
         shell: pwsh
-        run: ./tools/check_windows.ps1 -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-check")
+        run: ./tools/check_windows.ps1 -Scope Bundle -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-check")
 
       - name: Build and exercise the per-user Windows installer
         id: installer
@@ -69,6 +86,9 @@ jobs:
           if (-not $zip) { throw "Verified application ZIP missing" }
           python -X utf8 -B test/native_acceptance/native_update_acceptance.py --zip $zip.FullName --scenario rollback --out (Join-Path $env:RUNNER_TEMP "native-rollback")
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Require source checks before preview and summary
+        wait: source
 
       - name: Stage manual preview test package
         if: github.event_name == 'workflow_dispatch'
