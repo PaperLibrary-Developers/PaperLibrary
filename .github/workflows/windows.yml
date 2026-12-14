@@ -15,11 +15,13 @@ concurrency:
 
 jobs:
   source:
+    needs: bundle
     runs-on: windows-2022
     timeout-minutes: 35
     outputs:
       static: ${{ steps.static.outcome }}
       source: ${{ steps.source.outcome }}
+      package: ${{ steps.package.outcome }}
       report: ${{ steps.export.outputs.report }}
     steps:
       # Node is pinned and does not read project files. Overlap provisioning with checkout.
@@ -34,8 +36,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - &python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.11.9'
           architecture: x64
@@ -43,7 +44,28 @@ jobs:
           cache-dependency-path: |
             tools/windows-portable-requirements.txt
             .github/workflows/windows.yml
+      - &payload
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.bundle.outputs.payload }}
+          path: ${{ runner.temp }}/payload
       - wait: node
+      - &validate
+        name: Verify original ZIP SHA-256
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.bundle.outputs.sha256 }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "payload/PaperLibrary-smoke.zip"
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
+          if ($actual -ne $env:EXPECTED) { throw "ZIP digest mismatch" }
+          Write-Output "Verified ZIP SHA-256 $actual"
+          "APP_ZIP=$zip" >> $env:GITHUB_ENV
+      - name: Verify extracted ZIP contracts and WebView2 on the source runner
+        id: package
+        shell: pwsh
+        background: true
+        run: ./tools/check_windows.ps1 -Scope Archive -ArchivePath $env:APP_ZIP -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-archive")
       - name: Static checks (ruff, AST lint, ESM import graph)
         id: static
         shell: pwsh
@@ -61,6 +83,7 @@ jobs:
         id: source
         shell: pwsh
         run: ./tools/check_windows.ps1 -Scope Source -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-check")
+      - wait: package
       - &export
         name: Collect verification metrics
         id: export
@@ -71,26 +94,28 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 15
     outputs:
-      package: ${{ steps.package.outcome }}
       report: ${{ steps.export.outputs.report }}
       payload: ${{ steps.hash.outputs.payload }}
       sha256: ${{ steps.hash.outputs.sha256 }}
     steps:
-      - *node
       - *checkout
-      - *python
-      - wait: node
-      - name: Build and verify the Windows package
-        id: package
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11.9'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: tools/windows-portable-requirements.txt
+      - name: Build one Windows package for all three consumers
+        id: build
         shell: pwsh
-        run: ./tools/check_windows.ps1 -Scope Bundle -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-check")
+        run: ./tools/check_windows.ps1 -Scope Build -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-check")
       - *export
-      - name: Identify the single verified ZIP
+      - name: Identify the single built ZIP
         id: hash
         shell: pwsh
         run: |
           $zips = @(Get-ChildItem "$env:RUNNER_TEMP/paperlibrary-check" -Filter PaperLibrary-smoke.zip -File -Recurse)
-          if ($zips.Count -ne 1) { throw "Expected one verified ZIP" }
+          if ($zips.Count -ne 1) { throw "Expected one built ZIP" }
           "path=$($zips[0].FullName)" >> $env:GITHUB_OUTPUT
           "sha256=$((Get-FileHash -Algorithm SHA256 -LiteralPath $zips[0].FullName).Hash)" >> $env:GITHUB_OUTPUT
           "payload=ci-payload-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
@@ -119,23 +144,9 @@ jobs:
         with:
           python-version: '3.11.9'
           architecture: x64
-      - &payload
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.bundle.outputs.payload }}
-          path: ${{ runner.temp }}/payload
+      - *payload
       - wait: node
-      - &validate
-        name: Verify original ZIP SHA-256
-        shell: pwsh
-        env:
-          EXPECTED: ${{ needs.bundle.outputs.sha256 }}
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP "payload/PaperLibrary-smoke.zip"
-          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
-          if ($actual -ne $env:EXPECTED) { throw "ZIP digest mismatch" }
-          Write-Output "Verified ZIP SHA-256 $actual"
-          "APP_ZIP=$zip" >> $env:GITHUB_ENV
+      - *validate
       - name: Build and exercise the per-user Windows installer
         id: installer
         shell: pwsh

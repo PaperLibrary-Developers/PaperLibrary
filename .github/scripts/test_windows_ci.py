@@ -58,7 +58,7 @@ class WindowsCITest(unittest.TestCase):
             data = {"源码": {"slowest": [[1, "case.test"]]}, "ZIP": {"stages": [
                 dict(name="Build release ZIP", seconds=4, status="Passed")]}}
             report = summary.render(checks, "failure", "ci", "", "", Path(temp), summaries=data)
-            self.assertIn("5/6", report)
+            self.assertIn("6/7", report)
             self.assertIn("case.test", report)
             self.assertIn("构建发行 ZIP", report)
             for mode in ("preview", "publish"):

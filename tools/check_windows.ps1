@@ -2,13 +2,16 @@
     [string]$OutputDir = "dist/windows-check",
     [string]$TempRoot,
     [switch]$PackageOnly,
-    [ValidateSet("Full", "Source", "Bundle")]
-    [string]$Scope = "Full"
+    [ValidateSet("Full", "Source", "Bundle", "Build", "Archive")]
+    [string]$Scope = "Full",
+    [string]$ArchivePath
 )
 
 $ErrorActionPreference = "Stop"
 if ($PackageOnly -and $Scope -ne "Full") { throw "-PackageOnly cannot be combined with -Scope $Scope" }
-$checkSource = -not $PackageOnly -and $Scope -ne "Bundle"
+if (($Scope -eq "Archive") -ne [bool]$ArchivePath) { throw "Use -Scope Archive with -ArchivePath" }
+if ($ArchivePath) { $ArchivePath = (Resolve-Path -LiteralPath $ArchivePath).Path }
+$checkSource = -not $PackageOnly -and $Scope -in @("Full", "Source")
 $repo = Split-Path -Parent $PSScriptRoot
 if ($TempRoot) { $TempRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TempRoot) }
 $envNames = @("TEMP", "TMP", "TMPDIR", "PYTHONUTF8", "SCILIB_PATH")
@@ -76,6 +79,25 @@ function New-BuildScratch {
            "Pass -TempRoot with a writable external folder. Tried: " + ($failures -join ", "))
 }
 
+function Test-ReleaseArchive {
+    param([string]$Zip)
+    $extracted = Join-Path $scratch "extracted"
+    Invoke-VerificationStage "API contracts in extracted release ZIP" {
+        Invoke-Checked "python" @("-B", "-m", "zipfile", "-e", $zip, $extracted)
+        $packagePython = Join-Path $extracted "runtime/portable/python.exe"
+        $packageContracts = Join-Path $extracted "tools/contract_check.py"
+        Invoke-Checked $packagePython @("-X", "utf8", "-B", "-c", $assertTemp, $extracted, $scratch)
+        Invoke-Checked $packagePython @("-X", "utf8", "-B", $packageContracts,
+                                      "--json", (Join-Path $run "package-contracts.json"))
+    }
+    # The native launcher uses a fixed port and a single-instance mutex. Never steal a local desktop session.
+    if (-not $PackageOnly -and $env:GITHUB_ACTIONS -eq "true") {
+        Invoke-VerificationStage "Native WebView2 launch from extracted ZIP" {
+            Invoke-Checked "node" @("test/ui-smoke/packaged-launcher.mjs", $extracted)
+        }
+    }
+}
+
 $scratch = $null
 $run = $null
 Push-Location $repo
@@ -102,6 +124,13 @@ $file = Join-Path $temp 'native-write-probe'
 '@
     Invoke-Checked "powershell.exe" @("-NoProfile", "-Command", $nativeProbe)
 
+    $output = (New-Item -ItemType Directory -Force -Path $OutputDir).FullName
+    $run = (New-Item -ItemType Directory -Path (Join-Path $output ([guid]::NewGuid().ToString("N")))).FullName
+    if ($Scope -eq "Archive") {
+        Test-ReleaseArchive $ArchivePath
+        return
+    }
+
     if (-not $checkSource) {
         $buildRuntime = (New-Item -ItemType Directory -Path (Join-Path $scratch "runtime")).FullName
         $existingPortable = Join-Path $repo "runtime/portable"
@@ -115,8 +144,6 @@ $file = Join-Path $temp 'native-write-probe'
         Copy-Item -LiteralPath $testFiles -Destination $testSource -Recurse
         $buildRuntime = Join-Path $testSource "runtime"
     }
-    $output = (New-Item -ItemType Directory -Force -Path $OutputDir).FullName
-    $run = (New-Item -ItemType Directory -Path (Join-Path $output ([guid]::NewGuid().ToString("N")))).FullName
     Invoke-VerificationStage "Build and verify portable Python" {
         Invoke-Checked "python" @("tools/make_portable.py", "--runtime-dir", $buildRuntime)
     }
@@ -159,7 +186,6 @@ $file = Join-Path $temp 'native-write-probe'
 
     $packageRoot = Join-Path $scratch "bundle"
     $zip = Join-Path $scratch "PaperLibrary-smoke.zip"
-    $extracted = Join-Path $scratch "extracted"
     Invoke-VerificationStage "Build release ZIP" {
         Invoke-Checked "python" @("-X", "utf8", "-B", "tools/release.py", "--out", $packageRoot,
                                   "--portable-dir", $stagedPortable)
@@ -167,20 +193,7 @@ $file = Join-Path $temp 'native-write-probe'
         if (-not $package) { throw "Release build produced no package" }
         Invoke-Checked "python" @("-X", "utf8", "-B", "tools/package_zip.py", "--src", $package.FullName, "--out", $zip)
     }
-    Invoke-VerificationStage "API contracts in extracted release ZIP" {
-        Invoke-Checked "python" @("-B", "-m", "zipfile", "-e", $zip, $extracted)
-        $packagePython = Join-Path $extracted "runtime/portable/python.exe"
-        $packageContracts = Join-Path $extracted "tools/contract_check.py"
-        Invoke-Checked $packagePython @("-X", "utf8", "-B", "-c", $assertTemp, $extracted, $scratch)
-        Invoke-Checked $packagePython @("-X", "utf8", "-B", $packageContracts,
-                                      "--json", (Join-Path $run "package-contracts.json"))
-    }
-    # The native launcher uses a fixed port and a single-instance mutex. Never steal a local desktop session.
-    if (-not $PackageOnly -and $env:GITHUB_ACTIONS -eq "true") {
-        Invoke-VerificationStage "Native WebView2 launch from extracted ZIP" {
-            Invoke-Checked "node" @("test/ui-smoke/packaged-launcher.mjs", $extracted)
-        }
-    }
+    if ($Scope -ne "Build") { Test-ReleaseArchive $zip }
     Copy-Item -LiteralPath $zip -Destination $run
     Write-Output "Verification artifacts: $run"
 }

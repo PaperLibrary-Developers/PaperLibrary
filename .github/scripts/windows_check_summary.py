@@ -23,6 +23,7 @@ CHECKS = (
 CI_CHECKS = (
     CHECKS[0],
     ("source", "源码回归", "暂存源码检查、Python、Node 和 API 契约"),
+    ("build", "构建 ZIP", "便携 Python、发行包和 SHA-256"),
     ("package", "发行 ZIP", "解包后 API 契约、WebView2 首页启动"),
     *CHECKS[2:],
 )
@@ -152,14 +153,20 @@ def render(steps: dict, status: str, mode: str, version: str, commit: str, repor
 def main() -> None:
     root = Path(os.environ["RUNNER_TEMP"]) / "paperlibrary-check"
     if sys.argv[1:] == ["--export"]:
+        report = collect(root)
+        archive = collect(root.with_name("paperlibrary-archive"))
+        if archive:
+            report.setdefault("stages", []).extend(archive["stages"])
+            report.setdefault("stats", {}).update(archive["stats"])
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
-            print("report=" + json.dumps(collect(root)), file=out)
+            print("report=" + json.dumps(report), file=out)
         return
     summaries = None
     if os.environ["CHECK_MODE"] == "ci":
         needs = json.loads(os.environ["CHECK_JOBS"])
         steps = {key: {"outcome": value} for job in needs.values()
-                 for key, value in job["outputs"].items()}
+                 for key, value in job["outputs"].items() if key in {row[0] for row in CI_CHECKS}}
+        steps["build"] = {"outcome": needs["bundle"]["result"]}
         summaries = {label: json.loads(needs[name]["outputs"].get("report") or "{}")
                      for label, name in (("源码", "source"), ("ZIP", "bundle"))}
     else:
