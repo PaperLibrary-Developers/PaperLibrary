@@ -359,6 +359,36 @@ class LauncherCoreTest(unittest.TestCase):
         self.assertIn("health-version", data["message"])
         self.assertIn("data/logs/install.log", data["message"])
 
+    def test_update_commit_during_lock_check_keeps_only_the_committed_candidate(self):
+        pid = os.getpid()
+        launch = json.dumps({"phase": "launch", "launchedPid": pid})
+        for phase, launched, expected in (
+            ("success", pid, "committed"),
+            ("success", pid + 1, ""),
+            ("failed", pid, ""),
+            ("launch", pid, ""),
+        ):
+            with self.subTest(phase=phase, launched=launched):
+                final = json.dumps({"phase": phase, "launchedPid": launched})
+                code, data = self.probe_json("update-probe-transition", pid, launch, final)
+                self.assertEqual((code, data), (0, {"state": expected}))
+
+    def test_update_journal_replacement_rechecks_lock_and_pid(self):
+        pid = os.getpid()
+        launch = json.dumps({"phase": "launch", "launchedPid": pid})
+        for final, lock, expected in (
+            (json.dumps({"phase": "success", "launchedPid": pid}), "released", "committed"),
+            (json.dumps({"phase": "success", "launchedPid": pid + 1}), "released", ""),
+            (launch, "locked", "validating"),
+            (launch, "released", ""),
+            ("{", "locked", ""),
+        ):
+            with self.subTest(final=final, lock=lock):
+                code, data = self.probe_json("update-probe-replace", pid, final, lock)
+                self.assertEqual((code, data), (0, {"state": expected, "reads": 2}))
+        code, data = self.probe_json("update-probe-replace", pid, "", "locked")
+        self.assertEqual((code, data), (0, {"state": "", "reads": 4}))
+
     def test_only_recorded_candidate_can_probe_before_commit(self):
         pid = os.getpid()
         (self.updates / "install.lock").write_text(json.dumps({

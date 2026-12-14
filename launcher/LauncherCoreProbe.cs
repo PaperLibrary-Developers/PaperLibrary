@@ -63,6 +63,27 @@ public static class LauncherCoreProbe
             Console.WriteLine("{\"active\":" + (LauncherCore.IsInstallLockActive(args[1]) ? "true" : "false") + "}");
             return 0;
         }
+        if (command == "update-probe-transition" && args.Length == 4)
+        {
+            // The helper publishes the terminal journal and removes the lock just
+            // before the launcher observes that the lock is gone.
+            bool released = false;
+            string state = LauncherCore.ReadUpdateProbeState(int.Parse(args[1]),
+                delegate { released = true; return false; },
+                () => released ? args[3] : args[2]);
+            Console.WriteLine("{\"state\":\"" + LauncherCore.Escape(state) + "\"}");
+            return 0;
+        }
+        if (command == "update-probe-replace" && args.Length == 4)
+        {
+            // SafeRead returns an empty string when File.Replace briefly denies a read.
+            int reads = 0;
+            string state = LauncherCore.ReadUpdateProbeState(int.Parse(args[1]),
+                () => reads == 0 || args[3] == "locked",
+                () => reads++ == 0 ? "" : args[2]);
+            Console.WriteLine("{\"state\":\"" + LauncherCore.Escape(state) + "\",\"reads\":" + reads + "}");
+            return 0;
+        }
         if (command == "update-probe" && args.Length >= 3)
         {
             string state = LauncherCore.UpdateProbeState(args[1], int.Parse(args[2]));
