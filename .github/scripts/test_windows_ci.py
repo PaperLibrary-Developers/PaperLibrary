@@ -24,6 +24,10 @@ class WindowsCITest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "test").mkdir()
+            (root / "test/test_parity.py").write_text(
+                "import unittest\nclass Parity(unittest.TestCase):\n"
+                "    @classmethod\n    def setUpClass(cls): raise unittest.SkipTest('no fixture')\n"
+                "    def test_one(self): self.fail()\n    def test_two(self): self.fail()\n", encoding="utf-8")
             for name, body in (("update_helper", "self.id = 42"), ("pdf_translate", "self.skipTest('example')"),
                                ("new_module", "pass")):
                 (root / f"test/test_{name}.py").write_text(
@@ -39,7 +43,8 @@ class WindowsCITest(unittest.TestCase):
                 self.assertEqual(proc.returncode, int(failure), (proc.stdout, proc.stderr))
                 self.assertIn("Verified exact unittest coverage", proc.stdout)
                 totals = json.loads((root / "python-results.json").read_text())
-                self.assertEqual(totals, dict(tests=3, skipped=1, failed=int(failure)))
+                self.assertIn("2 cases covered by fixture skips", proc.stdout)
+                self.assertEqual(totals, dict(tests=3, skipped=2, failed=int(failure)))
                 self.assertIn("3 项运行", summary.metrics(root)["Python regression tests"])
 
     def test_ci_and_release_summaries(self):

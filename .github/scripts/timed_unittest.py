@@ -49,10 +49,22 @@ class TimedResult(unittest.TextTestResult):
 def worker(group, path):
     discovered = list(cases(unittest.defaultTestLoader.discover("test")))
     inventory = [unittest.TestCase.id(test) for test in discovered]
-    suite = unittest.TestSuite(t for t in discovered if group_for(type(t).__module__) == group)
-    result = unittest.TextTestRunner(buffer=True, resultclass=TimedResult).run(suite)
+    selected = [t for t in discovered if group_for(type(t).__module__) == group]
+    result = unittest.TextTestRunner(buffer=True, resultclass=TimedResult).run(unittest.TestSuite(selected))
+    # unittest records a SkipTest in setUpClass/setUpModule once for the fixture.
+    # Its methods never receive startTest/stopTest. Account for those exact IDs
+    # separately, without changing testsRun or inflating the number of skips.
+    fixtures = {str(test) for test, _ in result.skipped if not isinstance(test, unittest.TestCase)}
+    skipped_ids = []
+    for test in selected:
+        cls = type(test)
+        if (f"setUpClass ({cls.__module__}.{cls.__qualname__})" in fixtures
+                or f"setUpModule ({cls.__module__})" in fixtures):
+            skipped_ids.append(unittest.TestCase.id(test))
+    if skipped_ids:
+        print(f"{group}: {len(skipped_ids)} cases covered by fixture skips: {sorted(fixtures)}")
     path.write_text(json.dumps(dict(
-        inventory=inventory, timings=result.timings, skipped=len(result.skipped),
+        inventory=inventory, timings=result.timings, fixture_skips=skipped_ids, skipped=len(result.skipped),
         failed=len(result.errors) + len(result.failures) + len(result.unexpectedSuccesses),
     )), encoding="utf-8")
     return not result.wasSuccessful()
@@ -61,6 +73,8 @@ def worker(group, path):
 def check_coverage(reports):
     expected = Counter(reports[0]["inventory"])
     actual = Counter(name for report in reports for _, name in report["timings"])
+    for report in reports:
+        actual.update(report.get("fixture_skips", []))
     if not expected or any(Counter(r["inventory"]) != expected for r in reports):
         raise ValueError("Empty or inconsistent unittest discovery across processes")
     if expected != actual or any(n != 1 for n in actual.values()):
