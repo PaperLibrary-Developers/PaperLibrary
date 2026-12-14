@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -22,6 +23,7 @@ CHECKS = (
 CI_CHECKS = (
     CHECKS[0],
     ("source", "源码回归", "暂存源码检查、Python、Node 和 API 契约"),
+    ("build", "构建 ZIP", "便携 Python、发行包和 SHA-256"),
     ("package", "发行 ZIP", "解包后 API 契约、WebView2 首页启动"),
     *CHECKS[2:],
 )
@@ -44,7 +46,12 @@ def read(path: Path) -> str:
 def metrics(run: Path) -> dict[str, str]:
     details = {}
     python = read(run / "python-tests.log")
-    if completed := re.search(r"(?m)^Ran (\d+) tests? in .+", python):
+    if results := read(run / "python-results.json"):
+        counts = json.loads(results)
+        details["Python regression tests"] = (
+            f"{counts['tests']} 项运行 · {counts['failed']} 项失败 · {counts['skipped']} 项跳过"
+        )
+    elif completed := re.search(r"(?m)^Ran (\d+) tests? in .+", python):
         result = re.search(r"(?m)^(?:OK|FAILED)(?: \(([^\n]*)\))?$", python)
         counts = dict(re.findall(r"\b([a-z]+(?: [a-z]+)*)=(\d+)", result[1] or "")) if result else {}
         failed = sum(int(counts.get(key, 0)) for key in ("failures", "errors", "unexpected successes"))
@@ -64,8 +71,17 @@ def metrics(run: Path) -> dict[str, str]:
     return details
 
 
+def collect(root):
+    reports = list(root.glob("*/verification-stages.json"))
+    if len(reports) != 1:
+        return {}
+    run = reports[0].parent
+    return dict(stages=json.loads(read(reports[0])), stats=metrics(run),
+                slowest=json.loads(read(run / "slow-tests.json") or "[]"))
+
+
 def render(steps: dict, status: str, mode: str, version: str, commit: str, report_root: Path,
-           release_notes: str = "") -> str:
+           release_notes: str = "", summaries=None) -> str:
     def outcome(step: str) -> str:
         return STATUS.get(steps.get(step, {}).get("outcome"), "— 未运行")
 
@@ -78,19 +94,13 @@ def render(steps: dict, status: str, mode: str, version: str, commit: str, repor
 
     checklist = CI_CHECKS if mode == "ci" else CHECKS
     checks = sum(steps.get(step, {}).get("outcome") == "success" for step, *_ in checklist)
-    roots = [("ZIP", report_root)]
-    if mode == "ci":
-        roots.insert(0, ("源码", report_root.with_name("paperlibrary-source")))
+    if summaries is None:
+        summaries = {"ZIP": collect(report_root)}
     stages, stats, slowest = [], {}, []
-    for label, root in roots:
-        reports = list(root.glob("*/verification-stages.json"))
-        if len(reports) != 1:
-            continue
-        run = reports[0].parent
-        stages.extend((label, row) for row in json.loads(read(reports[0])))
-        stats.update(metrics(run))
-        if timings := read(run / "slow-tests.json"):
-            slowest = json.loads(timings)
+    for label, summary in summaries.items():
+        stages.extend((label, row) for row in summary.get("stages", []))
+        stats.update(summary.get("stats", {}))
+        slowest.extend(summary.get("slowest", []))
     lines = ["# PaperLibrary · Windows 验收", "", "　•　".join(context), "",
              f"**{STATUS.get(status, '— 未知')}**　·　核心检查 **{checks}/{len(checklist)}** 通过", "",
              "| 检查 | 结果 | 验收内容 |", "| :--- | :---: | :--- |"]
@@ -141,7 +151,26 @@ def render(steps: dict, status: str, mode: str, version: str, commit: str, repor
 
 
 def main() -> None:
-    steps = json.loads(os.environ["CHECK_STEPS"])
+    root = Path(os.environ["RUNNER_TEMP"]) / "paperlibrary-check"
+    if sys.argv[1:] == ["--export"]:
+        report = collect(root)
+        archive = collect(root.with_name("paperlibrary-archive"))
+        if archive:
+            report.setdefault("stages", []).extend(archive["stages"])
+            report.setdefault("stats", {}).update(archive["stats"])
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+            print("report=" + json.dumps(report), file=out)
+        return
+    summaries = None
+    if os.environ["CHECK_MODE"] == "ci":
+        needs = json.loads(os.environ["CHECK_JOBS"])
+        steps = {key: {"outcome": value} for job in needs.values()
+                 for key, value in job["outputs"].items() if key in {row[0] for row in CI_CHECKS}}
+        steps["build"] = {"outcome": needs["bundle"]["result"]}
+        summaries = {label: json.loads(needs[name]["outputs"].get("report") or "{}")
+                     for label, name in (("源码", "source"), ("ZIP", "bundle"))}
+    else:
+        steps = json.loads(os.environ["CHECK_STEPS"])
     release_dir = os.environ.get("RELEASE_DIR")
     version = os.environ.get("CHECK_VERSION", "")
     if not version and (version_file := read(ROOT / "version.json")):
@@ -152,7 +181,7 @@ def main() -> None:
     report = render(
         steps, os.environ["CHECK_STATUS"], os.environ["CHECK_MODE"],
         version, os.environ.get("GITHUB_SHA", ""),
-        Path(os.environ["RUNNER_TEMP"]) / "paperlibrary-check", notes,
+        root, notes, summaries,
     )
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
         summary.write(report)

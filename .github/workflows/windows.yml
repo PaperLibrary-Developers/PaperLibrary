@@ -14,11 +14,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
+  source:
+    needs: bundle
     runs-on: windows-2022
     timeout-minutes: 35
+    outputs:
+      static: ${{ steps.static.outcome }}
+      source: ${{ steps.source.outcome }}
+      package: ${{ steps.package.outcome }}
+      report: ${{ steps.export.outputs.report }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      # Node is pinned and does not read project files. Overlap provisioning with checkout.
+      - &node
+        id: node
+        background: true
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -29,98 +44,209 @@ jobs:
           cache-dependency-path: |
             tools/windows-portable-requirements.txt
             .github/workflows/windows.yml
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - &payload
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          node-version: '24.21.0'
-          package-manager-cache: false
+          name: ${{ needs.bundle.outputs.payload }}
+          path: ${{ runner.temp }}/payload
+      - wait: node
+      - &validate
+        name: Verify original ZIP SHA-256
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.bundle.outputs.sha256 }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "payload/PaperLibrary-smoke.zip"
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
+          if ($actual -ne $env:EXPECTED) { throw "ZIP digest mismatch" }
+          Write-Output "Verified ZIP SHA-256 $actual"
+          "APP_ZIP=$zip" >> $env:GITHUB_ENV
+      - name: Verify extracted ZIP contracts and WebView2 on the source runner
+        id: package
+        shell: pwsh
+        background: true
+        run: ./tools/check_windows.ps1 -Scope Archive -ArchivePath $env:APP_ZIP -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-archive")
       - name: Static checks (ruff, AST lint, ESM import graph)
         id: static
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check ruff==0.11.13
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ruff check paperlib shared tools
+          ruff check paperlib shared tools .github/scripts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -X utf8 -B tools/lint_check.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node test/ui-smoke/check-imports.mjs
-      # Use independent scratch trees. Only the foreground steps own the Windows desktop and port 4321.
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -X utf8 -B -m unittest discover -s .github/scripts
       - name: Run staged source regressions and API contracts
         id: source
-        background: true
         shell: pwsh
-        run: ./tools/check_windows.ps1 -Scope Source -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-source")
-      - name: Build and verify the Windows package
-        id: package
-        shell: pwsh
-        run: ./tools/check_windows.ps1 -Scope Bundle -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-check")
+        run: ./tools/check_windows.ps1 -Scope Source -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-check")
+      - wait: package
+      - &export
+        name: Collect verification metrics
+        id: export
+        if: ${{ !cancelled() }}
+        run: python -X utf8 -B .github/scripts/windows_check_summary.py --export
 
+  bundle:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    outputs:
+      report: ${{ steps.export.outputs.report }}
+      payload: ${{ steps.hash.outputs.payload }}
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - *checkout
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11.9'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: tools/windows-portable-requirements.txt
+      - name: Build one Windows package for all three consumers
+        id: build
+        shell: pwsh
+        run: ./tools/check_windows.ps1 -Scope Build -OutputDir (Join-Path $env:RUNNER_TEMP "paperlibrary-check")
+      - *export
+      - name: Identify the single built ZIP
+        id: hash
+        shell: pwsh
+        run: |
+          $zips = @(Get-ChildItem "$env:RUNNER_TEMP/paperlibrary-check" -Filter PaperLibrary-smoke.zip -File -Recurse)
+          if ($zips.Count -ne 1) { throw "Expected one built ZIP" }
+          "path=$($zips[0].FullName)" >> $env:GITHUB_OUTPUT
+          "sha256=$((Get-FileHash -Algorithm SHA256 -LiteralPath $zips[0].FullName).Hash)" >> $env:GITHUB_OUTPUT
+          "payload=ci-payload-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: ${{ steps.hash.outputs.payload }}
+          path: ${{ steps.hash.outputs.path }}
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+  install:
+    needs: bundle
+    runs-on: windows-2022
+    timeout-minutes: 20
+    outputs:
+      installer: ${{ steps.installer.outcome }}
+      update_restart: ${{ steps.update_restart.outcome }}
+      setup: ${{ steps.setup.outputs.name }}
+      sha256: ${{ steps.setup.outputs.sha256 }}
+    steps:
+      - *node
+      - *checkout
+      - &native-python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11.9'
+          architecture: x64
+      - *payload
+      - wait: node
+      - *validate
       - name: Build and exercise the per-user Windows installer
         id: installer
         shell: pwsh
         run: |
-          $zip = Get-ChildItem (Join-Path $env:RUNNER_TEMP "paperlibrary-check") -Filter PaperLibrary-smoke.zip -Recurse | Select-Object -First 1
-          if (-not $zip) { throw "Verified application ZIP missing" }
           $out = Join-Path $env:RUNNER_TEMP "setup-smoke"
-          python -X utf8 tools/build_installer.py --zip $zip.FullName --out $out --min-windows 10.0.17763
+          python -X utf8 tools/build_installer.py --zip $env:APP_ZIP --out $out --min-windows 10.0.17763
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -X utf8 tools/accept_installer.py --new-zip $zip.FullName --new-setup (Join-Path $out "PaperLibrary-Setup.exe")
-
+          python -X utf8 tools/accept_installer.py --new-zip $env:APP_ZIP --new-setup (Join-Path $out "PaperLibrary-Setup.exe")
       - name: Exercise real Windows updater restart
         id: update_restart
         shell: pwsh
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python -X utf8 -B test/native_acceptance/native_update_acceptance.py --zip $env:APP_ZIP --scenario success --out (Join-Path $env:RUNNER_TEMP "native-success")
+      - name: Identify verified installer for manual preview
+        if: github.event_name == 'workflow_dispatch'
+        id: setup
+        shell: pwsh
         run: |
-          $zip = Get-ChildItem (Join-Path $env:RUNNER_TEMP "paperlibrary-check") -Filter PaperLibrary-smoke.zip -Recurse | Select-Object -First 1
-          if (-not $zip) { throw "Verified application ZIP missing" }
-          python -X utf8 -B test/native_acceptance/native_update_acceptance.py --zip $zip.FullName --scenario success --out (Join-Path $env:RUNNER_TEMP "native-success")
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "name=ci-setup-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+          "sha256=$((Get-FileHash -Algorithm SHA256 "$env:RUNNER_TEMP/setup-smoke/PaperLibrary-Setup.exe").Hash)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: ${{ steps.setup.outputs.name }}
+          path: ${{ runner.temp }}/setup-smoke/PaperLibrary-Setup.exe
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+  rollback:
+    needs: bundle
+    runs-on: windows-2022
+    timeout-minutes: 15
+    outputs:
+      update_rollback: ${{ steps.update_rollback.outcome }}
+    steps:
+      - *node
+      - *checkout
+      - *native-python
+      - *payload
+      - wait: node
+      - *validate
       - name: Exercise real Windows updater rollback
         id: update_rollback
         shell: pwsh
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python -X utf8 -B test/native_acceptance/native_update_acceptance.py --zip $env:APP_ZIP --scenario rollback --out (Join-Path $env:RUNNER_TEMP "native-rollback")
+
+  # Preserve the verify check as the merge gate, including blocked/skipped dependencies.
+  verify:
+    needs: [source, bundle, install, rollback]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - name: Require all Windows jobs
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          $zip = Get-ChildItem (Join-Path $env:RUNNER_TEMP "paperlibrary-check") -Filter PaperLibrary-smoke.zip -Recurse | Select-Object -First 1
-          if (-not $zip) { throw "Verified application ZIP missing" }
-          python -X utf8 -B test/native_acceptance/native_update_acceptance.py --zip $zip.FullName --scenario rollback --out (Join-Path $env:RUNNER_TEMP "native-rollback")
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Require source checks before preview and summary
-        wait: source
-
-      - name: Stage manual preview test package
+          python -c 'import json, os, sys; sys.exit(sorted(json.loads(os.environ["RESULTS"])) != ["success"] * 4)'
+      - name: Download preview ZIP
         if: github.event_name == 'workflow_dispatch'
-        shell: pwsh
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.bundle.outputs.payload }}
+          path: ${{ runner.temp }}/preview
+      - name: Download preview installer
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.install.outputs.setup }}
+          path: ${{ runner.temp }}/preview
+      - name: Check and stage manual preview
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ZIP_SHA: ${{ needs.bundle.outputs.sha256 }}
+          SETUP_SHA: ${{ needs.install.outputs.sha256 }}
         run: |
-          $zip = Get-ChildItem (Join-Path $env:RUNNER_TEMP "paperlibrary-check") -Filter PaperLibrary-smoke.zip -Recurse | Select-Object -First 1
-          $setup = Join-Path $env:RUNNER_TEMP "setup-smoke/PaperLibrary-Setup.exe"
-          $preview = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP "preview-package")
-          $tag = (Get-Content version.json -Raw | ConvertFrom-Json).tag
-          $sha = (git rev-parse --short HEAD).Trim()
-          Copy-Item $zip.FullName (Join-Path $preview.FullName "PaperLibrary.$tag.preview-$sha.zip")
-          if (Test-Path $setup) {
-            Copy-Item $setup (Join-Path $preview.FullName "PaperLibrary-Setup.exe")
-          }
-          "PREVIEW_DIR=$($preview.FullName)" >> $env:GITHUB_ENV
-
+          tag=$(jq -r .tag version.json)
+          sha=$(git rev-parse --short HEAD)
+          cd "$RUNNER_TEMP/preview"
+          printf '%s  %s\n' "$ZIP_SHA" PaperLibrary-smoke.zip "$SETUP_SHA" PaperLibrary-Setup.exe | sha256sum -c -
+          mv PaperLibrary-smoke.zip "PaperLibrary.$tag.preview-$sha.zip"
       - name: Upload manual preview test package
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: windows-preview-package
-          path: ${{ env.PREVIEW_DIR }}
+          path: ${{ runner.temp }}/preview
           retention-days: 7
           if-no-files-found: error
           compression-level: 0
-
+          overwrite: true
       - name: Write Windows verification summary
         if: ${{ !cancelled() }}
-        continue-on-error: true
-        shell: pwsh
         env:
-          CHECK_STEPS: ${{ toJSON(steps) }}
+          CHECK_JOBS: ${{ toJSON(needs) }}
           CHECK_STATUS: ${{ job.status }}
           CHECK_MODE: ci
         run: python -X utf8 -B .github/scripts/windows_check_summary.py
